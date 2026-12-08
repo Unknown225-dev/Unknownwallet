@@ -1,17 +1,24 @@
 import {
+  AppLanguage,
+  AppTheme,
+  CommunityState,
   MediaPlatform,
   PrayerKey,
   PrayersMap,
   TransactionRecord,
   TransactionType,
   UserAccount,
+  UserCosmetics,
   UserPreferences,
   WalletStore,
 } from './types';
+import { DEFAULT_FACE } from './storeCatalog';
 
 const STORAGE_KEY = 'unknown_u_wallet_v2';
+export const UI_PREFS_STORAGE_KEY = 'unknown_ui_prefs_v1';
 export const STARTING_BALANCE = 250;
-export const PRAYER_REWARD = 100;
+export const PRAYER_REWARD = 25;
+export const TASK_REWARD = 25;
 export const GAME_WIN_REWARD = 50;
 export const OATH_PENALTY = 90;
 export const TASBIH_STEP = 10;
@@ -21,6 +28,76 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   soundEnabled: true,
   coinAutoSpin: true,
   showStatusBar: true,
+  language: 'ar',
+  theme: 'dark',
+};
+
+export interface UiPrefs {
+  language: AppLanguage;
+  theme: AppTheme;
+}
+
+export function loadUiPrefs(): UiPrefs {
+  try {
+    const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
+    if (!raw) return { language: 'ar', theme: 'dark' };
+    const parsed = JSON.parse(raw) as Partial<UiPrefs>;
+    return {
+      language: parsed.language === 'en' ? 'en' : 'ar',
+      theme: parsed.theme === 'light' ? 'light' : 'dark',
+    };
+  } catch {
+    return { language: 'ar', theme: 'dark' };
+  }
+}
+
+export function saveUiPrefs(prefs: UiPrefs): void {
+  try {
+    localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export const DEFAULT_COSMETICS: UserCosmetics = {
+  ownedItems: [],
+  equippedBadges: [],
+  equippedTitleId: null,
+  equippedFrame: 'none',
+  pixelNameEnabled: false,
+  equippedAccent: 'mono',
+  equippedFace: DEFAULT_FACE,
+  highlightTransferPasses: 0,
+  pinnedNotePasses: 0,
+  suggestionPasses: 0,
+  hasVoteBoost2x: false,
+  backstageUnlocked: false,
+  redeemedPerks: [],
+};
+
+export function normalizeCosmetics(raw?: Partial<UserCosmetics>): UserCosmetics {
+  return {
+    ownedItems: Array.isArray(raw?.ownedItems) ? raw.ownedItems : [],
+    equippedBadges: Array.isArray(raw?.equippedBadges) ? raw.equippedBadges : [],
+    equippedTitleId: raw?.equippedTitleId ?? null,
+    equippedFrame: raw?.equippedFrame === 'dashed_white' ? 'dashed_white' : 'none',
+    pixelNameEnabled: Boolean(raw?.pixelNameEnabled),
+    equippedAccent: raw?.equippedAccent === 'crimson' ? 'crimson' : 'mono',
+    equippedFace: raw?.equippedFace || DEFAULT_FACE,
+    highlightTransferPasses: Number(raw?.highlightTransferPasses ?? 0),
+    pinnedNotePasses: Number(raw?.pinnedNotePasses ?? 0),
+    suggestionPasses: Number(raw?.suggestionPasses ?? 0),
+    hasVoteBoost2x: Boolean(raw?.hasVoteBoost2x),
+    backstageUnlocked: Boolean(raw?.backstageUnlocked),
+    redeemedPerks: Array.isArray(raw?.redeemedPerks) ? raw.redeemedPerks : [],
+  };
+}
+
+export const DEFAULT_COMMUNITY_STATE: CommunityState = {
+  posts: [],
+  pollVotes: [],
+  dropClaims: {},
+  upvotedPostIds: [],
 };
 
 export const PRAYER_META: { key: PrayerKey; label: string; timeHint: string }[] = [
@@ -41,6 +118,7 @@ export const TRANSACTION_LABELS: Record<TransactionType, string> = {
   transfer_in: 'تحويل وارد',
   conditional_out: 'تحويل مشروط صادر',
   conditional_in: 'استلام تحويل مشروط',
+  store_purchase: 'شراء من المتجر',
   welcome: 'رصيد ترحيبي',
 };
 
@@ -113,6 +191,19 @@ export function getBalanceTierInfo(balance: number): BalanceTierInfo {
     remainingToNext: 0,
     activeIndex: 3,
   };
+}
+
+export function getTierMultiplierForBalance(balance: number): number {
+  const { activeIndex } = getBalanceTierInfo(balance);
+  return Math.pow(2, activeIndex); // 1x -> 2x -> 4x -> 8x
+}
+
+export function getPrayerRewardForBalance(balance: number): number {
+  return PRAYER_REWARD * getTierMultiplierForBalance(balance);
+}
+
+export function getTaskRewardForBalance(balance: number): number {
+  return TASK_REWARD * getTierMultiplierForBalance(balance);
 }
 
 export function playSoundEffect(
@@ -191,6 +282,7 @@ export function buildNewUser(params: {
   password: string;
 }): UserAccount {
   const now = new Date().toISOString();
+  const today = getTodayDateKey();
   const id = `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
   return {
@@ -200,10 +292,11 @@ export function buildNewUser(params: {
     password: params.password,
     balance: STARTING_BALANCE,
     tasbihTotal: 0,
-    lastPrayerDate: getTodayDateKey(),
+    lastPrayerDate: today,
     prayers: createEmptyPrayers(),
     tasks: [],
-    preferences: { ...DEFAULT_PREFERENCES },
+    preferences: { ...DEFAULT_PREFERENCES, ...loadUiPrefs() },
+    cosmetics: { ...DEFAULT_COSMETICS },
     transactions: [
       {
         id: `tx-welcome-${Date.now()}`,
@@ -226,6 +319,7 @@ export function loadStore(): WalletStore {
         activeUserId: null,
         conditionalTransfers: [],
         pendingDirectTransfers: [],
+        community: { ...DEFAULT_COMMUNITY_STATE },
       };
     }
     const parsed = JSON.parse(raw) as WalletStore;
@@ -235,6 +329,7 @@ export function loadStore(): WalletStore {
         activeUserId: null,
         conditionalTransfers: [],
         pendingDirectTransfers: [],
+        community: { ...DEFAULT_COMMUNITY_STATE },
       };
     }
     const today = getTodayDateKey();
@@ -246,21 +341,34 @@ export function loadStore(): WalletStore {
             (t) => !t.id.startsWith('sample-') && !t.id.startsWith('starter-')
           )
         : [];
+      const baseUser: UserAccount = {
+        ...user,
+        tasks: cleanTasks,
+        preferences: { ...DEFAULT_PREFERENCES, ...user.preferences },
+        cosmetics: normalizeCosmetics(user.cosmetics),
+      };
       syncedUsers[uid] =
         user.lastPrayerDate !== today
           ? {
-              ...user,
-              tasks: cleanTasks,
-              preferences: { ...DEFAULT_PREFERENCES, ...user.preferences },
+              ...baseUser,
               lastPrayerDate: today,
               prayers: createEmptyPrayers(),
             }
-          : {
-              ...user,
-              tasks: cleanTasks,
-              preferences: { ...DEFAULT_PREFERENCES, ...user.preferences },
-            };
+          : baseUser;
     }
+
+    const rawCommunity = parsed.community;
+    const community: CommunityState = {
+      posts: Array.isArray(rawCommunity?.posts) ? rawCommunity.posts : [],
+      pollVotes: Array.isArray(rawCommunity?.pollVotes) ? rawCommunity.pollVotes : [],
+      dropClaims:
+        rawCommunity?.dropClaims && typeof rawCommunity.dropClaims === 'object'
+          ? rawCommunity.dropClaims
+          : {},
+      upvotedPostIds: Array.isArray(rawCommunity?.upvotedPostIds)
+        ? rawCommunity.upvotedPostIds
+        : [],
+    };
 
     return {
       users: syncedUsers,
@@ -274,6 +382,7 @@ export function loadStore(): WalletStore {
       pendingDirectTransfers: Array.isArray(parsed.pendingDirectTransfers)
         ? parsed.pendingDirectTransfers
         : [],
+      community,
     };
   } catch {
     return {
@@ -281,6 +390,7 @@ export function loadStore(): WalletStore {
       activeUserId: null,
       conditionalTransfers: [],
       pendingDirectTransfers: [],
+      community: { ...DEFAULT_COMMUNITY_STATE },
     };
   }
 }
@@ -303,6 +413,7 @@ export function saveStore(store: WalletStore): void {
         activeUserId: store.activeUserId,
         conditionalTransfers: store.conditionalTransfers,
         pendingDirectTransfers: store.pendingDirectTransfers,
+        community: store.community ?? DEFAULT_COMMUNITY_STATE,
       })
     );
   } catch {

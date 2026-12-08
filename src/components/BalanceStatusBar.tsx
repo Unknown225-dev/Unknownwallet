@@ -1,70 +1,108 @@
-import { BALANCE_TIERS, getBalanceTierInfo } from '../storage';
+import { getBalanceTierInfoLocalized, getBalanceTiersLocalized } from '../i18n';
+import {
+  getPrayerRewardForBalance,
+  getTierMultiplierForBalance,
+  PRAYER_REWARD,
+} from '../storage';
+import { AppLanguage } from '../types';
 
 interface BalanceStatusBarProps {
   balance: number;
+  lang?: AppLanguage;
 }
 
-export function BalanceStatusBar({ balance }: BalanceStatusBarProps) {
-  const info = getBalanceTierInfo(balance);
+export function BalanceStatusBar({ balance, lang = 'ar' }: BalanceStatusBarProps) {
+  const info = getBalanceTierInfoLocalized(balance, lang);
+  const tiers = getBalanceTiersLocalized(lang);
+  const multiplier = getTierMultiplierForBalance(balance);
+  const currentRate = getPrayerRewardForBalance(balance);
+  const isEn = lang === 'en';
 
   return (
-    <div className="p-4 rounded-xl bg-[#121212] border border-[#242424] space-y-3">
+    <div className="p-4 rounded-xl bg-zinc-50 dark:bg-[#121212] border border-zinc-200 dark:border-[#242424] space-y-3 transition-colors">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs sm:text-sm">
-          <span className="text-zinc-400">حالة الرصيد:</span>
-          <strong className="text-white font-bold">{info.label}</strong>
-          <span className="text-zinc-600" aria-hidden="true">·</span>
-          <span dir="ltr" className="font-mono-num text-xs text-zinc-400">
+        <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+          <span className="text-zinc-500 dark:text-zinc-400">
+            {isEn ? 'Balance Tier:' : 'حالة الرصيد:'}
+          </span>
+          <strong className="text-zinc-950 dark:text-white font-bold">{info.label}</strong>
+          <span className="text-zinc-400 dark:text-zinc-600" aria-hidden="true">·</span>
+          <span dir="ltr" className="font-mono-num text-xs text-zinc-500 dark:text-zinc-400">
             {info.rangeText}
           </span>
         </div>
 
-        <span className="font-mono-num text-xs font-semibold text-zinc-300">
-          {info.progressPercent}%
-        </span>
+        <div className="flex items-center gap-2">
+          <span
+            dir="ltr"
+            className="font-mono-num text-[11px] font-bold px-2 py-0.5 rounded-md bg-zinc-200/80 dark:bg-[#1e1e1e] text-zinc-900 dark:text-zinc-100"
+          >
+            ×{multiplier} · {currentRate} U
+          </span>
+          <span className="font-mono-num text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+            {info.progressPercent}%
+          </span>
+        </div>
       </div>
 
       {/* Progress Track */}
-      <div className="w-full h-2 bg-[#1e1e1e] rounded-full overflow-hidden">
+      <div className="w-full h-2 bg-zinc-200 dark:bg-[#1e1e1e] rounded-full overflow-hidden">
         <div
-          className="h-full bg-white transition-all duration-300 rounded-full"
+          className="h-full bg-zinc-950 dark:bg-white transition-all duration-300 rounded-full"
           style={{ width: `${Math.max(4, info.progressPercent)}%` }}
         />
       </div>
 
       {/* Tier Steps */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5">
-        {BALANCE_TIERS.map((tier, idx) => {
+        {tiers.map((tier, idx) => {
           const isCurrent = idx === info.activeIndex;
           const isPassed = idx < info.activeIndex;
+          const stepMult = Math.pow(2, idx);
+          const stepReward = PRAYER_REWARD * stepMult;
           return (
             <div
               key={tier.label}
               className={`text-[11px] leading-tight transition-colors ${
                 isCurrent
-                  ? 'text-white font-bold'
+                  ? 'text-zinc-950 dark:text-white font-bold'
                   : isPassed
-                  ? 'text-zinc-300'
-                  : 'text-zinc-500'
+                  ? 'text-zinc-700 dark:text-zinc-300'
+                  : 'text-zinc-400 dark:text-zinc-500'
               }`}
             >
               <div className="truncate">{tier.label}</div>
-              <div dir="ltr" className="font-mono-num text-[10px] text-zinc-500 truncate text-right">
-                {tier.rangeText}
+              <div
+                dir="ltr"
+                className={`font-mono-num text-[10px] text-zinc-500 truncate ${
+                  isEn ? 'text-left' : 'text-right'
+                }`}
+              >
+                {tier.rangeText} · ×{stepMult} ({stepReward} U)
               </div>
             </div>
           );
         })}
       </div>
 
-      {info.nextLabel && (
-        <p className="text-[11px] text-zinc-400">
-          المتبقي للوصول إلى «{info.nextLabel}»:{' '}
-          <span className="font-mono-num text-white font-semibold">
-            {info.remainingToNext.toLocaleString('en-US')} U
-          </span>
-        </p>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+        {info.nextLabel ? (
+          <p>
+            {isEn
+              ? `Remaining to reach "${info.nextLabel}" (doubles to ${currentRate * 2} U): `
+              : `المتبقي للوصول إلى «${info.nextLabel}» (مضاعفة إلى ${currentRate * 2} U): `}
+            <span className="font-mono-num text-zinc-950 dark:text-white font-semibold">
+              {info.remainingToNext.toLocaleString('en-US')} U
+            </span>
+          </p>
+        ) : (
+          <p>
+            {isEn
+              ? `Max tier reached · Prayer & Task rate: ${currentRate} U (×${multiplier})`
+              : `تم الوصول لأعلى شريط · معدل الصلاة والمهمة: ${currentRate} U (×${multiplier})`}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

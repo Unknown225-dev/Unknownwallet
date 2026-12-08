@@ -3,6 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/app-icon.png" />
+    <link rel="apple-touch-icon" href="/app-icon.png" />
     <title>unknown ·‿· — محفظة U والمهام</title>
     <meta
       name="description"
@@ -21,8 +23,26 @@
       href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&family=Silkscreen:wght@400;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('unknown_ui_prefs_v1');
+          var prefs = raw ? JSON.parse(raw) : null;
+          var lang = prefs && prefs.language === 'en' ? 'en' : 'ar';
+          var theme = prefs && prefs.theme === 'light' ? 'light' : 'dark';
+          var root = document.documentElement;
+          root.lang = lang;
+          root.dir = lang === 'en' ? 'ltr' : 'rtl';
+          if (theme === 'dark') {
+            root.classList.add('dark');
+          } else {
+            root.classList.remove('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-black text-white antialiased selection:bg-white selection:text-black">
+  <body class="bg-white text-zinc-950 dark:bg-black dark:text-white antialiased selection:bg-zinc-950 selection:text-white dark:selection:bg-white dark:selection:text-black transition-colors duration-200">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

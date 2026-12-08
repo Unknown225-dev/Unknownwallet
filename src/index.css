@@ -1,7 +1,20 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
+    --bg-canvas: #ffffff;
+    --bg-elevated: #f8fafc;
+    --bg-surface: #f4f4f5;
+    --bg-surface-hover: #e4e4e7;
+    --border-hairline: #e4e4e7;
+    --border-strong: #d4d4d8;
+    --text-primary: #09090b;
+    --text-secondary: #52525b;
+    --text-muted: #71717a;
+  }
+
+  html.dark {
     --bg-canvas: #000000;
     --bg-elevated: #0a0a0a;
     --bg-surface: #141414;
@@ -14,15 +27,15 @@
   }
 
   html {
-    background-color: #000000;
-    color: #ffffff;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
     font-family: 'Cairo', system-ui, -apple-system, sans-serif;
     scroll-behavior: smooth;
   }
 
   body {
-    background-color: #000000;
-    color: #ffffff;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
     min-height: 100vh;
     overflow-x: hidden;
   }
@@ -43,6 +56,11 @@
 
 /* Dotted pixel grid texture for subtle hero accent */
 .bg-dotted-grid {
+  background-image: radial-gradient(rgba(9, 9, 11, 0.1) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.dark .bg-dotted-grid {
   background-image: radial-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 1px);
   background-size: 16px 16px;
 }
@@ -62,21 +80,33 @@
   -webkit-backface-visibility: hidden;
 }
 
-/* Custom minimal scrollbar for dark surfaces */
+/* Custom minimal scrollbar for light and dark surfaces */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
+  background: #f4f4f5;
+}
+
+.dark ::-webkit-scrollbar-track {
   background: #0a0a0a;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #27272a;
+  background: #d4d4d8;
   border-radius: 3px;
 }
 
+.dark ::-webkit-scrollbar-thumb {
+  background: #27272a;
+}
+
 ::-webkit-scrollbar-thumb:hover {
+  background: #a1a1aa;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
   background: #3f3f46;
 }

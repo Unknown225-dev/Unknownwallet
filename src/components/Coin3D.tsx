@@ -1,15 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AppLanguage } from '../types';
 
 interface Coin3DProps {
   size?: number;
   interactiveHint?: boolean;
   autoSpin?: boolean;
+  lang?: AppLanguage;
 }
 
 export function Coin3D({
   size = 164,
   interactiveHint = true,
   autoSpin = true,
+  lang = 'ar',
 }: Coin3DProps) {
   const [rotation, setRotation] = useState({ x: 6, y: 20 });
   const isDraggingRef = useRef(false);
@@ -99,7 +102,7 @@ export function Coin3D({
         onPointerCancel={handlePointerUp}
         onDoubleClick={handleQuickSpin}
         role="img"
-        aria-label="عملة U ثلاثية الأبعاد تفاعلية"
+        aria-label={lang === 'en' ? 'Interactive 3D U Coin' : 'عملة U ثلاثية الأبعاد تفاعلية'}
       >
         <div
           className="coin-body relative w-full h-full"
@@ -122,7 +125,7 @@ export function Coin3D({
 
           {/* Front Face: Bold U Currency Emblem */}
           <div
-            className="coin-face absolute inset-0 rounded-full flex items-center justify-center overflow-hidden border-2 border-white/85 shadow-[0_0_32px_rgba(255,255,255,0.12)]"
+            className="coin-face absolute inset-0 rounded-full flex items-center justify-center overflow-hidden border-2 border-zinc-800 dark:border-white/85 shadow-[0_10px_28px_rgba(0,0,0,0.22)] dark:shadow-[0_0_32px_rgba(255,255,255,0.12)]"
             style={{
               transform: 'translateZ(6px)',
               background:
@@ -150,7 +153,7 @@ export function Coin3D({
 
           {/* Back Face: ·‿· Emblem */}
           <div
-            className="coin-face absolute inset-0 rounded-full flex items-center justify-center overflow-hidden border-2 border-white/80 shadow-[0_0_32px_rgba(255,255,255,0.12)]"
+            className="coin-face absolute inset-0 rounded-full flex items-center justify-center overflow-hidden border-2 border-zinc-800 dark:border-white/80 shadow-[0_10px_28px_rgba(0,0,0,0.22)] dark:shadow-[0_0_32px_rgba(255,255,255,0.12)]"
             style={{
               transform: 'rotateY(180deg) translateZ(6px)',
               background:
@@ -177,9 +180,11 @@ export function Coin3D({
         <button
           type="button"
           onClick={handleQuickSpin}
-          className="text-xs text-zinc-400 hover:text-white transition-colors cursor-pointer"
+          className="text-xs text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white transition-colors cursor-pointer"
         >
-          اسحب لتدوير العملة · اضغط للدوران السريع
+          {lang === 'en'
+            ? 'Drag to rotate coin · Tap for quick spin'
+            : 'اسحب لتدوير العملة · اضغط للدوران السريع'}
         </button>
       )}
     </div>

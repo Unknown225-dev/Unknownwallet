@@ -1,0 +1,274 @@
+{
+  "entities": {
+    "WalletProfile": {
+      "title": "WalletProfile",
+      "description": "User wallet profile synced with Google Sign-In including cosmetic profile customization",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "balance": {
+          "type": "number"
+        },
+        "tasbihTotal": {
+          "type": "integer"
+        },
+        "lastPrayerDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "prayers": {
+          "type": "object"
+        },
+        "preferences": {
+          "type": "object"
+        },
+        "cosmetics": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "username",
+        "balance",
+        "tasbihTotal",
+        "lastPrayerDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Ledger entry for a user wallet",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "prayer",
+            "game",
+            "task",
+            "tasbih",
+            "penalty",
+            "transfer_out",
+            "transfer_in",
+            "conditional_out",
+            "conditional_in",
+            "store_purchase",
+            "welcome"
+          ]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "title", "type", "amount", "createdAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Public non-PII community post (pinned note, highlighted transfer, suggestion, perk)",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["pinned_note", "public_transfer", "suggestion", "perk_shoutout", "perk_topic"]
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authorUsername": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$"
+        },
+        "authorFace": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "authorTitle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "authorBadges": {
+          "type": "array"
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "meta": {
+          "type": "object"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "expiresAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "kind", "authorName", "authorUsername", "body", "isPublic", "createdAt"]
+    },
+    "PollVote": {
+      "title": "PollVote",
+      "description": "Single vote record per user per community poll with 1x or 2x weight",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pollId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "optionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "weight": {
+          "type": "integer"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "pollId", "ownerUid", "optionId", "weight", "isPublic", "createdAt"]
+    },
+    "DropClaim": {
+      "title": "DropClaim",
+      "description": "Single limited-edition store drop claim record per user",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dropId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUsername": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "dropId", "ownerUid", "authorUsername", "isPublic", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/WalletProfile" },
+      "description": "Private wallet state and cosmetics for Google-authenticated users"
+    },
+    "/wallets/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Private transaction history for a user wallet"
+    },
+    "/community_posts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Public non-PII community posts, pinned notes, highlighted transfers, and suggestions"
+    },
+    "/poll_votes/{voteId}": {
+      "schema": { "$ref": "#/entities/PollVote" },
+      "description": "Community poll votes keyed by pollId_uid"
+    },
+    "/drop_claims/{claimId}": {
+      "schema": { "$ref": "#/entities/DropClaim" },
+      "description": "Limited edition drop claim records keyed by dropId_uid"
+    }
+  }
+}

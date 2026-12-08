@@ -1,0 +1,288 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidWalletProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'name',
+          'username',
+          'balance',
+          'tasbihTotal',
+          'lastPrayerDate',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'name',
+          'username',
+          'email',
+          'balance',
+          'tasbihTotal',
+          'lastPrayerDate',
+          'prayers',
+          'preferences',
+          'cosmetics',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.username is string
+        && data.username.size() >= 1
+        && data.username.size() <= 64
+        && data.username.matches('^[a-zA-Z0-9_.\\-]+$')
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.balance is number
+        && data.balance >= 0
+        && data.balance <= 1000000000
+        && data.tasbihTotal is int
+        && data.tasbihTotal >= 0
+        && data.lastPrayerDate is string
+        && data.lastPrayerDate.size() == 10
+        && (!('prayers' in data) || data.prayers is map)
+        && (!('preferences' in data) || data.preferences is map)
+        && (!('cosmetics' in data) || data.cosmetics is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data, userId, txId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'title', 'type', 'amount', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'title', 'type', 'amount', 'createdAt'])
+        && data.id is string
+        && data.id.size() >= 1
+        && data.id.size() <= 128
+        && data.id == txId
+        && data.ownerUid is string
+        && data.ownerUid.size() >= 1
+        && data.ownerUid.size() <= 128
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.type is string
+        && data.type.size() >= 1
+        && data.type.size() <= 32
+        && data.type in ['prayer', 'game', 'task', 'tasbih', 'penalty', 'transfer_out', 'transfer_in', 'conditional_out', 'conditional_in', 'store_purchase', 'welcome']
+        && data.amount is number
+        && data.amount >= -1000000000
+        && data.amount <= 1000000000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCommunityPost(data, postId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'kind',
+          'authorName',
+          'authorUsername',
+          'body',
+          'isPublic',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'kind',
+          'authorName',
+          'authorUsername',
+          'authorFace',
+          'authorTitle',
+          'authorBadges',
+          'body',
+          'meta',
+          'isPublic',
+          'expiresAtMs',
+          'createdAt'
+        ])
+        && data.id is string
+        && data.id == postId
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.kind is string
+        && data.kind in ['pinned_note', 'public_transfer', 'suggestion', 'perk_shoutout', 'perk_topic']
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 100
+        && data.authorUsername is string
+        && data.authorUsername.size() >= 1
+        && data.authorUsername.size() <= 64
+        && data.authorUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && (!('authorFace' in data) || (data.authorFace is string && data.authorFace.size() <= 16))
+        && (!('authorTitle' in data) || (data.authorTitle is string && data.authorTitle.size() <= 80))
+        && (!('authorBadges' in data) || (data.authorBadges is list && data.authorBadges.size() <= 6 && (data.authorBadges.size() == 0 || data.authorBadges[0] is string)))
+        && data.body is string
+        && data.body.size() >= 1
+        && data.body.size() <= 400
+        && (!('meta' in data) || data.meta is map)
+        && data.isPublic is bool
+        && data.isPublic == true
+        && (!('expiresAtMs' in data) || data.expiresAtMs is number)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPollVote(data, voteId) {
+      return data.keys().hasAll(['id', 'pollId', 'ownerUid', 'optionId', 'weight', 'isPublic', 'createdAt'])
+        && data.keys().hasOnly(['id', 'pollId', 'ownerUid', 'optionId', 'weight', 'isPublic', 'createdAt'])
+        && data.id is string
+        && data.id == voteId
+        && data.pollId is string
+        && data.pollId.size() >= 1
+        && data.pollId.size() <= 64
+        && data.pollId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.id == data.pollId + '_' + request.auth.uid
+        && data.optionId is string
+        && data.optionId.size() >= 1
+        && data.optionId.size() <= 64
+        && data.weight is int
+        && data.weight in [1, 2]
+        && data.isPublic is bool
+        && data.isPublic == true
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDropClaim(data, claimId) {
+      return data.keys().hasAll(['id', 'dropId', 'ownerUid', 'authorUsername', 'isPublic', 'createdAt'])
+        && data.keys().hasOnly(['id', 'dropId', 'ownerUid', 'authorUsername', 'isPublic', 'createdAt'])
+        && data.id is string
+        && data.id == claimId
+        && data.dropId is string
+        && data.dropId.size() >= 1
+        && data.dropId.size() <= 64
+        && data.dropId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.id == data.dropId + '_' + request.auth.uid
+        && data.authorUsername is string
+        && data.authorUsername.size() >= 1
+        && data.authorUsername.size() <= 64
+        && data.authorUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.isPublic is bool
+        && data.isPublic == true
+        && data.createdAt is timestamp;
+    }
+
+    match /wallets/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidWalletProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidWalletProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'username',
+          'email',
+          'balance',
+          'tasbihTotal',
+          'lastPrayerDate',
+          'prayers',
+          'preferences',
+          'cosmetics',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /transactions/{txId} {
+        allow get: if isValidId(userId)
+          && isValidId(txId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/wallets/$(userId));
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/wallets/$(userId));
+        allow create: if isValidId(userId)
+          && isValidId(txId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/wallets/$(userId))
+          && isValidTransaction(incoming(), userId, txId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    match /community_posts/{postId} {
+      allow get: if isValidId(postId) && isVerifiedUser() && resource.data.isPublic == true;
+      allow list: if isVerifiedUser() && resource.data.isPublic == true;
+      allow create: if isValidId(postId)
+        && isVerifiedUser()
+        && isValidCommunityPost(incoming(), postId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(postId)
+        && isVerifiedUser()
+        && existing().ownerUid == request.auth.uid;
+    }
+
+    match /poll_votes/{voteId} {
+      allow get: if isValidId(voteId) && isVerifiedUser() && resource.data.isPublic == true;
+      allow list: if isVerifiedUser() && resource.data.isPublic == true;
+      allow create: if isValidId(voteId)
+        && isVerifiedUser()
+        && isValidPollVote(incoming(), voteId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /drop_claims/{claimId} {
+      allow get: if isValidId(claimId) && isVerifiedUser() && resource.data.isPublic == true;
+      allow list: if isVerifiedUser() && resource.data.isPublic == true;
+      allow create: if isValidId(claimId)
+        && isVerifiedUser()
+        && isValidDropClaim(incoming(), claimId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

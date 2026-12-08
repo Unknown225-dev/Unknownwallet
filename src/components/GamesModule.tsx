@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { RotateCcw, Trophy } from 'lucide-react';
 import { GAME_WIN_REWARD } from '../storage';
+import { AppLanguage } from '../types';
 
 interface GamesModuleProps {
+  lang?: AppLanguage;
   onWinGame: (gameName: string) => void;
 }
 
@@ -40,14 +42,12 @@ function pickComputerXoMove(board: CellValue[]): number {
 
   if (emptyIndices.length === 0) return -1;
 
-  // 1. Win if possible
   for (const idx of emptyIndices) {
     const next = [...board];
     next[idx] = 'O';
     if (checkXoWinner(next).winner === 'O') return idx;
   }
 
-  // 2. Block player occasionally (80% smart, 20% playful so user has fair winning odds)
   if (Math.random() < 0.8) {
     for (const idx of emptyIndices) {
       const next = [...board];
@@ -56,27 +56,25 @@ function pickComputerXoMove(board: CellValue[]): number {
     }
   }
 
-  // 3. Center or random open cell
   if (board[4] === null && Math.random() < 0.6) return 4;
   return emptyIndices[Math.floor(Math.random() * emptyIndices.length)];
 }
 
-const RPS_META: { id: RpsMove; label: string; glyph: string }[] = [
-  { id: 'rock', label: 'حجرة', glyph: '✊' },
-  { id: 'paper', label: 'ورقة', glyph: '✋' },
-  { id: 'scissors', label: 'مقص', glyph: '✌️' },
+const RPS_META: { id: RpsMove; ar: string; en: string; glyph: string }[] = [
+  { id: 'rock', ar: 'حجرة', en: 'Rock', glyph: '✊' },
+  { id: 'paper', ar: 'ورقة', en: 'Paper', glyph: '✋' },
+  { id: 'scissors', ar: 'مقص', en: 'Scissors', glyph: '✌️' },
 ];
 
-export function GamesModule({ onWinGame }: GamesModuleProps) {
+export function GamesModule({ lang = 'ar', onWinGame }: GamesModuleProps) {
+  const isEn = lang === 'en';
   const [activeGame, setActiveGame] = useState<'xo' | 'rps'>('xo');
 
-  // XO state
   const [board, setBoard] = useState<CellValue[]>(Array(9).fill(null));
   const [isComputerTurn, setIsComputerTurn] = useState(false);
   const [xoStats, setXoStats] = useState({ wins: 0, draws: 0, losses: 0 });
   const xoResult = checkXoWinner(board);
 
-  // RPS state
   const [rpsLastRound, setRpsLastRound] = useState<{
     player: RpsMove;
     computer: RpsMove;
@@ -114,7 +112,7 @@ export function GamesModule({ onWinGame }: GamesModuleProps) {
     const after = checkXoWinner(nextBoard);
     if (after.winner === 'X') {
       setXoStats((s) => ({ ...s, wins: s.wins + 1 }));
-      onWinGame('لعبة إكس أو (XO)');
+      onWinGame(isEn ? 'Tic-Tac-Toe (XO)' : 'لعبة إكس أو (XO)');
     } else if (after.winner === 'draw') {
       setXoStats((s) => ({ ...s, draws: s.draws + 1 }));
     } else {
@@ -143,7 +141,7 @@ export function GamesModule({ onWinGame }: GamesModuleProps) {
     setRpsLastRound({ player: playerMove, computer: computerMove, outcome });
     if (outcome === 'win') {
       setRpsStats((s) => ({ ...s, wins: s.wins + 1 }));
-      onWinGame('لعبة حجرة ورق مقص');
+      onWinGame(isEn ? 'Rock Paper Scissors' : 'لعبة حجرة ورق مقص');
     } else if (outcome === 'lose') {
       setRpsStats((s) => ({ ...s, losses: s.losses + 1 }));
     } else {
@@ -151,41 +149,62 @@ export function GamesModule({ onWinGame }: GamesModuleProps) {
     }
   };
 
+  const getRpsLabel = (move: RpsMove) => {
+    const found = RPS_META.find((m) => m.id === move);
+    return found ? (isEn ? found.en : found.ar) : move;
+  };
+
   return (
-    <section className="bg-[#0e0e0e] border border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5">
+    <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
-          <h2 className="text-lg sm:text-xl font-bold text-white">الألعاب المصغّرة</h2>
-          <p className="text-xs text-zinc-400">
-            نافس الحاسوب واربح{' '}
-            <span className="font-mono-num text-white font-semibold">+{GAME_WIN_REWARD} U</span>{' '}
-            عند كل فوز
+          <h2 className="text-lg sm:text-xl font-bold text-zinc-950 dark:text-white">
+            {isEn ? 'Mini-Games' : 'الألعاب المصغّرة'}
+          </h2>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            {isEn ? (
+              <>
+                Play against the CPU and win{' '}
+                <span className="font-mono-num text-zinc-950 dark:text-white font-semibold">
+                  +{GAME_WIN_REWARD} U
+                </span>{' '}
+                every victory
+              </>
+            ) : (
+              <>
+                نافس الحاسوب واربح{' '}
+                <span className="font-mono-num text-zinc-950 dark:text-white font-semibold">
+                  +{GAME_WIN_REWARD} U
+                </span>{' '}
+                عند كل فوز
+              </>
+            )}
           </p>
         </div>
 
         {/* Game Switcher */}
-        <div className="flex items-center gap-1 p-1 bg-[#171717] rounded-xl border border-[#262626]">
+        <div className="flex items-center gap-1 p-1 bg-zinc-200/80 dark:bg-[#171717] rounded-xl border border-zinc-200 dark:border-[#262626]">
           <button
             type="button"
             onClick={() => setActiveGame('xo')}
             className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
               activeGame === 'xo'
-                ? 'bg-white text-black'
-                : 'text-zinc-400 hover:text-white'
+                ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
+                : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
             }`}
           >
-            إكس أو (XO)
+            {isEn ? 'Tic-Tac-Toe (XO)' : 'إكس أو (XO)'}
           </button>
           <button
             type="button"
             onClick={() => setActiveGame('rps')}
             className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
               activeGame === 'rps'
-                ? 'bg-white text-black'
-                : 'text-zinc-400 hover:text-white'
+                ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
+                : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
             }`}
           >
-            حجرة ورق مقص
+            {isEn ? 'Rock Paper Scissors' : 'حجرة ورق مقص'}
           </button>
         </div>
       </div>
@@ -193,26 +212,38 @@ export function GamesModule({ onWinGame }: GamesModuleProps) {
       {activeGame === 'xo' ? (
         <div className="space-y-5">
           {/* Status + Score */}
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#131313] border border-[#242424]">
-            <div className="text-sm font-bold text-white">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white dark:bg-[#131313] border border-zinc-200 dark:border-[#242424]">
+            <div className="text-sm font-bold text-zinc-950 dark:text-white">
               {xoResult.winner === 'X' ? (
-                <span className="inline-flex items-center gap-1.5 text-emerald-400">
+                <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
                   <Trophy className="w-4 h-4" />
-                  <span>فزت! تم إضافة +{GAME_WIN_REWARD} U</span>
+                  <span>
+                    {isEn
+                      ? `You won! +${GAME_WIN_REWARD} U added`
+                      : `فزت! تم إضافة +${GAME_WIN_REWARD} U`}
+                  </span>
                 </span>
               ) : xoResult.winner === 'O' ? (
-                <span className="text-red-400">فاز الحاسوب هذه الجولة</span>
+                <span className="text-red-600 dark:text-red-400">
+                  {isEn ? 'CPU won this round' : 'فاز الحاسوب هذه الجولة'}
+                </span>
               ) : xoResult.winner === 'draw' ? (
-                <span className="text-zinc-300">تعادل! جرب جولة جديدة</span>
+                <span className="text-zinc-600 dark:text-zinc-300">
+                  {isEn ? 'Draw! Play another round' : 'تعادل! جرب جولة جديدة'}
+                </span>
               ) : isComputerTurn ? (
-                <span className="text-zinc-400">دور الحاسوب (O)...</span>
+                <span className="text-zinc-500 dark:text-zinc-400">
+                  {isEn ? 'CPU turn (O)...' : 'دور الحاسوب (O)...'}
+                </span>
               ) : (
-                <span>دورك (X) — اختر خانة</span>
+                <span>{isEn ? 'Your turn (X) — Pick a cell' : 'دورك (X) — اختر خانة'}</span>
               )}
             </div>
 
-            <div className="text-xs text-zinc-400 font-mono-num">
-              فوز {xoStats.wins} · تعادل {xoStats.draws} · خسارة {xoStats.losses}
+            <div className="text-xs text-zinc-500 dark:text-zinc-400 font-mono-num">
+              {isEn
+                ? `W ${xoStats.wins} · D ${xoStats.draws} · L ${xoStats.losses}`
+                : `فوز ${xoStats.wins} · تعادل ${xoStats.draws} · خسارة ${xoStats.losses}`}
             </div>
           </div>
 
@@ -228,14 +259,14 @@ export function GamesModule({ onWinGame }: GamesModuleProps) {
                   disabled={cell !== null || xoResult.winner !== null || isComputerTurn}
                   className={`aspect-square rounded-xl border text-3xl font-mono-num font-bold flex items-center justify-center transition-all cursor-pointer disabled:cursor-default ${
                     isWinCell
-                      ? 'bg-white text-black border-white'
+                      ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
                       : cell === 'X'
-                      ? 'bg-[#1a1a1a] text-white border-[#3a3a3a]'
+                      ? 'bg-zinc-100 text-zinc-950 border-zinc-400 dark:bg-[#1a1a1a] dark:text-white dark:border-[#3a3a3a]'
                       : cell === 'O'
-                      ? 'bg-[#141414] text-zinc-400 border-[#282828]'
-                      : 'bg-[#121212] hover:bg-[#1b1b1b] border-[#262626] hover:border-zinc-500 active:scale-[0.96]'
+                      ? 'bg-zinc-50 text-zinc-500 border-zinc-300 dark:bg-[#141414] dark:text-zinc-400 dark:border-[#282828]'
+                      : 'bg-white hover:bg-zinc-100 border-zinc-200 hover:border-zinc-500 dark:bg-[#121212] dark:hover:bg-[#1b1b1b] dark:border-[#262626] dark:hover:border-zinc-500 active:scale-[0.96]'
                   }`}
-                  aria-label={`خانة ${idx + 1}`}
+                  aria-label={isEn ? `Cell ${idx + 1}` : `خانة ${idx + 1}`}
                 >
                   {cell}
                 </button>
@@ -247,22 +278,24 @@ export function GamesModule({ onWinGame }: GamesModuleProps) {
             <button
               type="button"
               onClick={resetXo}
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#181818] border border-[#2f2f2f] hover:border-white/60 text-xs sm:text-sm font-bold text-white transition-colors flex items-center gap-2 cursor-pointer"
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-white dark:bg-[#181818] border border-zinc-300 dark:border-[#2f2f2f] hover:border-zinc-950 dark:hover:border-white/60 text-xs sm:text-sm font-bold text-zinc-950 dark:text-white transition-colors flex items-center gap-2 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
-              <span>جولة جديدة</span>
+              <span>{isEn ? 'New Round' : 'جولة جديدة'}</span>
             </button>
           </div>
         </div>
       ) : (
         <div className="space-y-5">
           {/* RPS Score */}
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#131313] border border-[#242424]">
-            <span className="text-xs sm:text-sm font-semibold text-zinc-300">
-              اختر حركتك لمواجهة الحاسوب فوراً
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white dark:bg-[#131313] border border-zinc-200 dark:border-[#242424]">
+            <span className="text-xs sm:text-sm font-semibold text-zinc-700 dark:text-zinc-300">
+              {isEn ? 'Choose your move to challenge CPU' : 'اختر حركتك لمواجهة الحاسوب فوراً'}
             </span>
-            <span className="text-xs text-zinc-400 font-mono-num">
-              فوز {rpsStats.wins} · تعادل {rpsStats.draws} · خسارة {rpsStats.losses}
+            <span className="text-xs text-zinc-500 dark:text-zinc-400 font-mono-num">
+              {isEn
+                ? `W ${rpsStats.wins} · D ${rpsStats.draws} · L ${rpsStats.losses}`
+                : `فوز ${rpsStats.wins} · تعادل ${rpsStats.draws} · خسارة ${rpsStats.losses}`}
             </span>
           </div>
 
@@ -273,45 +306,53 @@ export function GamesModule({ onWinGame }: GamesModuleProps) {
                 key={item.id}
                 type="button"
                 onClick={() => handlePlayRps(item.id)}
-                className="min-h-[96px] p-4 rounded-xl bg-[#141414] hover:bg-[#1e1e1e] border border-[#282828] hover:border-white/70 active:scale-[0.97] transition-all flex flex-col items-center justify-center gap-2 cursor-pointer"
+                className="min-h-[96px] p-4 rounded-xl bg-white hover:bg-zinc-100 dark:bg-[#141414] dark:hover:bg-[#1e1e1e] border border-zinc-200 dark:border-[#282828] hover:border-zinc-950 dark:hover:border-white/70 active:scale-[0.97] transition-all flex flex-col items-center justify-center gap-2 cursor-pointer"
               >
                 <span className="text-3xl leading-none" aria-hidden="true">
                   {item.glyph}
                 </span>
-                <span className="text-xs sm:text-sm font-bold text-white">{item.label}</span>
+                <span className="text-xs sm:text-sm font-bold text-zinc-950 dark:text-white">
+                  {isEn ? item.en : item.ar}
+                </span>
               </button>
             ))}
           </div>
 
           {/* Last Round Result */}
           {rpsLastRound ? (
-            <div className="p-4 rounded-xl bg-[#121212] border border-[#262626] flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-right">
-              <div className="text-xs sm:text-sm text-zinc-300">
-                اختيارك:{' '}
-                <strong className="text-white">
-                  {RPS_META.find((m) => m.id === rpsLastRound.player)?.label}
+            <div className="p-4 rounded-xl bg-white dark:bg-[#121212] border border-zinc-200 dark:border-[#262626] flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-start">
+              <div className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-300">
+                {isEn ? 'You picked: ' : 'اختيارك: '}
+                <strong className="text-zinc-950 dark:text-white">
+                  {getRpsLabel(rpsLastRound.player)}
                 </strong>{' '}
-                · اختيار الحاسوب:{' '}
-                <strong className="text-white">
-                  {RPS_META.find((m) => m.id === rpsLastRound.computer)?.label}
+                · {isEn ? 'CPU picked: ' : 'اختيار الحاسوب: '}
+                <strong className="text-zinc-950 dark:text-white">
+                  {getRpsLabel(rpsLastRound.computer)}
                 </strong>
               </div>
 
               <div className="text-sm font-bold shrink-0">
                 {rpsLastRound.outcome === 'win' ? (
-                  <span className="text-emerald-400">
-                    فزت! +{GAME_WIN_REWARD} U
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    {isEn ? `You Won! +${GAME_WIN_REWARD} U` : `فزت! +${GAME_WIN_REWARD} U`}
                   </span>
                 ) : rpsLastRound.outcome === 'lose' ? (
-                  <span className="text-red-400">خسرت الجولة</span>
+                  <span className="text-red-600 dark:text-red-400">
+                    {isEn ? 'You Lost' : 'خسرت الجولة'}
+                  </span>
                 ) : (
-                  <span className="text-zinc-300">تعادل</span>
+                  <span className="text-zinc-600 dark:text-zinc-300">
+                    {isEn ? 'Draw' : 'تعادل'}
+                  </span>
                 )}
               </div>
             </div>
           ) : (
             <p className="text-center text-xs text-zinc-500">
-              اضغط على حجرة أو ورقة أو مقص لبدء اللعب
+              {isEn
+                ? 'Tap Rock, Paper, or Scissors to start'
+                : 'اضغط على حجرة أو ورقة أو مقص لبدء اللعب'}
             </p>
           )}
         </div>

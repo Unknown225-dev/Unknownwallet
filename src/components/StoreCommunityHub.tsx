@@ -1,0 +1,1383 @@
+import React, { useState } from 'react';
+import {
+  ArrowUp,
+  Award,
+  Box,
+  Check,
+  Clock,
+  Copy,
+  Download,
+  Flame,
+  Lock,
+  MessageSquarePlus,
+  Pin,
+  Send,
+  ShoppingBag,
+  Sparkles,
+  Unlock,
+  Users,
+  Vote,
+  X,
+} from 'lucide-react';
+import {
+  formatTimestampLocalized,
+  getBackstageAssetLocalized,
+  getCommunityPollLocalized,
+  getStoreItemLocalized,
+  getTierLabelLocalized,
+  getTitleTextLocalized,
+} from '../i18n';
+import {
+  BACKSTAGE_PACK_ASSETS,
+  COMMUNITY_POLLS,
+  DEFAULT_FACE,
+  getStoreItemById,
+  MYSTERY_DROP_PRICE,
+  STORE_CATALOG,
+  StoreCatalogItem,
+} from '../storeCatalog';
+import {
+  AppLanguage,
+  CommunityState,
+  ProfileAccentTheme,
+  ProfileFrameStyle,
+  UserAccount,
+  UserCosmetics,
+} from '../types';
+import { ProfileBadgeList } from './ProfileBadges';
+
+export type HubSection = 'shop' | 'locker' | 'community' | 'perks';
+type ShopFilter = 'all' | 'starter' | 'mid' | 'rare' | 'limited';
+
+interface StoreCommunityHubProps {
+  user: UserAccount;
+  cosmetics: UserCosmetics;
+  community: CommunityState;
+  initialSection?: HubSection;
+  lang?: AppLanguage;
+  onPurchaseItem: (item: StoreCatalogItem, inputText?: string) => string | null;
+  onOpenMysteryDrop: () => { error?: string; rewardName?: string; refundAmount?: number };
+  onUpdateCosmetics: (next: Partial<UserCosmetics>) => void;
+  onCastPollVote: (pollId: string, optionId: string) => void;
+  onToggleUpvotePost: (postId: string) => void;
+}
+
+export function StoreCommunityHub({
+  user,
+  cosmetics,
+  community,
+  initialSection = 'shop',
+  lang = 'ar',
+  onPurchaseItem,
+  onOpenMysteryDrop,
+  onUpdateCosmetics,
+  onCastPollVote,
+  onToggleUpvotePost,
+}: StoreCommunityHubProps) {
+  const isEn = lang === 'en';
+  const [section, setSection] = useState<HubSection>(initialSection);
+  const [shopFilter, setShopFilter] = useState<ShopFilter>('all');
+  const [promptItem, setPromptItem] = useState<StoreCatalogItem | null>(null);
+  const [promptInput, setPromptInput] = useState('');
+  const [promptError, setPromptError] = useState<string | null>(null);
+  const [mysteryResult, setMysteryResult] = useState<string | null>(null);
+  const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
+
+  const nowMs = Date.now();
+
+  const equippedTitleText = getTitleTextLocalized(
+    cosmetics.equippedTitleId ? getStoreItemById(cosmetics.equippedTitleId) : undefined,
+    lang
+  );
+
+  const ownedBadges = STORE_CATALOG.filter(
+    (i) => i.kind === 'badge' && cosmetics.ownedItems.includes(i.id)
+  );
+  const ownedTitles = STORE_CATALOG.filter(
+    (i) => i.kind === 'title' && cosmetics.ownedItems.includes(i.id)
+  );
+  const ownedFaces = [
+    DEFAULT_FACE,
+    ...STORE_CATALOG.filter(
+      (i) => i.kind === 'face' && cosmetics.ownedItems.includes(i.id) && i.faceValue
+    ).map((i) => i.faceValue as string),
+  ];
+
+  const handleToggleBadge = (badgeId: string) => {
+    const isEquipped = cosmetics.equippedBadges.includes(badgeId);
+    if (isEquipped) {
+      onUpdateCosmetics({
+        equippedBadges: cosmetics.equippedBadges.filter((id) => id !== badgeId),
+      });
+    } else {
+      const next = [...cosmetics.equippedBadges.slice(-2), badgeId];
+      onUpdateCosmetics({ equippedBadges: next });
+    }
+  };
+
+  const handleBuyClick = (item: StoreCatalogItem) => {
+    const localized = getStoreItemLocalized(item, lang);
+    if (localized.requiresInput) {
+      setPromptItem(localized);
+      setPromptInput('');
+      setPromptError(null);
+      return;
+    }
+    const err = onPurchaseItem(localized);
+    if (err) {
+      setPromptError(err);
+    }
+  };
+
+  const handlePromptSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!promptItem) return;
+    if (!promptInput.trim()) {
+      setPromptError(
+        isEn ? 'Please enter the required text before confirming.' : 'يرجى كتابة النص المطلوب قبل التأكيد.'
+      );
+      return;
+    }
+    const err = onPurchaseItem(promptItem, promptInput.trim());
+    if (err) {
+      setPromptError(err);
+      return;
+    }
+    setPromptItem(null);
+    setPromptInput('');
+    setPromptError(null);
+  };
+
+  const handleMysteryClick = () => {
+    const res = onOpenMysteryDrop();
+    if (res.error) {
+      setMysteryResult(res.error);
+      return;
+    }
+    if (res.refundAmount) {
+      setMysteryResult(
+        isEn
+          ? `You received ${res.rewardName} + ${res.refundAmount} U refund since you already own the full pool!`
+          : `حصلت على ${res.rewardName} + تعويض +${res.refundAmount} U لأنك تمتلك كل العناصر!`
+      );
+    } else if (res.rewardName) {
+      setMysteryResult(
+        isEn
+          ? `Congrats! Mystery Drop unlocked: ${res.rewardName}`
+          : `مبروك! حصلت من صندوق الغموض على: ${res.rewardName}`
+      );
+    }
+  };
+
+  const handleCopyCode = (id: string, code: string) => {
+    if (navigator.clipboard) {
+      void navigator.clipboard.writeText(code).catch(() => undefined);
+    }
+    setCopiedCodeId(id);
+    window.setTimeout(() => setCopiedCodeId(null), 2000);
+  };
+
+  const handleDownloadAsset = (filename: string, content: string) => {
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const filteredShopItems = STORE_CATALOG.filter((item) => {
+    if (shopFilter === 'limited') {
+      return Boolean(item.maxStock || item.seasonalEndsAtMs);
+    }
+    if (shopFilter === 'starter' || shopFilter === 'mid' || shopFilter === 'rare') {
+      return item.tier === shopFilter;
+    }
+    return true;
+  });
+
+  const activePinnedNotes = community.posts.filter(
+    (p) => p.kind === 'pinned_note' && (!p.expiresAtMs || p.expiresAtMs > nowMs)
+  );
+  const publicTransfers = community.posts.filter((p) => p.kind === 'public_transfer');
+  const communitySuggestions = community.posts.filter(
+    (p) => p.kind === 'suggestion' || p.kind === 'perk_topic' || p.kind === 'perk_shoutout'
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Hub Header + Sub-Navigation */}
+      <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-xl sm:text-2xl font-bold text-zinc-950 dark:text-white">
+              {isEn ? 'Style Store & Community Hub' : 'متجر التميّز وساحة المجتمع'}
+            </h2>
+            <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
+              {isEn
+                ? 'Identity customization, community presence, limited drops, and anti-inflation sinks with zero pay-to-win'
+                : 'تخصيص الهوية، حضور المجتمع، إصدارات محدودة، وحرق متوازن للعملة دون شراء قوة لعب'}
+            </p>
+          </div>
+          <div className={isEn ? 'text-right' : 'text-left'}>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              {isEn ? 'Available to Spend' : 'الرصيد المتاح للشراء'}
+            </p>
+            <p className="font-mono-num text-xl font-bold text-zinc-950 dark:text-white">
+              {user.balance.toLocaleString('en-US')} U
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-zinc-200/80 dark:bg-[#161616] border border-zinc-200 dark:border-[#262626] rounded-xl">
+          {[
+            { id: 'shop', label: isEn ? 'Store & Drops' : 'المتجر والعناصر', icon: ShoppingBag },
+            { id: 'locker', label: isEn ? 'My Locker' : 'خزانتي والتخصيص', icon: Award },
+            { id: 'community', label: isEn ? 'Community Hub' : 'ساحة المجتمع', icon: Users },
+            { id: 'perks', label: isEn ? 'Perks & Vault' : 'الامتيازات والكواليس', icon: Unlock },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = section === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSection(tab.id as HubSection)}
+                className={`min-h-[44px] px-3 rounded-lg text-xs sm:text-sm font-bold transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
+                    : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* === SECTION 1: SHOP === */}
+      {section === 'shop' && (
+        <div className="space-y-6">
+          {/* Mystery Drop Banner */}
+          <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#2b2b2b] rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5 transition-colors">
+            <div className="space-y-2 max-w-2xl">
+              <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                <Box className="w-4 h-4 text-zinc-950 dark:text-white" />
+                <span>
+                  {isEn
+                    ? 'Random Mystery Drop · Virtual U Only · Zero Real Money'
+                    : 'صندوق الغموض العشوائي · عملة U افتراضية فقط · بدون دفع حقيقي'}
+                </span>
+              </div>
+              <h3 className="text-lg sm:text-xl font-bold text-zinc-950 dark:text-white">
+                {isEn
+                  ? 'Open a Mystery Drop to unlock a random badge, title, or face'
+                  : 'افتح صندوق الغموض واحصل على شارة أو لقب أو وجه نادر'}
+              </h3>
+              <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                {isEn ? (
+                  <>
+                    Spend{' '}
+                    <span className="font-mono-num text-zinc-950 dark:text-white font-bold">
+                      {MYSTERY_DROP_PRICE} U
+                    </span>{' '}
+                    to draw a random unowned cosmetic item from the mystery pool.
+                  </>
+                ) : (
+                  <>
+                    ادفع{' '}
+                    <span className="font-mono-num text-zinc-950 dark:text-white font-bold">
+                      {MYSTERY_DROP_PRICE} U
+                    </span>{' '}
+                    لتفتح لك القرعة عنصراً عشوائياً من مجموعة الألقاب والشارات والوجوه غير المملوكة لديك.
+                  </>
+                )}
+              </p>
+              {mysteryResult && (
+                <p className="text-xs sm:text-sm font-bold text-emerald-600 dark:text-emerald-400 pt-1">
+                  {mysteryResult}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleMysteryClick}
+              disabled={user.balance < MYSTERY_DROP_PRICE}
+              className="min-h-[48px] px-6 py-3 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black font-bold text-sm hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>
+                {isEn
+                  ? `Open Mystery Drop (${MYSTERY_DROP_PRICE} U)`
+                  : `افتح صندوق الغموض (${MYSTERY_DROP_PRICE} U)`}
+              </span>
+            </button>
+          </section>
+
+          {/* Price Ladder & Category Filters */}
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              {
+                id: 'all',
+                label: isEn
+                  ? `All Items (${STORE_CATALOG.length})`
+                  : `كل العناصر (${STORE_CATALOG.length})`,
+              },
+              { id: 'starter', label: isEn ? 'Starter (25-50 U)' : 'رخيصة (25-50 U)' },
+              { id: 'mid', label: isEn ? 'Mid Tier (150-400 U)' : 'متوسطة (150-400 U)' },
+              { id: 'rare', label: isEn ? 'Rare (1000+ U)' : 'نادرة (1000+ U)' },
+              { id: 'limited', label: isEn ? 'Limited & Seasonal' : 'محدودة وموسمية' },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setShopFilter(f.id as ShopFilter)}
+                className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold border transition-colors whitespace-nowrap cursor-pointer ${
+                  shopFilter === f.id
+                    ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                    : 'bg-white dark:bg-[#121212] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#282828] hover:border-zinc-500'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Store Catalog Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredShopItems.map((rawItem) => {
+              const item = getStoreItemLocalized(rawItem, lang);
+              const isOwnedPermanent =
+                !item.consumable && cosmetics.ownedItems.includes(item.id);
+              const claims = community.dropClaims[item.id] || [];
+              const claimedCount = claims.length;
+              const isSoldOut =
+                typeof item.maxStock === 'number' &&
+                claimedCount >= item.maxStock &&
+                !isOwnedPermanent;
+              const isSeasonalExpired =
+                typeof item.seasonalEndsAtMs === 'number' &&
+                nowMs > item.seasonalEndsAtMs &&
+                !isOwnedPermanent;
+              const canAfford = user.balance >= item.price;
+
+              const remainingHours =
+                typeof item.seasonalEndsAtMs === 'number' && item.seasonalEndsAtMs > nowMs
+                  ? Math.max(1, Math.ceil((item.seasonalEndsAtMs - nowMs) / 3600000))
+                  : 0;
+
+              return (
+                <div
+                  key={item.id}
+                  className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 flex flex-col justify-between gap-4 transition-colors"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                      <span className="truncate">
+                        {getTierLabelLocalized(item.tier, lang)} ·{' '}
+                        {item.consumable
+                          ? isEn
+                            ? 'Consumable'
+                            : 'يُستهلك'
+                          : isEn
+                          ? 'Permanent'
+                          : 'دائم'}
+                      </span>
+                      <span className="font-mono-num text-sm font-bold text-zinc-950 dark:text-white shrink-0">
+                        {item.price.toLocaleString('en-US')} U
+                      </span>
+                    </div>
+
+                    {/* Visual Item Preview Box */}
+                    <div className="flex items-center justify-between gap-3 py-2 border-y border-zinc-200 dark:border-[#1b1b1b]">
+                      <div className="min-w-0">
+                        <h3 className="text-base font-bold text-zinc-950 dark:text-white truncate">
+                          {item.name}
+                        </h3>
+                        {item.maxStock && (
+                          <p className="text-[11px] font-mono-num text-zinc-500 dark:text-zinc-400 mt-0.5">
+                            {isEn
+                              ? `Limited drop: ${claimedCount} / ${item.maxStock}`
+                              : `إصدار محدود: ${claimedCount} / ${item.maxStock}`}
+                          </p>
+                        )}
+                        {item.seasonalEndsAtMs && (
+                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 flex items-center gap-1">
+                            <Clock className="w-3 h-3" />
+                            <span>
+                              {isSeasonalExpired
+                                ? isEn
+                                  ? 'Seasonal event ended'
+                                  : 'انتهى الحدث الموسمي'
+                                : isEn
+                                ? `Seasonal · ${remainingHours}h left`
+                                : `موسمي · متبقي ${remainingHours} ساعة`}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Mini Preview Emblem */}
+                      <div className="shrink-0">
+                        {item.kind === 'badge' && (
+                          <ProfileBadgeList badgeIds={[item.id]} compact lang={lang} />
+                        )}
+                        {item.kind === 'face' && item.faceValue && (
+                          <span
+                            dir="ltr"
+                            className="font-mono-num text-base font-bold text-zinc-950 dark:text-white px-2.5 py-1 rounded-lg bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#2d2d2d]"
+                          >
+                            {item.faceValue}
+                          </span>
+                        )}
+                        {item.kind === 'frame' && (
+                          <span className="inline-block w-9 h-7 rounded-md border-2 border-dashed border-zinc-800 dark:border-white/80 bg-white dark:bg-[#141414]" />
+                        )}
+                        {item.kind === 'accent' && (
+                          <span className="inline-block w-9 h-7 rounded-md border border-red-500/70 bg-red-100 dark:bg-red-950/50" />
+                        )}
+                        {item.kind === 'font' && (
+                          <span dir="ltr" className="font-pixel text-xs text-zinc-950 dark:text-white">
+                            Abc
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                      {item.subtitle}
+                    </p>
+                  </div>
+
+                  {/* Action Button */}
+                  <div>
+                    {isOwnedPermanent ? (
+                      <button
+                        type="button"
+                        onClick={() => setSection('locker')}
+                        className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-50 dark:bg-[#161616] border border-emerald-400 dark:border-emerald-700/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:border-emerald-600 dark:hover:border-emerald-500 transition-colors"
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>
+                          {isEn ? 'Owned · Equip in Locker' : 'مملوك · خصّص من الخزانة'}
+                        </span>
+                      </button>
+                    ) : isSoldOut ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="w-full min-h-[44px] px-4 rounded-xl bg-zinc-200 dark:bg-[#151515] border border-zinc-300 dark:border-[#262626] text-zinc-500 text-xs font-bold cursor-not-allowed"
+                      >
+                        {isEn
+                          ? `Sold Out (${item.maxStock}/${item.maxStock})`
+                          : `نفذت الكمية (${item.maxStock}/${item.maxStock})`}
+                      </button>
+                    ) : isSeasonalExpired ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="w-full min-h-[44px] px-4 rounded-xl bg-zinc-200 dark:bg-[#151515] border border-zinc-300 dark:border-[#262626] text-zinc-500 text-xs font-bold cursor-not-allowed"
+                      >
+                        {isEn ? 'Seasonal Window Ended' : 'انتهى وقت الحدث الموسمي'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleBuyClick(item)}
+                        disabled={!canAfford}
+                        className="w-full min-h-[44px] px-4 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:bg-zinc-200 dark:disabled:bg-[#1a1a1a] disabled:text-zinc-500 disabled:cursor-not-allowed text-xs sm:text-sm font-bold transition-colors cursor-pointer"
+                      >
+                        {!canAfford
+                          ? isEn
+                            ? `Need ${item.price - user.balance} more U`
+                            : `تحتاج ${item.price - user.balance} U إضافية`
+                          : item.requiresInput
+                          ? isEn
+                            ? `Redeem & Submit (${item.price} U)`
+                            : `استبدال وإرسال (${item.price} U)`
+                          : isEn
+                          ? `Buy Now (${item.price} U)`
+                          : `شراء الآن (${item.price} U)`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* === SECTION 2: PROFILE LOCKER === */}
+      {section === 'locker' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Live Identity Preview */}
+          <section className="lg:col-span-5 bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
+            <div className="space-y-1">
+              <h3 className="text-lg font-bold text-zinc-950 dark:text-white">
+                {isEn ? 'Identity Card Preview' : 'معاينة بطاقة هويتك'}
+              </h3>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                {isEn
+                  ? 'How your profile appears in the wallet and community hub'
+                  : 'هكذا يظهر بروفايلك في المحفظة وفي ساحة المجتمع'}
+              </p>
+            </div>
+
+            <div
+              className={`rounded-2xl p-5 space-y-4 transition-colors ${
+                cosmetics.equippedAccent === 'crimson'
+                  ? 'bg-red-50/70 dark:bg-[#120b0c]'
+                  : 'bg-white dark:bg-[#090909]'
+              } ${
+                cosmetics.equippedFrame === 'dashed_white'
+                  ? cosmetics.equippedAccent === 'crimson'
+                    ? 'border-2 border-dashed border-red-500 dark:border-red-400/80'
+                    : 'border-2 border-dashed border-zinc-950 dark:border-white/80'
+                  : cosmetics.equippedAccent === 'crimson'
+                  ? 'border border-red-300 dark:border-red-900/70'
+                  : 'border border-zinc-200 dark:border-[#2b2b2b]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`text-lg font-bold text-zinc-950 dark:text-white ${
+                        cosmetics.pixelNameEnabled ? 'font-pixel tracking-wider' : ''
+                      }`}
+                    >
+                      {user.name}
+                    </span>
+                    <ProfileBadgeList
+                      badgeIds={cosmetics.equippedBadges}
+                      accent={cosmetics.equippedAccent}
+                      lang={lang}
+                    />
+                  </div>
+                  <p dir="ltr" className="text-xs font-mono-num text-zinc-500 dark:text-zinc-400 text-start">
+                    @{user.username}
+                  </p>
+                  {equippedTitleText && (
+                    <p
+                      className={`text-xs font-semibold ${
+                        cosmetics.equippedAccent === 'crimson'
+                          ? 'text-red-700 dark:text-red-300'
+                          : 'text-zinc-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      {equippedTitleText}
+                    </p>
+                  )}
+                </div>
+
+                <span
+                  dir="ltr"
+                  className="font-mono-num text-xl font-bold text-zinc-950 dark:text-white px-3 py-1.5 rounded-xl bg-zinc-100 dark:bg-[#161616] border border-zinc-300 dark:border-[#2a2a2a] shrink-0"
+                >
+                  {cosmetics.equippedFace}
+                </span>
+              </div>
+
+              <div className="pt-3 border-t border-zinc-200 dark:border-[#1e1e1e] flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                <span>
+                  {isEn
+                    ? `Highlight Passes: ${cosmetics.highlightTransferPasses}`
+                    : `بطاقات تمييز التحويل: ${cosmetics.highlightTransferPasses}`}
+                </span>
+                <span>
+                  {isEn
+                    ? `Vote Weight: ${cosmetics.hasVoteBoost2x ? '2x' : '1x'}`
+                    : `وزن التصويت: ${cosmetics.hasVoteBoost2x ? '×2' : '×1'}`}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {/* Customization Controls */}
+          <section className="lg:col-span-7 bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-6 transition-colors">
+            {/* Faces */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-bold text-zinc-950 dark:text-white">
+                  {isEn ? 'Logo Face Style' : 'شكل وجه اللوجو'}
+                </h4>
+                <span className="text-xs text-zinc-500">
+                  {isEn ? 'Shown in header and profile' : 'يظهر في الهيدر وبروفايلك'}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {ownedFaces.map((face) => (
+                  <button
+                    key={face}
+                    type="button"
+                    dir="ltr"
+                    onClick={() => onUpdateCosmetics({ equippedFace: face })}
+                    className={`min-h-[44px] px-4 rounded-xl font-mono-num text-sm font-bold border transition-colors cursor-pointer ${
+                      cosmetics.equippedFace === face
+                        ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                        : 'bg-white dark:bg-[#151515] text-zinc-800 dark:text-zinc-200 border-zinc-300 dark:border-[#2a2a2a] hover:border-zinc-500'
+                    }`}
+                  >
+                    {face}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Badges */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-bold text-zinc-950 dark:text-white">
+                  {isEn ? 'Equipped Badges (up to 3)' : 'الشارات المجهزة (حتى 3 شارات)'}
+                </h4>
+                <span className="text-xs text-zinc-500">
+                  {isEn
+                    ? `Active: ${cosmetics.equippedBadges.length} / 3`
+                    : `المفعّلة: ${cosmetics.equippedBadges.length} / 3`}
+                </span>
+              </div>
+              {ownedBadges.length === 0 ? (
+                <p className="text-xs text-zinc-500">
+                  {isEn
+                    ? 'You do not own any badges yet. Purchase one in the store or open a Mystery Drop.'
+                    : 'لم تقتنِ أي شارة بعد. يمكنك شراؤها من المتجر أو فتح صندوق الغموض.'}
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {ownedBadges.map((b) => {
+                    const active = cosmetics.equippedBadges.includes(b.id);
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => handleToggleBadge(b.id)}
+                        className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold border transition-colors flex items-center gap-2 cursor-pointer ${
+                          active
+                            ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                            : 'bg-white dark:bg-[#151515] text-zinc-700 dark:text-zinc-300 border-zinc-300 dark:border-[#2a2a2a] hover:border-zinc-500'
+                        }`}
+                      >
+                        <span>{b.badgeSymbol}</span>
+                        <span>{b.badgeCode}</span>
+                        {active && <Check className="w-3.5 h-3.5" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Titles */}
+            <div className="space-y-2.5">
+              <h4 className="text-sm font-bold text-zinc-950 dark:text-white">
+                {isEn ? 'Title Below @username' : 'اللقب أسفل @username'}
+              </h4>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => onUpdateCosmetics({ equippedTitleId: null })}
+                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                    cosmetics.equippedTitleId === null
+                      ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                      : 'bg-white dark:bg-[#151515] text-zinc-700 dark:text-zinc-300 border-zinc-300 dark:border-[#2a2a2a]'
+                  }`}
+                >
+                  {isEn ? 'No Title' : 'بدون لقب'}
+                </button>
+                {ownedTitles.map((t) => {
+                  const localizedTitle = getTitleTextLocalized(t, lang) || t.titleText;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onUpdateCosmetics({ equippedTitleId: t.id })}
+                      className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                        cosmetics.equippedTitleId === t.id
+                          ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                          : 'bg-white dark:bg-[#151515] text-zinc-700 dark:text-zinc-300 border-zinc-300 dark:border-[#2a2a2a]'
+                      }`}
+                    >
+                      {localizedTitle}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Frames, Font & Accent Theme */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-zinc-200 dark:border-[#1e1e1e]">
+              {/* Frame */}
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                  {isEn ? 'Profile Frame' : 'إطار البروفايل'}
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateCosmetics({ equippedFrame: 'none' as ProfileFrameStyle })
+                    }
+                    className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border cursor-pointer ${
+                      cosmetics.equippedFrame === 'none'
+                        ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                        : 'bg-white dark:bg-[#151515] text-zinc-700 dark:text-zinc-300 border-zinc-300 dark:border-[#2a2a2a]'
+                    }`}
+                  >
+                    {isEn ? 'Standard' : 'عادي'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!cosmetics.ownedItems.includes('frame_dashed')}
+                    onClick={() =>
+                      onUpdateCosmetics({
+                        equippedFrame: 'dashed_white' as ProfileFrameStyle,
+                      })
+                    }
+                    className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      cosmetics.equippedFrame === 'dashed_white'
+                        ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                        : 'bg-white dark:bg-[#151515] text-zinc-700 dark:text-zinc-300 border-zinc-300 dark:border-[#2a2a2a]'
+                    }`}
+                  >
+                    {isEn ? 'Dashed' : 'متقطع'}{' '}
+                    {!cosmetics.ownedItems.includes('frame_dashed')
+                      ? isEn
+                        ? '(Locked)'
+                        : '(مقفل)'
+                      : ''}
+                  </button>
+                </div>
+              </div>
+
+              {/* Pixel Name Font */}
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                  {isEn ? 'Name Font' : 'خط الاسم'}
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateCosmetics({ pixelNameEnabled: false })}
+                    className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border cursor-pointer ${
+                      !cosmetics.pixelNameEnabled
+                        ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                        : 'bg-white dark:bg-[#151515] text-zinc-700 dark:text-zinc-300 border-zinc-300 dark:border-[#2a2a2a]'
+                    }`}
+                  >
+                    {isEn ? 'Standard Font' : 'خط قياسي'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!cosmetics.ownedItems.includes('font_pixel_name')}
+                    onClick={() => onUpdateCosmetics({ pixelNameEnabled: true })}
+                    className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      cosmetics.pixelNameEnabled
+                        ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                        : 'bg-white dark:bg-[#151515] text-zinc-700 dark:text-zinc-300 border-zinc-300 dark:border-[#2a2a2a]'
+                    }`}
+                  >
+                    {isEn ? 'Dotted Pixel' : 'منقط'}{' '}
+                    {!cosmetics.ownedItems.includes('font_pixel_name')
+                      ? isEn
+                        ? '(Locked)'
+                        : '(مقفل)'
+                      : ''}
+                  </button>
+                </div>
+              </div>
+
+              {/* Sub-theme Accent */}
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                  {isEn ? 'Card Accent' : 'الثيم الفرعي'}
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateCosmetics({ equippedAccent: 'mono' as ProfileAccentTheme })
+                    }
+                    className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border cursor-pointer ${
+                      cosmetics.equippedAccent === 'mono'
+                        ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                        : 'bg-white dark:bg-[#151515] text-zinc-700 dark:text-zinc-300 border-zinc-300 dark:border-[#2a2a2a]'
+                    }`}
+                  >
+                    {isEn ? 'Monochrome' : 'أبيض وأسود'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!cosmetics.ownedItems.includes('theme_crimson')}
+                    onClick={() =>
+                      onUpdateCosmetics({ equippedAccent: 'crimson' as ProfileAccentTheme })
+                    }
+                    className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      cosmetics.equippedAccent === 'crimson'
+                        ? 'bg-red-600 text-white border-red-500'
+                        : 'bg-white dark:bg-[#151515] text-zinc-700 dark:text-zinc-300 border-zinc-300 dark:border-[#2a2a2a]'
+                    }`}
+                  >
+                    {isEn ? 'Crimson Touch' : 'لمسة حمراء'}{' '}
+                    {!cosmetics.ownedItems.includes('theme_crimson')
+                      ? isEn
+                        ? '(Locked)'
+                        : '(مقفل)'
+                      : ''}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* === SECTION 3: COMMUNITY FEED, POLLS & SUGGESTIONS === */}
+      {section === 'community' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Column: Pinned Notes + Polls */}
+          <div className="lg:col-span-6 space-y-6">
+            {/* Active 24h Pinned Notes */}
+            <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-4 transition-colors">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Pin className="w-4 h-4 text-zinc-950 dark:text-white" />
+                  <h3 className="text-lg font-bold text-zinc-950 dark:text-white">
+                    {isEn ? 'Pinned Notes (24h)' : 'الملاحظات المثبتة (24 ساعة)'}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const item = getStoreItemById('consumable_pinned_note');
+                    if (item) handleBuyClick(item);
+                  }}
+                  className="min-h-[38px] px-3 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors cursor-pointer"
+                >
+                  {isEn ? 'Pin a Note (45 U)' : 'تثبيت رسالة (45 U)'}
+                </button>
+              </div>
+
+              {activePinnedNotes.length === 0 ? (
+                <div className="p-5 rounded-xl border border-dashed border-zinc-300 dark:border-[#282828] text-center space-y-1">
+                  <p className="text-xs sm:text-sm font-semibold text-zinc-700 dark:text-zinc-300">
+                    {isEn ? 'No active pinned notes right now' : 'لا توجد ملاحظة مثبتة حالياً'}
+                  </p>
+                  <p className="text-xs text-zinc-500">
+                    {isEn
+                      ? 'Pin a short message at the top of the wallet for 24 hours (burns 45 U)'
+                      : 'ثبّت رسالتك القصيرة لتظهر أعلى المحفظة للجميع لمدة 24 ساعة وتستهلك 45 U'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {activePinnedNotes.map((note) => {
+                    const hrsLeft = note.expiresAtMs
+                      ? Math.max(1, Math.ceil((note.expiresAtMs - nowMs) / 3600000))
+                      : 24;
+                    return (
+                      <div
+                        key={note.id}
+                        className="p-4 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#2e2e2e] space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-zinc-950 dark:text-white">
+                              {note.authorName}
+                            </span>
+                            {note.authorFace && (
+                              <span dir="ltr" className="font-mono-num text-zinc-500 dark:text-zinc-400">
+                                {note.authorFace}
+                              </span>
+                            )}
+                            {note.authorBadges && note.authorBadges.length > 0 && (
+                              <ProfileBadgeList
+                                badgeIds={note.authorBadges}
+                                compact
+                                lang={lang}
+                              />
+                            )}
+                          </div>
+                          <span className="text-zinc-500 dark:text-zinc-400 font-mono-num">
+                            {isEn ? `${hrsLeft}h left` : `متبقي ${hrsLeft} س`}
+                          </span>
+                        </div>
+                        <p className="text-sm text-zinc-800 dark:text-zinc-100 leading-relaxed">
+                          {note.body}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Community Polls with 2x Vote Weight */}
+            <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Vote className="w-4 h-4 text-zinc-950 dark:text-white" />
+                  <h3 className="text-lg font-bold text-zinc-950 dark:text-white">
+                    {isEn ? 'Community Polls' : 'استطلاعات المجتمع'}
+                  </h3>
+                </div>
+                <span className="text-xs font-mono-num text-zinc-600 dark:text-zinc-300">
+                  {isEn
+                    ? `Vote Weight: ${cosmetics.hasVoteBoost2x ? '2x (Boosted)' : '1x'}`
+                    : `وزن صوتك: ${cosmetics.hasVoteBoost2x ? '×2 (مضاعف)' : '×1'}`}
+                </span>
+              </div>
+
+              <div className="space-y-5">
+                {COMMUNITY_POLLS.map((rawPoll) => {
+                  const poll = getCommunityPollLocalized(rawPoll, lang);
+                  const pollVotes = community.pollVotes.filter((v) => v.pollId === poll.id);
+                  const myVote = pollVotes.find(
+                    (v) => v.voterKey === user.id || v.voterKey === user.username
+                  );
+                  const totalWeight = pollVotes.reduce((sum, v) => sum + v.weight, 0);
+
+                  return (
+                    <div
+                      key={poll.id}
+                      className="p-4 rounded-xl bg-white dark:bg-[#131313] border border-zinc-200 dark:border-[#252525] space-y-3"
+                    >
+                      <div className="space-y-1">
+                        <h4 className="text-sm font-bold text-zinc-950 dark:text-white">
+                          {poll.question}
+                        </h4>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                          {poll.description}
+                        </p>
+                      </div>
+
+                      <div className="space-y-2">
+                        {poll.options.map((opt) => {
+                          const optWeight = pollVotes
+                            .filter((v) => v.optionId === opt.id)
+                            .reduce((s, v) => s + v.weight, 0);
+                          const pct =
+                            totalWeight > 0 ? Math.round((optWeight / totalWeight) * 100) : 0;
+                          const isChosen = myVote?.optionId === opt.id;
+
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={Boolean(myVote)}
+                              onClick={() => onCastPollVote(poll.id, opt.id)}
+                              className={`w-full text-start p-3 rounded-xl border transition-colors relative overflow-hidden cursor-pointer disabled:cursor-default ${
+                                isChosen
+                                  ? 'border-zinc-950 bg-zinc-100 dark:border-white dark:bg-[#1a1a1a]'
+                                  : 'border-zinc-200 bg-zinc-50 hover:border-zinc-500 dark:border-[#282828] dark:bg-[#0d0d0d] dark:hover:border-zinc-500'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-3 relative z-10">
+                                <span className="text-xs font-bold text-zinc-950 dark:text-white flex items-center gap-1.5">
+                                  {isChosen && <Check className="w-3.5 h-3.5" />}
+                                  <span>{opt.label}</span>
+                                </span>
+                                <span className="font-mono-num text-xs text-zinc-600 dark:text-zinc-300 shrink-0">
+                                  {isEn
+                                    ? `${optWeight} votes (${pct}%)`
+                                    : `${optWeight} صوت (${pct}%)`}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <p className="text-[11px] text-zinc-500">
+                        {myVote
+                          ? isEn
+                            ? `Vote counted at ${myVote.weight}x weight · Total weighted votes: ${totalWeight}`
+                            : `تم احتساب صوتك بوزن ×${myVote.weight} · إجمالي الأصوات المرجحة: ${totalWeight}`
+                          : isEn
+                          ? `Total weighted votes: ${totalWeight} · Pick an option to vote`
+                          : `إجمالي الأصوات المرجحة: ${totalWeight} · اختر خياراً للتصويت`}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+
+          {/* Right Column: Public Transfers Feed + Suggestions */}
+          <div className="lg:col-span-6 space-y-6">
+            {/* Public Transfers Feed */}
+            <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-4 transition-colors">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Send className="w-4 h-4 text-zinc-950 dark:text-white" />
+                  <h3 className="text-lg font-bold text-zinc-950 dark:text-white">
+                    {isEn ? 'Public Transfer Feed' : 'السجل العام للتحويلات'}
+                  </h3>
+                </div>
+                <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                  {isEn
+                    ? `Highlight Passes: ${cosmetics.highlightTransferPasses}`
+                    : `بطاقات التمييز لديك: ${cosmetics.highlightTransferPasses}`}
+                </span>
+              </div>
+
+              {publicTransfers.length === 0 ? (
+                <div className="p-5 rounded-xl border border-dashed border-zinc-300 dark:border-[#282828] text-center space-y-1">
+                  <p className="text-xs sm:text-sm font-semibold text-zinc-700 dark:text-zinc-300">
+                    {isEn ? 'No public transfers posted yet' : 'لا توجد تحويلات منشورة بعد'}
+                  </p>
+                  <p className="text-xs text-zinc-500">
+                    {isEn
+                      ? 'Toggle "Highlight transfer" when sending U to stand out in this feed'
+                      : 'فعّل خيار «تمييز التحويل» عند إرسال U ليظهر تحويلك هنا بشكل بارز'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {publicTransfers.slice(0, 12).map((tx) => (
+                    <div
+                      key={tx.id}
+                      className={`p-3.5 rounded-xl border transition-colors ${
+                        tx.highlighted
+                          ? 'bg-amber-50/60 border-zinc-950 dark:bg-[#161616] dark:border-white/70'
+                          : 'bg-white border-zinc-200 dark:bg-[#121212] dark:border-[#222222]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="font-bold text-zinc-950 dark:text-white">
+                            {tx.authorName}
+                          </span>
+                          {tx.authorBadges && tx.authorBadges.length > 0 && (
+                            <ProfileBadgeList
+                              badgeIds={tx.authorBadges}
+                              compact
+                              lang={lang}
+                            />
+                          )}
+                          {tx.highlighted && (
+                            <span className="text-[11px] font-bold text-amber-600 dark:text-amber-300 inline-flex items-center gap-1">
+                              <Flame className="w-3 h-3" />
+                              <span>{isEn ? 'Highlighted' : 'تحويل مميّز'}</span>
+                            </span>
+                          )}
+                        </div>
+                        {typeof tx.amount === 'number' && (
+                          <span className="font-mono-num text-xs font-bold text-zinc-950 dark:text-white shrink-0">
+                            {tx.amount.toLocaleString('en-US')} U
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-zinc-700 dark:text-zinc-300 mt-1.5">{tx.body}</p>
+                      <p className="text-[11px] text-zinc-500 mt-1 font-mono-num">
+                        {formatTimestampLocalized(tx.createdAt, lang)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Suggestions & Priority Ideas */}
+            <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-4 transition-colors">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <MessageSquarePlus className="w-4 h-4 text-zinc-950 dark:text-white" />
+                  <h3 className="text-lg font-bold text-zinc-950 dark:text-white">
+                    {isEn ? 'Priority Ideas & Suggestions' : 'الاقتراحات والأفكار ذات الأولوية'}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const item = getStoreItemById('consumable_suggestion');
+                    if (item) handleBuyClick(item);
+                  }}
+                  className="min-h-[38px] px-3 rounded-xl bg-white dark:bg-[#181818] border border-zinc-300 dark:border-[#343434] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs font-bold transition-colors cursor-pointer"
+                >
+                  {isEn ? 'Suggest Idea (50 U)' : 'اقترح فكرة (50 U)'}
+                </button>
+              </div>
+
+              {communitySuggestions.length === 0 ? (
+                <div className="p-5 rounded-xl border border-dashed border-zinc-300 dark:border-[#282828] text-center space-y-1">
+                  <p className="text-xs sm:text-sm font-semibold text-zinc-700 dark:text-zinc-300">
+                    {isEn ? 'No suggestions submitted yet' : 'لا توجد اقتراحات مرسلة حتى الآن'}
+                  </p>
+                  <p className="text-xs text-zinc-500">
+                    {isEn
+                      ? 'Use a Priority Idea Ticket (50 U) to propose a challenge or feature for community upvotes'
+                      : 'استخدم تذكرة اقتراح (50 U) لإرسال فكرة أو تحدٍ ليتم تصويت المجتمع عليها'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {communitySuggestions.map((post) => {
+                    const upvoted = community.upvotedPostIds.includes(post.id);
+                    const kindLabel =
+                      post.kind === 'perk_topic'
+                        ? isEn
+                          ? 'Next Topic'
+                          : 'موضوع قادم'
+                        : post.kind === 'perk_shoutout'
+                        ? 'Shoutout'
+                        : isEn
+                        ? 'Challenge Idea'
+                        : 'اقتراح تحدٍ';
+                    return (
+                      <div
+                        key={post.id}
+                        className="p-3.5 rounded-xl bg-white dark:bg-[#121212] border border-zinc-200 dark:border-[#232323] flex items-start justify-between gap-3"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+                            <span className="font-bold text-zinc-950 dark:text-white">
+                              {post.authorName}
+                            </span>
+                            <span>·</span>
+                            <span>{kindLabel}</span>
+                            {post.authorBadges && post.authorBadges.length > 0 && (
+                              <ProfileBadgeList
+                                badgeIds={post.authorBadges}
+                                compact
+                                lang={lang}
+                              />
+                            )}
+                          </div>
+                          <p className="text-xs sm:text-sm text-zinc-800 dark:text-zinc-200 leading-relaxed">
+                            {post.body}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => onToggleUpvotePost(post.id)}
+                          className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-mono-num font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                            upvoted
+                              ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                              : 'bg-zinc-100 dark:bg-[#181818] text-zinc-700 dark:text-zinc-300 border-zinc-300 dark:border-[#2d2d2d] hover:border-zinc-500'
+                          }`}
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                          <span>{post.upvotes ?? 0}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* === SECTION 4: EXTERNAL PERKS & BACKSTAGE VAULT === */}
+      {section === 'perks' && (
+        <div className="space-y-6">
+          {/* Redeemed Receipts */}
+          {cosmetics.redeemedPerks.length > 0 && (
+            <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-4 transition-colors">
+              <h3 className="text-lg font-bold text-zinc-950 dark:text-white">
+                {isEn ? 'Redeemed Perk Receipts' : 'إيصالات الامتيازات المستبدلة'}
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {cosmetics.redeemedPerks.map((receipt) => (
+                  <div
+                    key={receipt.id}
+                    className="p-4 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#2b2b2b] space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-zinc-950 dark:text-white">
+                        {receipt.title}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyCode(receipt.id, receipt.code)}
+                        className="min-h-[32px] px-2.5 rounded-lg bg-zinc-100 dark:bg-[#1d1d1d] border border-zinc-300 dark:border-[#333333] hover:border-zinc-950 dark:hover:border-white text-xs font-mono-num text-zinc-950 dark:text-white inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {copiedCodeId === receipt.id ? (
+                          <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        <span>{receipt.code}</span>
+                      </button>
+                    </div>
+                    <p className="text-xs text-zinc-700 dark:text-zinc-300">{receipt.detail}</p>
+                    <p className="text-[11px] text-zinc-500 font-mono-num">
+                      {formatTimestampLocalized(receipt.createdAt, lang)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Backstage Exclusive Content Vault */}
+          <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  {cosmetics.backstageUnlocked ? (
+                    <Unlock className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <Lock className="w-5 h-5 text-zinc-500 dark:text-zinc-400" />
+                  )}
+                  <h3 className="text-lg font-bold text-zinc-950 dark:text-white">
+                    {isEn
+                      ? 'Backstage Vault, Templates & Exclusive Assets'
+                      : 'خزنة الكواليس والقوالب والملفات الحصرية'}
+                  </h3>
+                </div>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  {isEn
+                    ? 'unknown design assets, CSS color tokens, vector U emblem, and architecture notes'
+                    : 'أصول تصميم unknown، ملفات ألوان CSS، وشعار U المتجهي وملاحظات الكواليس'}
+                </p>
+              </div>
+
+              {!cosmetics.backstageUnlocked && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const item = getStoreItemById('perk_backstage');
+                    if (item) handleBuyClick(item);
+                  }}
+                  disabled={user.balance < 1000}
+                  className="min-h-[44px] px-5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:bg-zinc-200 dark:disabled:bg-[#1a1a1a] disabled:text-zinc-500 text-xs sm:text-sm font-bold cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {isEn ? 'Unlock Vault (1,000 U)' : 'فتح الخزنة (1,000 U)'}
+                </button>
+              )}
+            </div>
+
+            {cosmetics.backstageUnlocked ? (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {BACKSTAGE_PACK_ASSETS.map((rawAsset) => {
+                  const asset = getBackstageAssetLocalized(rawAsset, lang);
+                  return (
+                    <div
+                      key={asset.id}
+                      className="p-4 rounded-xl bg-white dark:bg-[#131313] border border-zinc-200 dark:border-[#2a2a2a] flex flex-col justify-between gap-4"
+                    >
+                      <div className="space-y-2">
+                        <span className="text-[11px] font-mono-num text-zinc-500 dark:text-zinc-400">
+                          {asset.format} · {asset.filename}
+                        </span>
+                        <h4 className="text-sm font-bold text-zinc-950 dark:text-white">
+                          {asset.title}
+                        </h4>
+                        <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                          {asset.description}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadAsset(asset.filename, asset.content)}
+                        className="w-full min-h-[40px] px-3 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black hover:bg-zinc-800 dark:hover:bg-zinc-200 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{isEn ? 'Download File' : 'تنزيل الملف'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="p-6 rounded-xl border border-dashed border-zinc-300 dark:border-[#2a2a2a] text-center space-y-1.5">
+                <p className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">
+                  {isEn ? 'Vault is currently locked' : 'المحتوى مقفل حالياً'}
+                </p>
+                <p className="text-xs text-zinc-500">
+                  {isEn
+                    ? 'Unlock for 1,000 U to immediately access downloadable templates and design files.'
+                    : 'عند فتح الخزنة مقابل 1,000 U ستظهر لك روابط التنزيل المباشرة للملفات والقوالب فوراً.'}
+                </p>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* === CONSUMABLE / PERK INPUT MODAL === */}
+      {promptItem && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 dark:bg-black/80 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md bg-white dark:bg-[#111111] border border-zinc-200 dark:border-[#2d2d2d] rounded-2xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-zinc-950 dark:text-white">
+                  {promptItem.name}
+                </h3>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 font-mono-num">
+                  {isEn ? `Cost: ${promptItem.price} U` : `التكلفة: ${promptItem.price} U`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPromptItem(null)}
+                className="min-h-[38px] min-w-[38px] rounded-xl bg-zinc-100 dark:bg-[#1a1a1a] text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handlePromptSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                  {promptItem.inputLabel || (isEn ? 'Enter details' : 'أدخل التفاصيل')}
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  maxLength={240}
+                  value={promptInput}
+                  onChange={(e) => {
+                    setPromptInput(e.target.value);
+                    setPromptError(null);
+                  }}
+                  placeholder={promptItem.inputPlaceholder}
+                  className="w-full p-3 rounded-xl bg-zinc-50 dark:bg-[#161616] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-zinc-950 dark:focus:border-white"
+                />
+              </div>
+
+              {promptError && (
+                <p className="text-xs font-semibold text-red-600 dark:text-red-400" role="alert">
+                  {promptError}
+                </p>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  className="flex-1 min-h-[44px] px-4 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black font-bold text-xs sm:text-sm hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors cursor-pointer"
+                >
+                  {isEn
+                    ? `Confirm & Spend ${promptItem.price} U`
+                    : `تأكيد واستهلاك ${promptItem.price} U`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPromptItem(null)}
+                  className="min-h-[44px] px-4 rounded-xl bg-zinc-100 dark:bg-[#1a1a1a] text-zinc-700 dark:text-zinc-300 text-xs font-semibold cursor-pointer"
+                >
+                  {isEn ? 'Cancel' : 'إلغاء'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

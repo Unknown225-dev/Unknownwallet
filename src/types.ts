@@ -28,6 +28,7 @@ export type TransactionType =
   | 'transfer_in'
   | 'conditional_out'
   | 'conditional_in'
+  | 'store_purchase'
   | 'welcome';
 
 export interface TransactionRecord {
@@ -38,6 +39,74 @@ export interface TransactionRecord {
   timestamp: string;
   note?: string;
   counterparty?: string;
+}
+
+export type ProfileFrameStyle = 'none' | 'dashed_white';
+export type ProfileAccentTheme = 'mono' | 'crimson';
+
+export interface RedeemedPerkReceipt {
+  id: string;
+  perkId: string;
+  title: string;
+  code: string;
+  detail: string;
+  createdAt: string;
+}
+
+export interface UserCosmetics {
+  ownedItems: string[];
+  equippedBadges: string[];
+  equippedTitleId: string | null;
+  equippedFrame: ProfileFrameStyle;
+  pixelNameEnabled: boolean;
+  equippedAccent: ProfileAccentTheme;
+  equippedFace: string;
+  highlightTransferPasses: number;
+  pinnedNotePasses: number;
+  suggestionPasses: number;
+  hasVoteBoost2x: boolean;
+  backstageUnlocked: boolean;
+  redeemedPerks: RedeemedPerkReceipt[];
+}
+
+export type CommunityPostKind =
+  | 'pinned_note'
+  | 'public_transfer'
+  | 'suggestion'
+  | 'perk_shoutout'
+  | 'perk_topic';
+
+export interface CommunityPost {
+  id: string;
+  ownerUid?: string;
+  kind: CommunityPostKind;
+  authorName: string;
+  authorUsername: string;
+  authorFace?: string;
+  authorTitle?: string;
+  authorBadges?: string[];
+  body: string;
+  highlighted?: boolean;
+  amount?: number;
+  recipientUsername?: string;
+  upvotes?: number;
+  expiresAtMs?: number;
+  createdAt: string;
+}
+
+export interface PollVoteRecord {
+  pollId: string;
+  voterKey: string;
+  optionId: string;
+  weight: 1 | 2;
+  createdAt: string;
+}
+
+export interface CommunityState {
+  posts: CommunityPost[];
+  pollVotes: PollVoteRecord[];
+  dropClaims: Record<string, string[]>; // dropId -> array of claiming usernames/keys
+  upvotedPostIds: string[];
 }
 
 export interface ConditionalTransfer {
@@ -68,10 +137,15 @@ export interface PendingDirectTransfer {
   createdAt: string;
 }
 
+export type AppLanguage = 'ar' | 'en';
+export type AppTheme = 'dark' | 'light';
+
 export interface UserPreferences {
   soundEnabled: boolean;
   coinAutoSpin: boolean;
   showStatusBar: boolean;
+  language: AppLanguage;
+  theme: AppTheme;
 }
 
 export interface UserAccount {
@@ -79,6 +153,8 @@ export interface UserAccount {
   name: string;
   username: string;
   password: string;
+  authProvider?: 'local' | 'google';
+  email?: string;
   balance: number;
   tasbihTotal: number;
   lastPrayerDate: string;
@@ -86,6 +162,7 @@ export interface UserAccount {
   tasks: TaskItem[];
   transactions: TransactionRecord[];
   preferences?: UserPreferences;
+  cosmetics?: UserCosmetics;
   createdAt: string;
 }
 
@@ -94,6 +171,7 @@ export interface WalletStore {
   activeUserId: string | null;
   conditionalTransfers: ConditionalTransfer[];
   pendingDirectTransfers: PendingDirectTransfer[];
+  community?: CommunityState;
 }
 
 export type PendingOathAction =
@@ -119,6 +197,7 @@ export type PendingOathAction =
 
 export type ActiveTab =
   | 'overview'
+  | 'store'
   | 'prayers'
   | 'tasks'
   | 'games'
