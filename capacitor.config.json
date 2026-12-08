@@ -1,0 +1,8 @@
+{
+  "appId": "com.unknown.wallet",
+  "appName": "unknown",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": true
+  }
+}
