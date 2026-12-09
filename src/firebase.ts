@@ -1,8 +1,14 @@
+import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
+  signInWithCredential,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   User as FirebaseUser,
 } from 'firebase/auth';
@@ -122,9 +128,192 @@ async function testConnection() {
 }
 void testConnection();
 
+export const APK_AUTH_CALLBACK_PREFIX = 'com.unknown.wallet://auth-callback';
+const DEFAULT_APK_AUTH_BRIDGE_URL =
+  'https://ais-pre-vgp7flgocqg647ym7akune-1029798070126.europe-west2.run.app';
+
+export function isNativeApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+export function extractAuthResultFromDeepLink(rawUrl: string): {
+  idToken: string | null;
+  errorCode: string | null;
+} {
+  if (!rawUrl || !rawUrl.startsWith('com.unknown.wallet://')) {
+    return { idToken: null, errorCode: null };
+  }
+  try {
+    const hashIndex = rawUrl.indexOf('#');
+    const queryIndex = rawUrl.indexOf('?');
+    const hashPart = hashIndex >= 0 ? rawUrl.slice(hashIndex + 1) : '';
+    const queryPart =
+      queryIndex >= 0
+        ? rawUrl.slice(queryIndex + 1, hashIndex > queryIndex ? hashIndex : undefined)
+        : '';
+    const params = new URLSearchParams(hashPart || queryPart);
+    return {
+      idToken: params.get('idToken'),
+      errorCode: params.get('error'),
+    };
+  } catch {
+    return { idToken: null, errorCode: null };
+  }
+}
+
+export async function signInWithGoogleIdToken(idToken: string): Promise<FirebaseUser> {
+  const credential = GoogleAuthProvider.credential(idToken);
+  const result = await signInWithCredential(auth, credential);
+  return result.user;
+}
+
+export async function getPendingLaunchAuthUrl(): Promise<string | null> {
+  if (!isNativeApp()) return null;
+  try {
+    const launched = await CapApp.getLaunchUrl();
+    if (launched?.url && launched.url.startsWith(APK_AUTH_CALLBACK_PREFIX)) {
+      return launched.url;
+    }
+  } catch {
+    // Ignore when unavailable
+  }
+  return null;
+}
+
 export async function signInWithGooglePopup(): Promise<FirebaseUser> {
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
+}
+
+export async function signInWithGoogleNativeOrWeb(): Promise<FirebaseUser> {
+  if (!isNativeApp()) {
+    return signInWithGooglePopup();
+  }
+
+  const baseBridgeUrl = String(
+    import.meta.env.VITE_APK_AUTH_BRIDGE_URL || DEFAULT_APK_AUTH_BRIDGE_URL
+  ).replace(/\/+$/, '');
+  const bridgeUrl = `${baseBridgeUrl}/?apkAuth=1`;
+
+  return new Promise<FirebaseUser>((resolve, reject) => {
+    let settled = false;
+    let closeGraceTimer: number | null = null;
+    let urlHandle: { remove: () => Promise<void> } | null = null;
+    let finishedHandle: { remove: () => Promise<void> } | null = null;
+
+    const cleanup = () => {
+      if (closeGraceTimer !== null) {
+        window.clearTimeout(closeGraceTimer);
+        closeGraceTimer = null;
+      }
+      if (urlHandle) {
+        void urlHandle.remove().catch(() => undefined);
+        urlHandle = null;
+      }
+      if (finishedHandle) {
+        void finishedHandle.remove().catch(() => undefined);
+        finishedHandle = null;
+      }
+    };
+
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const finishWithUrl = async (url: string) => {
+      if (settled || !url.startsWith(APK_AUTH_CALLBACK_PREFIX)) return;
+      settled = true;
+      cleanup();
+      void Browser.close().catch(() => undefined);
+
+      const { idToken, errorCode } = extractAuthResultFromDeepLink(url);
+      if (errorCode) {
+        const authErr = new Error(errorCode) as Error & { code?: string };
+        authErr.code = errorCode;
+        reject(authErr);
+        return;
+      }
+      if (!idToken) {
+        const cancelErr = new Error('Missing idToken') as Error & { code?: string };
+        cancelErr.code = 'auth/popup-closed-by-user';
+        reject(cancelErr);
+        return;
+      }
+      try {
+        const user = await signInWithGoogleIdToken(idToken);
+        resolve(user);
+      } catch (err) {
+        reject(err);
+      }
+    };
+
+    void (async () => {
+      try {
+        urlHandle = await CapApp.addListener('appUrlOpen', ({ url }) => {
+          void finishWithUrl(url);
+        });
+        finishedHandle = await Browser.addListener('browserFinished', () => {
+          if (settled) return;
+          closeGraceTimer = window.setTimeout(() => {
+            if (!settled) {
+              const cancelErr = new Error('Browser closed') as Error & { code?: string };
+              cancelErr.code = 'auth/popup-closed-by-user';
+              fail(cancelErr);
+            }
+          }, 550);
+        });
+
+        await Browser.open({
+          url: bridgeUrl,
+          presentationStyle: 'popover',
+        });
+      } catch (err) {
+        fail(err);
+      }
+    })();
+  });
+}
+
+export async function consumeBridgeRedirectIdToken(): Promise<string | null> {
+  try {
+    const result = await getRedirectResult(auth);
+    if (!result) return null;
+    const cred = GoogleAuthProvider.credentialFromResult(result);
+    return cred?.idToken || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function signInWithGoogleForBridge(): Promise<{
+  idToken: string | null;
+  redirected: boolean;
+}> {
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    const cred = GoogleAuthProvider.credentialFromResult(result);
+    return {
+      idToken: cred?.idToken || null,
+      redirected: false,
+    };
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return { idToken: null, redirected: true };
+    }
+    throw err;
+  }
 }
 
 export async function signOutFirebase(): Promise<void> {

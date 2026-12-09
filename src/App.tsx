@@ -28,6 +28,7 @@ import {
 import { AboutProjectFooter } from './components/AboutProjectCard';
 import { ActivityFeed } from './components/ActivityFeed';
 import { AdminPanel } from './components/AdminPanel';
+import { ApkAuthBridge } from './components/ApkAuthBridge';
 import { AuthGate } from './components/AuthGate';
 import { BalanceStatusBar } from './components/BalanceStatusBar';
 import { BrandMark } from './components/BrandMark';
@@ -58,8 +59,11 @@ import {
   db,
   deleteGroupFirestore,
   deleteGroupTaskFirestore,
+  extractAuthResultFromDeepLink,
   fetchMemberProfilesFromFirestore,
   fetchSharedCommunityData,
+  getPendingLaunchAuthUrl,
+  isNativeApp,
   loadOrCreateGoogleWallet,
   publishCommunityPostToFirestore,
   removeFriendshipFirestore,
@@ -68,7 +72,8 @@ import {
   sendFriendMessageFirestore,
   sendFriendRequestFirestore,
   setGroupCoModFirestore,
-  signInWithGooglePopup,
+  signInWithGoogleIdToken,
+  signInWithGoogleNativeOrWeb,
   signOutFirebase,
   subscribeFriendChallengesForUser,
   subscribeFriendMessages,
@@ -405,6 +410,25 @@ export default function App() {
       });
     });
 
+    if (isNativeApp()) {
+      void getPendingLaunchAuthUrl().then(async (launchUrl) => {
+        if (!launchUrl) return;
+        const { idToken } = extractAuthResultFromDeepLink(launchUrl);
+        if (!idToken) return;
+        googleAuthBusyRef.current = true;
+        try {
+          const fbUser = await signInWithGoogleIdToken(idToken);
+          setAdminSession(null);
+          await hydrateGoogleAccount(fbUser);
+          setActiveTab('overview');
+        } catch (err) {
+          console.error('Failed to restore APK launch Google auth:', err);
+        } finally {
+          googleAuthBusyRef.current = false;
+        }
+      });
+    }
+
     return () => unsubscribe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -707,7 +731,7 @@ export default function App() {
   const handleGoogleSignIn = async (): Promise<string | null> => {
     googleAuthBusyRef.current = true;
     try {
-      const fbUser = await signInWithGooglePopup();
+      const fbUser = await signInWithGoogleNativeOrWeb();
       setAdminSession(null);
       const account = await hydrateGoogleAccount(fbUser);
       setActiveTab('overview');
@@ -3363,6 +3387,15 @@ export default function App() {
     setActiveTab('overview');
     pushToast(isEn ? 'Account permanently deleted' : 'تم حذف الحساب نهائياً', 'neutral');
   };
+
+  const isApkAuthBridge =
+    !isNativeApp() &&
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('apkAuth') === '1';
+
+  if (isApkAuthBridge) {
+    return <ApkAuthBridge lang={currentLang} />;
+  }
 
   if (!activeUser) {
     return (
