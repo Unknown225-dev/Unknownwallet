@@ -7,21 +7,30 @@ import {
   MessageSquare,
   Play,
   Plus,
+  Sparkles,
   Trash2,
+  Trophy,
   Upload,
   X,
 } from 'lucide-react';
 import {
   detectMediaPlatform,
   extractYouTubeEmbedUrl,
+  formatU,
   TASK_REWARD,
+  TASKS_MILESTONE_REWARD,
+  TASKS_MILESTONE_STEP,
 } from '../storage';
-import { AppLanguage, TaskItem, TaskKind } from '../types';
+import { AdminChallenge, AppLanguage, TaskItem, TaskKind } from '../types';
 
 interface TasksModuleProps {
   tasks: TaskItem[];
+  currentUserId: string;
+  isAdmin?: boolean;
+  completedTasksTotal: number;
   taskReward: number;
   tierMultiplier: number;
+  adminChallenges: AdminChallenge[];
   lang?: AppLanguage;
   onCreateTask: (input: {
     title: string;
@@ -32,16 +41,22 @@ interface TasksModuleProps {
   }) => void;
   onRequestCompleteTask: (task: TaskItem) => void;
   onDeleteTask: (taskId: string) => void;
+  onRequestCompleteChallenge: (challenge: AdminChallenge) => void;
 }
 
 export function TasksModule({
   tasks,
+  currentUserId,
+  isAdmin = false,
+  completedTasksTotal,
   taskReward,
   tierMultiplier,
+  adminChallenges,
   lang = 'ar',
   onCreateTask,
   onRequestCompleteTask,
   onDeleteTask,
+  onRequestCompleteChallenge,
 }: TasksModuleProps) {
   const isEn = lang === 'en';
   const [showCreator, setShowCreator] = useState(false);
@@ -54,6 +69,13 @@ export function TasksModule({
   const [mediaUrl, setMediaUrl] = useState('');
   const [localFileName, setLocalFileName] = useState<string | undefined>(undefined);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const milestoneRemainder = completedTasksTotal % TASKS_MILESTONE_STEP;
+  const tasksLeftForBonus =
+    milestoneRemainder === 0 && completedTasksTotal > 0
+      ? TASKS_MILESTONE_STEP
+      : TASKS_MILESTONE_STEP - milestoneRemainder;
+  const activeChallenges = adminChallenges.filter((c) => c.active);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -210,7 +232,7 @@ export function TasksModule({
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg sm:text-xl font-bold text-zinc-950 dark:text-white">
-              {isEn ? 'Personal Tasks & Videos' : 'مهامي الشخصية والفيديوهات'}
+              {isEn ? 'Personal Tasks & Challenges' : 'مهامي الشخصية والتحديات'}
             </h2>
             {tierMultiplier > 1 && (
               <span
@@ -223,8 +245,8 @@ export function TasksModule({
           </div>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
             {isEn
-              ? `Add your own tasks · Fixed site reward: +${taskReward} U per task (base ${TASK_REWARD} U, doubles per tier)`
-              : `أضف مهامك بنفسك · مكافأة ثابتة من الموقع: +${taskReward} U لكل مهمة (تبدأ من ${TASK_REWARD} U وتتضاعف مع الشريط)`}
+              ? `Add your own tasks · Fixed site reward: +${taskReward} U per task (base ${TASK_REWARD} U) + ${TASKS_MILESTONE_REWARD} U every ${TASKS_MILESTONE_STEP} tasks`
+              : `أضف مهامك بنفسك · مكافأة ثابتة: +${taskReward} U لكل مهمة (تبدأ من ${TASK_REWARD} U وتتضاعف مع الشريط) + ${TASKS_MILESTONE_REWARD} U كل ${TASKS_MILESTONE_STEP} مهمات`}
           </p>
         </div>
 
@@ -245,6 +267,104 @@ export function TasksModule({
           </span>
         </button>
       </div>
+
+      {/* 10-Task = 0.3 U Milestone Card */}
+      <div className="p-3.5 rounded-xl bg-white dark:bg-[#121212] border border-zinc-200 dark:border-[#242424] space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 font-bold text-zinc-950 dark:text-white">
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span>
+              {isEn
+                ? `Every ${TASKS_MILESTONE_STEP} completed tasks = +${TASKS_MILESTONE_REWARD} U bonus`
+                : `كل ${TASKS_MILESTONE_STEP} مهمات مكتملة = +${TASKS_MILESTONE_REWARD} عملة U إضافية`}
+            </span>
+          </div>
+          <span className="font-mono-num text-zinc-600 dark:text-zinc-300 font-semibold">
+            {milestoneRemainder}/{TASKS_MILESTONE_STEP} ·{' '}
+            {isEn ? `Total: ${completedTasksTotal}` : `الإجمالي: ${completedTasksTotal}`}
+          </span>
+        </div>
+        <div className="w-full h-1.5 bg-zinc-200 dark:bg-[#1e1e1e] rounded-full overflow-hidden">
+          <div
+            className="h-full bg-zinc-950 dark:bg-white transition-all duration-300"
+            style={{ width: `${(milestoneRemainder / TASKS_MILESTONE_STEP) * 100}%` }}
+          />
+        </div>
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+          {isEn
+            ? `${tasksLeftForBonus} more task(s) until your next +${TASKS_MILESTONE_REWARD} U milestone bonus.`
+            : `متبقي ${tasksLeftForBonus} مهمة للحصول على مكافأة +${TASKS_MILESTONE_REWARD} U التالية.`}
+        </p>
+      </div>
+
+      {/* Admin Challenges Section */}
+      {activeChallenges.length > 0 && (
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-zinc-950 dark:text-white">
+              <Trophy className="w-4 h-4" />
+              <span>{isEn ? 'Admin Challenges' : 'تحديات الأدمن'}</span>
+            </div>
+            <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {isEn ? `${activeChallenges.length} active` : `${activeChallenges.length} متاحة`}
+            </span>
+          </div>
+
+          <div className="divide-y divide-zinc-200 dark:divide-[#1f1f1f] border border-zinc-200 dark:border-[#262626] rounded-xl bg-white dark:bg-[#121212] overflow-hidden">
+            {activeChallenges.map((ch) => {
+              const isCompleted = ch.completedByUserIds.includes(currentUserId);
+              return (
+                <div
+                  key={ch.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-zinc-50 dark:hover:bg-[#171717] transition-colors"
+                >
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                      <span className="px-2 py-0.5 rounded bg-zinc-950 text-white dark:bg-white dark:text-black text-[10px] font-bold">
+                        {isEn ? 'Admin' : 'الأدمن'}
+                      </span>
+                      <span>{ch.category}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-num text-zinc-950 dark:text-white font-bold">
+                        +{formatU(ch.reward)} U
+                      </span>
+                    </div>
+                    <p className="text-sm sm:text-base font-bold text-zinc-950 dark:text-white leading-snug">
+                      {ch.title}
+                    </p>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">{ch.description}</p>
+                  </div>
+
+                  {isAdmin ? (
+                    <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 whitespace-nowrap shrink-0">
+                      {isEn
+                        ? `${ch.completedByUserIds.length} completed`
+                        : `أتمّه ${ch.completedByUserIds.length}`}
+                    </span>
+                  ) : isCompleted ? (
+                    <span className="min-h-[40px] px-3 inline-flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap shrink-0">
+                      <Check className="w-4 h-4" />
+                      <span>
+                        {isEn
+                          ? `Completed (+${formatU(ch.reward)} U)`
+                          : `تم الإتمام (+${formatU(ch.reward)} U)`}
+                      </span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onRequestCompleteChallenge(ch)}
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {isEn ? 'Complete Challenge' : 'إتمام التحدي'}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {showCreator && (
         <form
@@ -444,8 +564,8 @@ export function TasksModule({
           </p>
           <p className="text-xs text-zinc-500">
             {isEn
-              ? `Add a new task to earn +${taskReward} U (scales with your tier bar)`
-              : `أضف مهمة جديدة لكسب +${taskReward} U (تتضاعف مع ارتفاع الشريط)`}
+              ? `Add a new task to earn +${taskReward} U (+${TASKS_MILESTONE_REWARD} U every ${TASKS_MILESTONE_STEP} tasks)`
+              : `أضف مهمة جديدة لكسب +${taskReward} U (+${TASKS_MILESTONE_REWARD} U كل ${TASKS_MILESTONE_STEP} مهمات)`}
           </p>
         </div>
       ) : (
@@ -472,7 +592,7 @@ export function TasksModule({
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono-num text-zinc-950 dark:text-white font-semibold">
-                      +{displayReward} U
+                      +{formatU(displayReward)} U
                     </span>
                   </div>
 

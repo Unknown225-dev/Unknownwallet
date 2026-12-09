@@ -27,6 +27,7 @@ import {
   getTierLabelLocalized,
   getTitleTextLocalized,
 } from '../i18n';
+import { formatU } from '../storage';
 import {
   BACKSTAGE_PACK_ASSETS,
   COMMUNITY_POLLS,
@@ -227,7 +228,7 @@ export function StoreCommunityHub({
               {isEn ? 'Available to Spend' : 'الرصيد المتاح للشراء'}
             </p>
             <p className="font-mono-num text-xl font-bold text-zinc-950 dark:text-white">
-              {user.balance.toLocaleString('en-US')} U
+              {user.isAdmin ? '∞ U' : `${formatU(user.balance)} U`}
             </p>
           </div>
         </div>
@@ -495,8 +496,8 @@ export function StoreCommunityHub({
                       >
                         {!canAfford
                           ? isEn
-                            ? `Need ${item.price - user.balance} more U`
-                            : `تحتاج ${item.price - user.balance} U إضافية`
+                            ? `Need ${formatU(item.price - user.balance)} more U`
+                            : `تحتاج ${formatU(item.price - user.balance)} U إضافية`
                           : item.requiresInput
                           ? isEn
                             ? `Redeem & Submit (${item.price} U)`

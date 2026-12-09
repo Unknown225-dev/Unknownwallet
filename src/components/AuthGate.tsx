@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Globe, Moon, Sun, UserCheck, UserPlus } from 'lucide-react';
+import { AboutProjectFooter } from './AboutProjectCard';
 import { BrandMark } from './BrandMark';
 import { Coin3D } from './Coin3D';
+import { formatU } from '../storage';
 import { AppLanguage, AppTheme, UserAccount } from '../types';
 
 interface AuthGateProps {
@@ -294,13 +296,13 @@ export function AuthGate({
               </button>
             </div>
 
-            {/* Real Registered Accounts on This Device */}
+            {/* Registered Accounts */}
             {existingUsers.length > 0 && (
               <div className="pt-3 border-t border-zinc-200 dark:border-[#222222] space-y-2.5">
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
                   {isEn
-                    ? 'Saved accounts on this device:'
-                    : 'الحسابات المسجلة على هذا الجهاز:'}
+                    ? 'Saved accounts:'
+                    : 'الحسابات المسجلة:'}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {existingUsers.map((u) => (
@@ -311,18 +313,13 @@ export function AuthGate({
                       className="min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626] hover:border-zinc-950 dark:hover:border-white/50 text-xs text-zinc-800 dark:text-zinc-200 flex items-center gap-2 transition-colors cursor-pointer"
                     >
                       <span className="font-semibold">{u.name}</span>
-                      {u.authProvider === 'google' && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-[#222222] text-zinc-700 dark:text-zinc-300 font-semibold">
-                          Google
-                        </span>
-                      )}
                       <span className="text-zinc-400 dark:text-zinc-500">·</span>
                       <span dir="ltr" className="font-mono-num text-zinc-500 dark:text-zinc-400">
                         @{u.username}
                       </span>
                       <span className="text-zinc-400 dark:text-zinc-500">·</span>
                       <span className="font-mono-num text-zinc-950 dark:text-white font-semibold">
-                        {u.balance} U
+                        {formatU(u.balance)} U
                       </span>
                       <ArrowLeft className="w-3 h-3 text-zinc-500 ltr:rotate-180" />
                     </button>
@@ -334,11 +331,10 @@ export function AuthGate({
         </div>
       </main>
 
-      <footer className="w-full max-w-6xl mx-auto px-4 sm:px-8 py-5 text-center sm:text-start text-xs text-zinc-500 border-t border-zinc-200 dark:border-[#181818]">
-        {isEn
-          ? 'unknown ·‿· — Virtual rewards wallet · Local accounts stay on your device & Google accounts sync to cloud'
-          : 'unknown ·‿· — محفظة مكافآت افتراضية · الحسابات المحلية محفوظة على جهازك وحسابات جوجل محفوظة سحابياً'}
-      </footer>
+      <AboutProjectFooter
+        lang={lang}
+        className="w-full max-w-6xl mx-auto px-4 sm:px-8 py-5"
+      />
     </div>
   );
 }

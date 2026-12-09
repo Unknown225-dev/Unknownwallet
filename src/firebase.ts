@@ -8,31 +8,46 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
   getDocs,
   getFirestore,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
+  Unsubscribe,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
+  buildCanonicalFriendshipId,
   createEmptyPrayers,
   DEFAULT_COSMETICS,
   DEFAULT_PREFERENCES,
   getTodayDateKey,
+  GROUP_INITIAL_TREASURY,
   makeTransaction,
   normalizeCosmetics,
+  roundU,
   STARTING_BALANCE,
 } from './storage';
 import {
   CommunityPost,
+  FriendChallengeRecord,
+  FriendMessageRecord,
+  FriendshipRecord,
+  GroupCategory,
+  GroupMemberRecord,
+  GroupRecord,
+  GroupTaskRecord,
+  MemberProfile,
   PollVoteRecord,
   TransactionRecord,
   UserAccount,
@@ -169,6 +184,7 @@ export async function loadOrCreateGoogleWallet(
         ...(fbUser.email ? { email: fbUser.email.slice(0, 160) } : {}),
         balance: initialBalance,
         tasbihTotal: initialTasbih,
+        completedTasksTotal: Math.max(0, Math.floor(Number(existingLocal?.completedTasksTotal ?? 0))),
         lastPrayerDate: today,
         prayers: initialPrayers,
         preferences: initialPrefs,
@@ -203,6 +219,7 @@ export async function loadOrCreateGoogleWallet(
       email: fbUser.email || undefined,
       balance: initialBalance,
       tasbihTotal: initialTasbih,
+      completedTasksTotal: existingLocal?.completedTasksTotal ?? 0,
       lastPrayerDate: today,
       prayers: initialPrayers,
       tasks: existingLocal?.tasks ?? [],
@@ -270,6 +287,10 @@ export async function loadOrCreateGoogleWallet(
     email: fbUser.email || (data.email ? String(data.email) : undefined),
     balance: Number(data.balance ?? STARTING_BALANCE),
     tasbihTotal: Number(data.tasbihTotal ?? 0),
+    completedTasksTotal:
+      typeof data.completedTasksTotal === 'number'
+        ? data.completedTasksTotal
+        : existingLocal?.completedTasksTotal ?? 0,
     lastPrayerDate: today,
     prayers,
     tasks: existingLocal?.tasks ?? [],
@@ -291,6 +312,7 @@ export async function syncWalletToFirestore(
       username: account.username.slice(0, 64),
       balance: Math.max(0, Math.min(1000000000, Number(account.balance))),
       tasbihTotal: Math.max(0, Math.floor(Number(account.tasbihTotal))),
+      completedTasksTotal: Math.max(0, Math.floor(Number(account.completedTasksTotal ?? 0))),
       lastPrayerDate: account.lastPrayerDate,
       prayers: account.prayers,
       preferences: account.preferences || DEFAULT_PREFERENCES,
@@ -488,4 +510,844 @@ export async function fetchSharedCommunityData(): Promise<{
   }
 
   return { posts, pollVotes, dropClaims };
+}
+
+function sanitizeSafeId(value: string, maxLen = 128): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, maxLen) || 'id';
+}
+
+function sanitizeSafeUsername(value: string): string {
+  return value.trim().replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 64) || 'member';
+}
+
+function tsToIso(value: unknown): string {
+  if (value && typeof (value as { toDate?: () => Date }).toDate === 'function') {
+    return (value as { toDate: () => Date }).toDate().toISOString();
+  }
+  return new Date().toISOString();
+}
+
+export async function syncMemberProfileToFirestore(
+  uid: string,
+  account: UserAccount
+): Promise<void> {
+  const safeUid = sanitizeSafeId(uid);
+  const path = `member_profiles/${safeUid}`;
+  const cosmetics = normalizeCosmetics(account.cosmetics);
+  const cleanBadges = cosmetics.equippedBadges.slice(0, 6).map((b) => String(b).slice(0, 24));
+  const payload: Record<string, unknown> = {
+    uid: safeUid,
+    name: account.name.trim().slice(0, 100) || 'Member',
+    username: sanitizeSafeUsername(account.username),
+    face: (cosmetics.equippedFace || '·‿·').slice(0, 16),
+    badges: cleanBadges,
+    frame: cosmetics.equippedFrame === 'dashed_white' ? 'dashed_white' : 'none',
+    accent: cosmetics.equippedAccent === 'crimson' ? 'crimson' : 'mono',
+    pixelNameEnabled: Boolean(cosmetics.pixelNameEnabled),
+    isPublic: true,
+    updatedAt: serverTimestamp(),
+  };
+  if (cosmetics.equippedTitleId) {
+    payload.titleId = String(cosmetics.equippedTitleId).slice(0, 64);
+  }
+
+  try {
+    await setDoc(doc(db, 'member_profiles', safeUid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+function mapDocToMemberProfile(id: string, row: Record<string, unknown>): MemberProfile {
+  return {
+    uid: String(row.uid || id),
+    name: String(row.name || 'Member'),
+    username: String(row.username || 'member'),
+    face: String(row.face || '·‿·'),
+    titleId: row.titleId ? String(row.titleId) : null,
+    badges: Array.isArray(row.badges) ? row.badges.map((b: unknown) => String(b)) : [],
+    frame: row.frame === 'dashed_white' ? 'dashed_white' : 'none',
+    accent: row.accent === 'crimson' ? 'crimson' : 'mono',
+    pixelNameEnabled: Boolean(row.pixelNameEnabled),
+    source: 'google',
+    updatedAt: tsToIso(row.updatedAt),
+  };
+}
+
+export async function fetchMemberProfilesFromFirestore(): Promise<MemberProfile[]> {
+  try {
+    const q = query(
+      collection(db, 'member_profiles'),
+      where('isPublic', '==', true),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    const profiles = snap.docs.map((d) =>
+      mapDocToMemberProfile(d.id, d.data() as Record<string, unknown>)
+    );
+    profiles.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    return profiles;
+  } catch (error) {
+    console.warn('Could not fetch member profiles:', error);
+    return [];
+  }
+}
+
+export function subscribeMemberProfilesFromFirestore(
+  onUpdate: (profiles: MemberProfile[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'member_profiles'),
+    where('isPublic', '==', true),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const profiles = snap.docs.map((d) =>
+        mapDocToMemberProfile(d.id, d.data() as Record<string, unknown>)
+      );
+      profiles.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      onUpdate(profiles);
+    },
+    (error) => {
+      console.warn('Member profiles subscription warning:', error);
+    }
+  );
+}
+
+export function subscribeFriendshipsForUser(
+  uid: string,
+  onUpdate: (friendships: FriendshipRecord[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'friendships'),
+    where('participantUids', 'array-contains', uid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: FriendshipRecord[] = snap.docs.map((d) => {
+        const row = d.data();
+        const participants: [string, string] =
+          Array.isArray(row.participantUids) && row.participantUids.length >= 2
+            ? [String(row.participantUids[0]), String(row.participantUids[1])]
+            : [String(row.requesterUid), String(row.recipientUid)];
+        return {
+          id: String(row.id || d.id),
+          requesterUid: String(row.requesterUid),
+          recipientUid: String(row.recipientUid),
+          participantUids: participants,
+          requesterName: String(row.requesterName || ''),
+          requesterUsername: String(row.requesterUsername || ''),
+          requesterFace: row.requesterFace ? String(row.requesterFace) : '·‿·',
+          recipientName: String(row.recipientName || ''),
+          recipientUsername: String(row.recipientUsername || ''),
+          recipientFace: row.recipientFace ? String(row.recipientFace) : '·‿·',
+          status:
+            row.status === 'accepted' || row.status === 'declined' ? row.status : 'pending',
+          createdAt: tsToIso(row.createdAt),
+          updatedAt: tsToIso(row.updatedAt),
+        };
+      });
+      list.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('Friendships subscription warning:', error);
+    }
+  );
+}
+
+export async function sendFriendRequestFirestore(params: {
+  requesterUid: string;
+  requesterName: string;
+  requesterUsername: string;
+  requesterFace?: string;
+  recipientUid: string;
+  recipientName: string;
+  recipientUsername: string;
+  recipientFace?: string;
+}): Promise<void> {
+  const safeReqUid = sanitizeSafeId(params.requesterUid);
+  const safeRecUid = sanitizeSafeId(params.recipientUid);
+  const friendshipId = buildCanonicalFriendshipId(safeReqUid, safeRecUid);
+  const path = `friendships/${friendshipId}`;
+  const ref = doc(db, 'friendships', friendshipId);
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      const existingData = existingSnap.data();
+      if (existingData.status === 'accepted' || existingData.status === 'pending') {
+        return;
+      }
+      // Remove previous declined entry so a clean pending request can be created
+      await deleteDoc(ref);
+    }
+
+    await setDoc(ref, {
+      id: friendshipId,
+      requesterUid: safeReqUid,
+      recipientUid: safeRecUid,
+      participantUids: [safeReqUid, safeRecUid].sort(),
+      requesterName: params.requesterName.trim().slice(0, 100) || 'Member',
+      requesterUsername: sanitizeSafeUsername(params.requesterUsername),
+      requesterFace: (params.requesterFace || '·‿·').slice(0, 16),
+      recipientName: params.recipientName.trim().slice(0, 100) || 'Member',
+      recipientUsername: sanitizeSafeUsername(params.recipientUsername),
+      recipientFace: (params.recipientFace || '·‿·').slice(0, 16),
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function respondFriendRequestFirestore(
+  friendshipId: string,
+  status: 'accepted' | 'declined'
+): Promise<void> {
+  const safeId = sanitizeSafeId(friendshipId);
+  const path = `friendships/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'friendships', safeId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeFriendshipFirestore(friendshipId: string): Promise<void> {
+  const safeId = sanitizeSafeId(friendshipId);
+  const path = `friendships/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'friendships', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeFriendMessages(
+  friendshipId: string,
+  onUpdate: (messages: FriendMessageRecord[]) => void
+): Unsubscribe {
+  const safeId = sanitizeSafeId(friendshipId);
+  const q = query(
+    collection(db, 'friendships', safeId, 'messages'),
+    orderBy('createdAt', 'asc'),
+    limit(80)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const msgs: FriendMessageRecord[] = snap.docs.map((d) => {
+        const row = d.data();
+        return {
+          id: String(row.id || d.id),
+          friendshipId: String(row.friendshipId || safeId),
+          senderUid: String(row.senderUid),
+          senderName: String(row.senderName || ''),
+          senderUsername: String(row.senderUsername || ''),
+          body: String(row.body || ''),
+          createdAt: tsToIso(row.createdAt),
+        };
+      });
+      onUpdate(msgs);
+    },
+    (error) => {
+      console.warn('Friend messages subscription warning:', error);
+    }
+  );
+}
+
+export async function sendFriendMessageFirestore(
+  friendshipId: string,
+  message: FriendMessageRecord
+): Promise<void> {
+  const safeFriendshipId = sanitizeSafeId(friendshipId);
+  const safeMsgId = sanitizeSafeId(message.id);
+  const path = `friendships/${safeFriendshipId}/messages/${safeMsgId}`;
+  try {
+    await setDoc(doc(db, 'friendships', safeFriendshipId, 'messages', safeMsgId), {
+      id: safeMsgId,
+      friendshipId: safeFriendshipId,
+      senderUid: sanitizeSafeId(message.senderUid),
+      senderName: message.senderName.trim().slice(0, 100) || 'Member',
+      senderUsername: sanitizeSafeUsername(message.senderUsername),
+      body: message.body.trim().slice(0, 300),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeFriendChallengesForUser(
+  uid: string,
+  onUpdate: (challenges: FriendChallengeRecord[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'friend_challenges'),
+    where('participantUids', 'array-contains', uid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: FriendChallengeRecord[] = snap.docs.map((d) => {
+        const row = d.data();
+        const participants: [string, string] =
+          Array.isArray(row.participantUids) && row.participantUids.length >= 2
+            ? [String(row.participantUids[0]), String(row.participantUids[1])]
+            : [String(row.fromUid), String(row.toUid)];
+        return {
+          id: String(row.id || d.id),
+          friendshipId: String(row.friendshipId),
+          fromUid: String(row.fromUid),
+          fromUsername: String(row.fromUsername || ''),
+          fromName: String(row.fromName || ''),
+          toUid: String(row.toUid),
+          toUsername: String(row.toUsername || ''),
+          toName: String(row.toName || ''),
+          participantUids: participants,
+          kind: row.kind === 'request' ? 'request' : 'challenge',
+          title: String(row.title || ''),
+          description: String(row.description || ''),
+          reward: roundU(Number(row.reward || 0)),
+          status:
+            row.status === 'active' ||
+            row.status === 'completed' ||
+            row.status === 'declined' ||
+            row.status === 'cancelled'
+              ? row.status
+              : 'pending_accept',
+          senderRefunded: Boolean(row.senderRefunded),
+          createdAt: tsToIso(row.createdAt),
+          updatedAt: tsToIso(row.updatedAt),
+        };
+      });
+      items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onUpdate(items);
+    },
+    (error) => {
+      console.warn('Friend challenges subscription warning:', error);
+    }
+  );
+}
+
+export async function createFriendChallengeFirestore(
+  challenge: FriendChallengeRecord
+): Promise<void> {
+  const safeId = sanitizeSafeId(challenge.id);
+  const safeFriendshipId = sanitizeSafeId(challenge.friendshipId);
+  const safeFromUid = sanitizeSafeId(challenge.fromUid);
+  const safeToUid = sanitizeSafeId(challenge.toUid);
+  const path = `friend_challenges/${safeId}`;
+  try {
+    await setDoc(doc(db, 'friend_challenges', safeId), {
+      id: safeId,
+      friendshipId: safeFriendshipId,
+      fromUid: safeFromUid,
+      fromUsername: sanitizeSafeUsername(challenge.fromUsername),
+      fromName: challenge.fromName.trim().slice(0, 100) || 'Member',
+      toUid: safeToUid,
+      toUsername: sanitizeSafeUsername(challenge.toUsername),
+      toName: challenge.toName.trim().slice(0, 100) || 'Member',
+      participantUids: [safeFromUid, safeToUid].sort(),
+      kind: challenge.kind === 'request' ? 'request' : 'challenge',
+      title: challenge.title.trim().slice(0, 100),
+      description: challenge.description.trim().slice(0, 300),
+      reward: Math.max(0.01, Math.min(1000000, roundU(challenge.reward))),
+      status: 'pending_accept',
+      senderRefunded: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateFriendChallengeStatusFirestore(
+  challengeId: string,
+  status: 'active' | 'declined' | 'completed' | 'cancelled',
+  senderRefunded?: boolean
+): Promise<void> {
+  const safeId = sanitizeSafeId(challengeId);
+  const path = `friend_challenges/${safeId}`;
+  const patch: Record<string, unknown> = {
+    status,
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof senderRefunded === 'boolean') {
+    patch.senderRefunded = senderRefunded;
+  }
+  try {
+    await updateDoc(doc(db, 'friend_challenges', safeId), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function claimFriendChallengeRefundFirestore(
+  challengeId: string
+): Promise<void> {
+  const safeId = sanitizeSafeId(challengeId);
+  const path = `friend_challenges/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'friend_challenges', safeId), {
+      senderRefunded: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeGroupsForUser(
+  uid: string,
+  onUpdate: (groups: GroupRecord[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'groups'),
+    where('memberUids', 'array-contains', uid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: GroupRecord[] = snap.docs.map((d) => {
+        const row = d.data();
+        return {
+          id: String(row.id || d.id),
+          name: String(row.name || 'Group'),
+          description: String(row.description || ''),
+          category:
+            row.category === 'tasks' || row.category === 'challenges'
+              ? row.category
+              : 'students',
+          leaderUid: String(row.leaderUid || ''),
+          leaderName: String(row.leaderName || ''),
+          leaderUsername: String(row.leaderUsername || ''),
+          coModUid: row.coModUid ? String(row.coModUid) : '',
+          memberUids: Array.isArray(row.memberUids)
+            ? row.memberUids.map((u: unknown) => String(u))
+            : [],
+          treasuryBalance: roundU(Number(row.treasuryBalance ?? 0)),
+          initialGrant: Number(row.initialGrant ?? GROUP_INITIAL_TREASURY),
+          createdAt: tsToIso(row.createdAt),
+          updatedAt: tsToIso(row.updatedAt),
+        };
+      });
+      list.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('Groups subscription warning:', error);
+    }
+  );
+}
+
+export function subscribeGroupMembers(
+  groupId: string,
+  onUpdate: (members: GroupMemberRecord[]) => void
+): Unsubscribe {
+  const safeGroupId = sanitizeSafeId(groupId);
+  const q = query(collection(db, 'groups', safeGroupId, 'members'), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const members: GroupMemberRecord[] = snap.docs.map((d) => {
+        const row = d.data();
+        return {
+          uid: String(row.uid || d.id),
+          groupId: String(row.groupId || safeGroupId),
+          name: String(row.name || 'Member'),
+          username: String(row.username || 'member'),
+          face: String(row.face || '·‿·'),
+          role:
+            row.role === 'leader' || row.role === 'co_mod' ? row.role : 'member',
+          joinedAt: tsToIso(row.joinedAt),
+        };
+      });
+      const roleOrder = { leader: 0, co_mod: 1, member: 2 };
+      members.sort((a, b) => roleOrder[a.role] - roleOrder[b.role]);
+      onUpdate(members);
+    },
+    (error) => {
+      console.warn('Group members subscription warning:', error);
+    }
+  );
+}
+
+export function subscribeGroupTasks(
+  groupId: string,
+  onUpdate: (tasks: GroupTaskRecord[]) => void
+): Unsubscribe {
+  const safeGroupId = sanitizeSafeId(groupId);
+  const q = query(
+    collection(db, 'groups', safeGroupId, 'tasks'),
+    orderBy('createdAt', 'desc'),
+    limit(80)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const tasks: GroupTaskRecord[] = snap.docs.map((d) => {
+        const row = d.data();
+        return {
+          id: String(row.id || d.id),
+          groupId: String(row.groupId || safeGroupId),
+          createdByUid: String(row.createdByUid || ''),
+          createdByName: String(row.createdByName || ''),
+          createdByUsername: String(row.createdByUsername || ''),
+          kind: row.kind === 'challenge' ? 'challenge' : 'task',
+          title: String(row.title || ''),
+          description: String(row.description || ''),
+          reward: roundU(Number(row.reward || 0)),
+          active: row.active !== false,
+          completedByUids: Array.isArray(row.completedByUids)
+            ? row.completedByUids.map((u: unknown) => String(u))
+            : [],
+          createdAt: tsToIso(row.createdAt),
+          updatedAt: tsToIso(row.updatedAt),
+        };
+      });
+      onUpdate(tasks);
+    },
+    (error) => {
+      console.warn('Group tasks subscription warning:', error);
+    }
+  );
+}
+
+export async function createGroupFirestore(params: {
+  group: GroupRecord;
+  members: GroupMemberRecord[];
+}): Promise<void> {
+  const safeGroupId = sanitizeSafeId(params.group.id);
+  const safeLeaderUid = sanitizeSafeId(params.group.leaderUid);
+  const cleanMemberUids = Array.from(
+    new Set(params.group.memberUids.map((u) => sanitizeSafeId(u)))
+  ).slice(0, 50);
+  if (!cleanMemberUids.includes(safeLeaderUid)) {
+    cleanMemberUids.unshift(safeLeaderUid);
+  }
+  const safeCoModUid =
+    params.group.coModUid &&
+    params.group.coModUid !== safeLeaderUid &&
+    cleanMemberUids.includes(sanitizeSafeId(params.group.coModUid))
+      ? sanitizeSafeId(params.group.coModUid)
+      : '';
+
+  const groupPath = `groups/${safeGroupId}`;
+  try {
+    await setDoc(doc(db, 'groups', safeGroupId), {
+      id: safeGroupId,
+      name: params.group.name.trim().slice(0, 80),
+      description: params.group.description.trim().slice(0, 300),
+      category: params.group.category,
+      leaderUid: safeLeaderUid,
+      leaderName: params.group.leaderName.trim().slice(0, 100) || 'Leader',
+      leaderUsername: sanitizeSafeUsername(params.group.leaderUsername),
+      coModUid: safeCoModUid,
+      memberUids: cleanMemberUids,
+      treasuryBalance: GROUP_INITIAL_TREASURY,
+      initialGrant: GROUP_INITIAL_TREASURY,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, groupPath);
+  }
+
+  for (const m of params.members) {
+    const safeUid = sanitizeSafeId(m.uid);
+    const memberPath = `groups/${safeGroupId}/members/${safeUid}`;
+    try {
+      await setDoc(doc(db, 'groups', safeGroupId, 'members', safeUid), {
+        uid: safeUid,
+        groupId: safeGroupId,
+        name: m.name.trim().slice(0, 100) || 'Member',
+        username: sanitizeSafeUsername(m.username),
+        face: (m.face || '·‿·').slice(0, 16),
+        role:
+          safeUid === safeLeaderUid
+            ? 'leader'
+            : safeCoModUid && safeUid === safeCoModUid
+            ? 'co_mod'
+            : 'member',
+        joinedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, memberPath);
+    }
+  }
+}
+
+export async function addGroupMemberFirestore(
+  groupId: string,
+  nextMemberUids: string[],
+  memberDoc: GroupMemberRecord
+): Promise<void> {
+  const safeGroupId = sanitizeSafeId(groupId);
+  const safeUid = sanitizeSafeId(memberDoc.uid);
+  const cleanUids = Array.from(
+    new Set(nextMemberUids.map((u) => sanitizeSafeId(u)))
+  ).slice(0, 50);
+
+  const memberPath = `groups/${safeGroupId}/members/${safeUid}`;
+  try {
+    await setDoc(doc(db, 'groups', safeGroupId, 'members', safeUid), {
+      uid: safeUid,
+      groupId: safeGroupId,
+      name: memberDoc.name.trim().slice(0, 100) || 'Member',
+      username: sanitizeSafeUsername(memberDoc.username),
+      face: (memberDoc.face || '·‿·').slice(0, 16),
+      role: 'member',
+      joinedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, memberPath);
+  }
+
+  const groupPath = `groups/${safeGroupId}`;
+  try {
+    await updateDoc(doc(db, 'groups', safeGroupId), {
+      memberUids: cleanUids,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, groupPath);
+  }
+}
+
+export async function removeGroupMemberFirestore(
+  groupId: string,
+  nextMemberUids: string[],
+  targetUid: string,
+  nextCoModUid?: string
+): Promise<void> {
+  const safeGroupId = sanitizeSafeId(groupId);
+  const safeTargetUid = sanitizeSafeId(targetUid);
+  const memberPath = `groups/${safeGroupId}/members/${safeTargetUid}`;
+
+  try {
+    await deleteDoc(doc(db, 'groups', safeGroupId, 'members', safeTargetUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, memberPath);
+  }
+
+  const groupPath = `groups/${safeGroupId}`;
+  const patch: Record<string, unknown> = {
+    memberUids: nextMemberUids.map((u) => sanitizeSafeId(u)).slice(0, 50),
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof nextCoModUid === 'string') {
+    patch.coModUid = nextCoModUid ? sanitizeSafeId(nextCoModUid) : '';
+  }
+
+  try {
+    await updateDoc(doc(db, 'groups', safeGroupId), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, groupPath);
+  }
+}
+
+export async function setGroupCoModFirestore(
+  groupId: string,
+  nextCoModUid: string,
+  prevCoModUid: string
+): Promise<void> {
+  const safeGroupId = sanitizeSafeId(groupId);
+  const safeNext = nextCoModUid ? sanitizeSafeId(nextCoModUid) : '';
+  const safePrev = prevCoModUid ? sanitizeSafeId(prevCoModUid) : '';
+
+  const groupPath = `groups/${safeGroupId}`;
+  try {
+    await updateDoc(doc(db, 'groups', safeGroupId), {
+      coModUid: safeNext,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, groupPath);
+  }
+
+  if (safePrev && safePrev !== safeNext) {
+    const prevPath = `groups/${safeGroupId}/members/${safePrev}`;
+    try {
+      await updateDoc(doc(db, 'groups', safeGroupId, 'members', safePrev), {
+        role: 'member',
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, prevPath);
+    }
+  }
+
+  if (safeNext) {
+    const nextPath = `groups/${safeGroupId}/members/${safeNext}`;
+    try {
+      await updateDoc(doc(db, 'groups', safeGroupId, 'members', safeNext), {
+        role: 'co_mod',
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, nextPath);
+    }
+  }
+}
+
+export async function updateGroupInfoFirestore(
+  groupId: string,
+  patch: { name: string; description: string; category: GroupCategory }
+): Promise<void> {
+  const safeGroupId = sanitizeSafeId(groupId);
+  const groupPath = `groups/${safeGroupId}`;
+  try {
+    await updateDoc(doc(db, 'groups', safeGroupId), {
+      name: patch.name.trim().slice(0, 80),
+      description: patch.description.trim().slice(0, 300),
+      category: patch.category,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, groupPath);
+  }
+}
+
+export async function topUpGroupTreasuryFirestore(
+  groupId: string,
+  nextTreasuryBalance: number
+): Promise<void> {
+  const safeGroupId = sanitizeSafeId(groupId);
+  const groupPath = `groups/${safeGroupId}`;
+  try {
+    await updateDoc(doc(db, 'groups', safeGroupId), {
+      treasuryBalance: Math.max(0, Math.min(10000000, roundU(nextTreasuryBalance))),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, groupPath);
+  }
+}
+
+export async function deleteGroupFirestore(
+  groupId: string,
+  memberUids: string[],
+  taskIds: string[]
+): Promise<void> {
+  const safeGroupId = sanitizeSafeId(groupId);
+  for (const tId of taskIds) {
+    const safeTaskId = sanitizeSafeId(tId);
+    await deleteDoc(doc(db, 'groups', safeGroupId, 'tasks', safeTaskId)).catch(
+      console.error
+    );
+  }
+  for (const mUid of memberUids) {
+    const safeUid = sanitizeSafeId(mUid);
+    if (safeUid === auth.currentUser?.uid) continue;
+    await deleteDoc(doc(db, 'groups', safeGroupId, 'members', safeUid)).catch(
+      console.error
+    );
+  }
+  if (auth.currentUser?.uid) {
+    await deleteDoc(
+      doc(db, 'groups', safeGroupId, 'members', auth.currentUser.uid)
+    ).catch(console.error);
+  }
+  const groupPath = `groups/${safeGroupId}`;
+  try {
+    await deleteDoc(doc(db, 'groups', safeGroupId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, groupPath);
+  }
+}
+
+export async function createGroupTaskFirestore(
+  groupId: string,
+  task: GroupTaskRecord
+): Promise<void> {
+  const safeGroupId = sanitizeSafeId(groupId);
+  const safeTaskId = sanitizeSafeId(task.id);
+  const taskPath = `groups/${safeGroupId}/tasks/${safeTaskId}`;
+  try {
+    await setDoc(doc(db, 'groups', safeGroupId, 'tasks', safeTaskId), {
+      id: safeTaskId,
+      groupId: safeGroupId,
+      createdByUid: sanitizeSafeId(task.createdByUid),
+      createdByName: task.createdByName.trim().slice(0, 100) || 'Member',
+      createdByUsername: sanitizeSafeUsername(task.createdByUsername),
+      kind: task.kind === 'challenge' ? 'challenge' : 'task',
+      title: task.title.trim().slice(0, 100),
+      description: task.description.trim().slice(0, 300),
+      reward: Math.max(0.01, Math.min(10000, roundU(task.reward))),
+      active: true,
+      completedByUids: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, taskPath);
+  }
+}
+
+export async function toggleGroupTaskActiveFirestore(
+  groupId: string,
+  taskId: string,
+  active: boolean
+): Promise<void> {
+  const safeGroupId = sanitizeSafeId(groupId);
+  const safeTaskId = sanitizeSafeId(taskId);
+  const taskPath = `groups/${safeGroupId}/tasks/${safeTaskId}`;
+  try {
+    await updateDoc(doc(db, 'groups', safeGroupId, 'tasks', safeTaskId), {
+      active,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, taskPath);
+  }
+}
+
+export async function deleteGroupTaskFirestore(
+  groupId: string,
+  taskId: string
+): Promise<void> {
+  const safeGroupId = sanitizeSafeId(groupId);
+  const safeTaskId = sanitizeSafeId(taskId);
+  const taskPath = `groups/${safeGroupId}/tasks/${safeTaskId}`;
+  try {
+    await deleteDoc(doc(db, 'groups', safeGroupId, 'tasks', safeTaskId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, taskPath);
+  }
+}
+
+export async function completeGroupTaskFirestore(
+  groupId: string,
+  taskId: string,
+  nextCompletedByUids: string[],
+  nextTreasuryBalance: number
+): Promise<void> {
+  const safeGroupId = sanitizeSafeId(groupId);
+  const safeTaskId = sanitizeSafeId(taskId);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'groups', safeGroupId, 'tasks', safeTaskId), {
+    completedByUids: nextCompletedByUids.map((u) => sanitizeSafeId(u)).slice(0, 50),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'groups', safeGroupId), {
+    treasuryBalance: Math.max(0, Math.min(10000000, roundU(nextTreasuryBalance))),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `groups/${safeGroupId}/tasks/${safeTaskId}`);
+  }
 }

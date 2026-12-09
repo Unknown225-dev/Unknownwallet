@@ -8,14 +8,20 @@ import { AppLanguage } from '../types';
 
 interface BalanceStatusBarProps {
   balance: number;
+  isInfinite?: boolean;
   lang?: AppLanguage;
 }
 
-export function BalanceStatusBar({ balance, lang = 'ar' }: BalanceStatusBarProps) {
-  const info = getBalanceTierInfoLocalized(balance, lang);
+export function BalanceStatusBar({
+  balance,
+  isInfinite = false,
+  lang = 'ar',
+}: BalanceStatusBarProps) {
+  const effectiveBalance = isInfinite ? 1000000 : balance;
+  const info = getBalanceTierInfoLocalized(effectiveBalance, lang);
   const tiers = getBalanceTiersLocalized(lang);
-  const multiplier = getTierMultiplierForBalance(balance);
-  const currentRate = getPrayerRewardForBalance(balance);
+  const multiplier = getTierMultiplierForBalance(effectiveBalance);
+  const currentRate = getPrayerRewardForBalance(effectiveBalance);
   const isEn = lang === 'en';
 
   return (
@@ -25,10 +31,12 @@ export function BalanceStatusBar({ balance, lang = 'ar' }: BalanceStatusBarProps
           <span className="text-zinc-500 dark:text-zinc-400">
             {isEn ? 'Balance Tier:' : 'حالة الرصيد:'}
           </span>
-          <strong className="text-zinc-950 dark:text-white font-bold">{info.label}</strong>
+          <strong className="text-zinc-950 dark:text-white font-bold">
+            {isInfinite ? (isEn ? 'Admin · Infinite ∞' : 'الأدمن · رصيد لا نهائي ∞') : info.label}
+          </strong>
           <span className="text-zinc-400 dark:text-zinc-600" aria-hidden="true">·</span>
           <span dir="ltr" className="font-mono-num text-xs text-zinc-500 dark:text-zinc-400">
-            {info.rangeText}
+            {isInfinite ? '∞ U' : info.rangeText}
           </span>
         </div>
 

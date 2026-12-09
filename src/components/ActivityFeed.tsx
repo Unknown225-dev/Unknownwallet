@@ -10,6 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { formatTimestampLocalized, getTransactionLabel } from '../i18n';
+import { formatU } from '../storage';
 import { AppLanguage, TransactionRecord, TransactionType } from '../types';
 
 interface ActivityFeedProps {
@@ -129,7 +130,7 @@ export function ActivityFeed({
         <div className="divide-y divide-zinc-200 dark:divide-[#1f1f1f] border border-zinc-200 dark:border-[#222222] rounded-xl bg-white dark:bg-[#121212] overflow-hidden">
           {visibleRows.map((tx) => {
             const isPositive = tx.amount >= 0;
-            const formattedAmount = `${isPositive ? '+' : ''}${tx.amount} U`;
+            const formattedAmount = `${isPositive ? '+' : '-'}${formatU(Math.abs(tx.amount))} U`;
             return (
               <div
                 key={tx.id}

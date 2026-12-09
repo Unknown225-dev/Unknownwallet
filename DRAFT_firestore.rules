@@ -48,6 +48,7 @@ service cloud.firestore {
           'email',
           'balance',
           'tasbihTotal',
+          'completedTasksTotal',
           'lastPrayerDate',
           'prayers',
           'preferences',
@@ -73,6 +74,7 @@ service cloud.firestore {
         && data.balance <= 1000000000
         && data.tasbihTotal is int
         && data.tasbihTotal >= 0
+        && (!('completedTasksTotal' in data) || (data.completedTasksTotal is int && data.completedTasksTotal >= 0))
         && data.lastPrayerDate is string
         && data.lastPrayerDate.size() == 10
         && (!('prayers' in data) || data.prayers is map)
@@ -202,6 +204,249 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidMemberProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'name', 'username', 'face', 'isPublic', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'name',
+          'username',
+          'face',
+          'titleId',
+          'badges',
+          'frame',
+          'accent',
+          'pixelNameEnabled',
+          'isPublic',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.username is string
+        && data.username.size() >= 1
+        && data.username.size() <= 64
+        && data.username.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.face is string
+        && data.face.size() >= 1
+        && data.face.size() <= 16
+        && (!('titleId' in data) || (data.titleId is string && data.titleId.size() <= 64))
+        && (!('badges' in data) || (data.badges is list && data.badges.size() <= 6 && (data.badges.size() == 0 || data.badges[0] is string)))
+        && (!('frame' in data) || (data.frame is string && data.frame in ['none', 'dashed_white']))
+        && (!('accent' in data) || (data.accent is string && data.accent in ['mono', 'crimson']))
+        && (!('pixelNameEnabled' in data) || data.pixelNameEnabled is bool)
+        && data.isPublic is bool
+        && data.isPublic == true
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendship(data, friendshipId) {
+      return data.keys().hasAll([
+          'id',
+          'requesterUid',
+          'recipientUid',
+          'participantUids',
+          'requesterName',
+          'requesterUsername',
+          'recipientName',
+          'recipientUsername',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'requesterUid',
+          'recipientUid',
+          'participantUids',
+          'requesterName',
+          'requesterUsername',
+          'requesterFace',
+          'recipientName',
+          'recipientUsername',
+          'recipientFace',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == friendshipId
+        && data.requesterUid is string
+        && isValidId(data.requesterUid)
+        && data.recipientUid is string
+        && isValidId(data.recipientUid)
+        && data.requesterUid != data.recipientUid
+        && data.participantUids is list
+        && data.participantUids.size() == 2
+        && data.participantUids[0] is string
+        && data.participantUids[1] is string
+        && data.requesterUid in data.participantUids
+        && data.recipientUid in data.participantUids
+        && data.requesterName is string
+        && data.requesterName.size() >= 1
+        && data.requesterName.size() <= 100
+        && data.requesterUsername is string
+        && data.requesterUsername.size() >= 1
+        && data.requesterUsername.size() <= 64
+        && data.requesterUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && (!('requesterFace' in data) || (data.requesterFace is string && data.requesterFace.size() <= 16))
+        && data.recipientName is string
+        && data.recipientName.size() >= 1
+        && data.recipientName.size() <= 100
+        && data.recipientUsername is string
+        && data.recipientUsername.size() >= 1
+        && data.recipientUsername.size() <= 64
+        && data.recipientUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && (!('recipientFace' in data) || (data.recipientFace is string && data.recipientFace.size() <= 16))
+        && data.status is string
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isAcceptedFriendMember(friendshipId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/friendships/$(friendshipId))
+        && get(/databases/$(database)/documents/friendships/$(friendshipId)).data.status == 'accepted'
+        && request.auth.uid in get(/databases/$(database)/documents/friendships/$(friendshipId)).data.participantUids;
+    }
+
+    function isAcceptedFriendshipPair(friendshipId, uidA, uidB) {
+      return isValidId(friendshipId)
+        && exists(/databases/$(database)/documents/friendships/$(friendshipId))
+        && get(/databases/$(database)/documents/friendships/$(friendshipId)).data.status == 'accepted'
+        && uidA in get(/databases/$(database)/documents/friendships/$(friendshipId)).data.participantUids
+        && uidB in get(/databases/$(database)/documents/friendships/$(friendshipId)).data.participantUids;
+    }
+
+    function isValidFriendMessage(data, friendshipId, messageId) {
+      return data.keys().hasAll([
+          'id',
+          'friendshipId',
+          'senderUid',
+          'senderName',
+          'senderUsername',
+          'body',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'friendshipId',
+          'senderUid',
+          'senderName',
+          'senderUsername',
+          'body',
+          'createdAt'
+        ])
+        && data.id is string
+        && data.id == messageId
+        && data.friendshipId is string
+        && data.friendshipId == friendshipId
+        && data.senderUid is string
+        && isValidId(data.senderUid)
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 100
+        && data.senderUsername is string
+        && data.senderUsername.size() >= 1
+        && data.senderUsername.size() <= 64
+        && data.senderUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.body is string
+        && data.body.size() >= 1
+        && data.body.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFriendChallenge(data, challengeId) {
+      return data.keys().hasAll([
+          'id',
+          'friendshipId',
+          'fromUid',
+          'fromUsername',
+          'fromName',
+          'toUid',
+          'toUsername',
+          'toName',
+          'participantUids',
+          'kind',
+          'title',
+          'description',
+          'reward',
+          'status',
+          'senderRefunded',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'friendshipId',
+          'fromUid',
+          'fromUsername',
+          'fromName',
+          'toUid',
+          'toUsername',
+          'toName',
+          'participantUids',
+          'kind',
+          'title',
+          'description',
+          'reward',
+          'status',
+          'senderRefunded',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == challengeId
+        && data.friendshipId is string
+        && isValidId(data.friendshipId)
+        && data.fromUid is string
+        && isValidId(data.fromUid)
+        && data.toUid is string
+        && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && data.fromName is string
+        && data.fromName.size() >= 1
+        && data.fromName.size() <= 100
+        && data.fromUsername is string
+        && data.fromUsername.size() >= 1
+        && data.fromUsername.size() <= 64
+        && data.fromUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.toName is string
+        && data.toName.size() >= 1
+        && data.toName.size() <= 100
+        && data.toUsername is string
+        && data.toUsername.size() >= 1
+        && data.toUsername.size() <= 64
+        && data.toUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.participantUids is list
+        && data.participantUids.size() == 2
+        && data.participantUids[0] is string
+        && data.participantUids[1] is string
+        && data.fromUid in data.participantUids
+        && data.toUid in data.participantUids
+        && data.kind is string
+        && data.kind in ['request', 'challenge']
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 100
+        && data.description is string
+        && data.description.size() >= 1
+        && data.description.size() <= 300
+        && data.reward is number
+        && data.reward > 0
+        && data.reward <= 1000000
+        && data.status is string
+        && data.status in ['pending_accept', 'active', 'completed', 'declined', 'cancelled']
+        && data.senderRefunded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /wallets/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
@@ -222,6 +467,7 @@ service cloud.firestore {
           'email',
           'balance',
           'tasbihTotal',
+          'completedTasksTotal',
           'lastPrayerDate',
           'prayers',
           'preferences',
@@ -237,7 +483,6 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/wallets/$(userId));
         allow list: if isValidId(userId)
           && isOwner(userId)
-          && resource.data.ownerUid == request.auth.uid
           && exists(/databases/$(database)/documents/wallets/$(userId));
         allow create: if isValidId(userId)
           && isValidId(txId)
@@ -283,6 +528,480 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if false;
+    }
+
+    match /member_profiles/{userId} {
+      allow get: if isValidId(userId) && resource.data.isPublic == true;
+      allow list: if resource.data.isPublic == true;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidMemberProfile(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidMemberProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'username',
+          'face',
+          'titleId',
+          'badges',
+          'frame',
+          'accent',
+          'pixelNameEnabled',
+          'isPublic',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    match /friendships/{friendshipId} {
+      allow get: if isValidId(friendshipId)
+        && isVerifiedUser()
+        && request.auth.uid in resource.data.participantUids;
+      allow list: if isVerifiedUser()
+        && request.auth.uid in resource.data.participantUids;
+      allow create: if isValidId(friendshipId)
+        && isVerifiedUser()
+        && isValidFriendship(incoming(), friendshipId)
+        && incoming().requesterUid == request.auth.uid
+        && incoming().recipientUid != request.auth.uid
+        && incoming().status == 'pending'
+        && exists(/databases/$(database)/documents/member_profiles/$(incoming().recipientUid))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(friendshipId)
+        && isVerifiedUser()
+        && isValidFriendship(incoming(), friendshipId)
+        && incoming().id == existing().id
+        && incoming().requesterUid == existing().requesterUid
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().participantUids == existing().participantUids
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'pending'
+        && (
+          (request.auth.uid == existing().recipientUid && incoming().status in ['accepted', 'declined'])
+          || (request.auth.uid == existing().requesterUid && incoming().status == 'declined')
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(friendshipId)
+        && isVerifiedUser()
+        && request.auth.uid in existing().participantUids;
+
+      match /messages/{messageId} {
+        allow get: if isValidId(friendshipId)
+          && isValidId(messageId)
+          && isAcceptedFriendMember(friendshipId);
+        allow list: if isValidId(friendshipId)
+          && isAcceptedFriendMember(friendshipId);
+        allow create: if isValidId(friendshipId)
+          && isValidId(messageId)
+          && isAcceptedFriendMember(friendshipId)
+          && isValidFriendMessage(incoming(), friendshipId, messageId)
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(friendshipId)
+          && isValidId(messageId)
+          && isVerifiedUser()
+          && existing().senderUid == request.auth.uid;
+      }
+    }
+
+    match /friend_challenges/{challengeId} {
+      allow get: if isValidId(challengeId)
+        && isVerifiedUser()
+        && request.auth.uid in resource.data.participantUids;
+      allow list: if isVerifiedUser()
+        && request.auth.uid in resource.data.participantUids;
+      allow create: if isValidId(challengeId)
+        && isVerifiedUser()
+        && isValidFriendChallenge(incoming(), challengeId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().toUid != request.auth.uid
+        && incoming().status == 'pending_accept'
+        && incoming().senderRefunded == false
+        && isAcceptedFriendshipPair(incoming().friendshipId, incoming().fromUid, incoming().toUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(challengeId)
+        && isVerifiedUser()
+        && isValidFriendChallenge(incoming(), challengeId)
+        && incoming().id == existing().id
+        && incoming().friendshipId == existing().friendshipId
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().participantUids == existing().participantUids
+        && incoming().kind == existing().kind
+        && incoming().title == existing().title
+        && incoming().description == existing().description
+        && incoming().reward == existing().reward
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().status == 'pending_accept'
+            && request.auth.uid == existing().toUid
+            && incoming().status in ['active', 'declined']
+            && incoming().senderRefunded == existing().senderRefunded
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            existing().status == 'active'
+            && request.auth.uid == existing().toUid
+            && incoming().status == 'completed'
+            && incoming().senderRefunded == existing().senderRefunded
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            existing().status == 'pending_accept'
+            && request.auth.uid == existing().fromUid
+            && incoming().status == 'cancelled'
+            && existing().senderRefunded == false
+            && incoming().senderRefunded == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'senderRefunded', 'updatedAt'])
+          )
+          || (
+            existing().status == 'declined'
+            && existing().senderRefunded == false
+            && request.auth.uid == existing().fromUid
+            && incoming().status == existing().status
+            && incoming().senderRefunded == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['senderRefunded', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    function isValidGroup(data, groupId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'description',
+          'category',
+          'leaderUid',
+          'leaderName',
+          'leaderUsername',
+          'coModUid',
+          'memberUids',
+          'treasuryBalance',
+          'initialGrant',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'description',
+          'category',
+          'leaderUid',
+          'leaderName',
+          'leaderUsername',
+          'coModUid',
+          'memberUids',
+          'treasuryBalance',
+          'initialGrant',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == groupId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.description is string
+        && data.description.size() <= 300
+        && data.category is string
+        && data.category in ['students', 'tasks', 'challenges']
+        && data.leaderUid is string
+        && isValidId(data.leaderUid)
+        && data.leaderName is string
+        && data.leaderName.size() >= 1
+        && data.leaderName.size() <= 100
+        && data.leaderUsername is string
+        && data.leaderUsername.size() >= 1
+        && data.leaderUsername.size() <= 64
+        && data.leaderUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.memberUids is list
+        && data.memberUids.size() >= 1
+        && data.memberUids.size() <= 50
+        && data.memberUids[0] is string
+        && data.leaderUid in data.memberUids
+        && data.coModUid is string
+        && data.coModUid.size() <= 128
+        && (data.coModUid == '' || (isValidId(data.coModUid) && data.coModUid != data.leaderUid && data.coModUid in data.memberUids))
+        && data.treasuryBalance is number
+        && data.treasuryBalance >= 0
+        && data.treasuryBalance <= 10000000
+        && data.initialGrant is number
+        && data.initialGrant == 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isGroupMember(groupId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/groups/$(groupId))
+        && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberUids;
+    }
+
+    function isGroupLeader(groupId) {
+      return isGroupMember(groupId)
+        && get(/databases/$(database)/documents/groups/$(groupId)).data.leaderUid == request.auth.uid;
+    }
+
+    function isGroupCoMod(groupId) {
+      return isGroupMember(groupId)
+        && get(/databases/$(database)/documents/groups/$(groupId)).data.coModUid != ''
+        && get(/databases/$(database)/documents/groups/$(groupId)).data.coModUid == request.auth.uid;
+    }
+
+    function isValidGroupMemberDoc(data, groupId, memberUid) {
+      return data.keys().hasAll(['uid', 'groupId', 'name', 'username', 'face', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'groupId', 'name', 'username', 'face', 'role', 'joinedAt'])
+        && data.uid is string
+        && data.uid == memberUid
+        && isValidId(data.uid)
+        && data.groupId is string
+        && data.groupId == groupId
+        && isValidId(data.groupId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.username is string
+        && data.username.size() >= 1
+        && data.username.size() <= 64
+        && data.username.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.face is string
+        && data.face.size() >= 1
+        && data.face.size() <= 16
+        && data.role is string
+        && data.role in ['leader', 'co_mod', 'member']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidGroupTask(data, groupId, taskId) {
+      return data.keys().hasAll([
+          'id',
+          'groupId',
+          'createdByUid',
+          'createdByName',
+          'createdByUsername',
+          'kind',
+          'title',
+          'description',
+          'reward',
+          'active',
+          'completedByUids',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'groupId',
+          'createdByUid',
+          'createdByName',
+          'createdByUsername',
+          'kind',
+          'title',
+          'description',
+          'reward',
+          'active',
+          'completedByUids',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == taskId
+        && data.groupId is string
+        && data.groupId == groupId
+        && isValidId(data.groupId)
+        && data.createdByUid is string
+        && isValidId(data.createdByUid)
+        && data.createdByName is string
+        && data.createdByName.size() >= 1
+        && data.createdByName.size() <= 100
+        && data.createdByUsername is string
+        && data.createdByUsername.size() >= 1
+        && data.createdByUsername.size() <= 64
+        && data.createdByUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.kind is string
+        && data.kind in ['task', 'challenge']
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 100
+        && data.description is string
+        && data.description.size() >= 1
+        && data.description.size() <= 300
+        && data.reward is number
+        && data.reward > 0
+        && data.reward <= 10000
+        && data.active is bool
+        && data.completedByUids is list
+        && data.completedByUids.size() <= 50
+        && (data.completedByUids.size() == 0 || data.completedByUids[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /groups/{groupId} {
+      allow get: if isValidId(groupId)
+        && isVerifiedUser()
+        && request.auth.uid in resource.data.memberUids;
+      allow list: if isVerifiedUser()
+        && request.auth.uid in resource.data.memberUids;
+      allow create: if isValidId(groupId)
+        && isVerifiedUser()
+        && isValidGroup(incoming(), groupId)
+        && incoming().leaderUid == request.auth.uid
+        && incoming().treasuryBalance == 1000
+        && incoming().initialGrant == 1000
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(groupId)
+        && isVerifiedUser()
+        && isValidGroup(incoming(), groupId)
+        && incoming().id == existing().id
+        && incoming().leaderUid == existing().leaderUid
+        && incoming().leaderName == existing().leaderName
+        && incoming().leaderUsername == existing().leaderUsername
+        && incoming().initialGrant == existing().initialGrant
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            request.auth.uid == existing().leaderUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'category', 'updatedAt'])
+          )
+          || (
+            request.auth.uid == existing().leaderUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['coModUid', 'updatedAt'])
+          )
+          || (
+            request.auth.uid == existing().leaderUid
+            && incoming().treasuryBalance > existing().treasuryBalance
+            && incoming().diff(existing()).affectedKeys().hasOnly(['treasuryBalance', 'updatedAt'])
+          )
+          || (
+            request.auth.uid == existing().leaderUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'coModUid', 'updatedAt'])
+          )
+          || (
+            existing().coModUid != ''
+            && request.auth.uid == existing().coModUid
+            && existing().leaderUid in incoming().memberUids
+            && existing().coModUid in incoming().memberUids
+            && incoming().coModUid == existing().coModUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+          )
+          || (
+            request.auth.uid in existing().memberUids
+            && request.auth.uid != existing().leaderUid
+            && !(request.auth.uid in incoming().memberUids)
+            && incoming().memberUids.size() == existing().memberUids.size() - 1
+            && existing().memberUids.hasAll(incoming().memberUids)
+            && (request.auth.uid == existing().coModUid ? incoming().coModUid == '' : incoming().coModUid == existing().coModUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'coModUid', 'updatedAt'])
+          )
+          || (
+            request.auth.uid in existing().memberUids
+            && incoming().treasuryBalance >= 0
+            && incoming().treasuryBalance < existing().treasuryBalance
+            && existing().treasuryBalance - incoming().treasuryBalance <= 10000
+            && incoming().diff(existing()).affectedKeys().hasOnly(['treasuryBalance', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(groupId)
+        && isVerifiedUser()
+        && existing().leaderUid == request.auth.uid;
+
+      match /members/{memberUid} {
+        allow get: if isValidId(groupId)
+          && isValidId(memberUid)
+          && isGroupMember(groupId);
+        allow list: if isValidId(groupId)
+          && isGroupMember(groupId);
+        allow create: if isValidId(groupId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && isValidGroupMemberDoc(incoming(), groupId, memberUid)
+          && exists(/databases/$(database)/documents/member_profiles/$(memberUid))
+          && incoming().joinedAt == request.time
+          && (
+            (isGroupLeader(groupId) && (memberUid != request.auth.uid || incoming().role == 'leader'))
+            || (isGroupCoMod(groupId) && incoming().role == 'member')
+          );
+        allow update: if isValidId(groupId)
+          && isValidId(memberUid)
+          && isGroupLeader(groupId)
+          && isValidGroupMemberDoc(incoming(), groupId, memberUid)
+          && incoming().uid == existing().uid
+          && incoming().groupId == existing().groupId
+          && incoming().joinedAt == existing().joinedAt
+          && existing().role != 'leader'
+          && incoming().role in ['co_mod', 'member']
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role']);
+        allow delete: if isValidId(groupId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && (
+            (isGroupLeader(groupId) && memberUid != request.auth.uid)
+            || (isGroupCoMod(groupId) && existing().role == 'member')
+            || (isGroupMember(groupId) && request.auth.uid == memberUid && existing().role != 'leader')
+          );
+      }
+
+      match /tasks/{taskId} {
+        allow get: if isValidId(groupId)
+          && isValidId(taskId)
+          && isGroupMember(groupId);
+        allow list: if isValidId(groupId)
+          && isGroupMember(groupId);
+        allow create: if isValidId(groupId)
+          && isValidId(taskId)
+          && (isGroupLeader(groupId) || isGroupCoMod(groupId))
+          && isValidGroupTask(incoming(), groupId, taskId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().completedByUids.size() == 0
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(groupId)
+          && isValidId(taskId)
+          && isGroupMember(groupId)
+          && isValidGroupTask(incoming(), groupId, taskId)
+          && incoming().id == existing().id
+          && incoming().groupId == existing().groupId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdByName == existing().createdByName
+          && incoming().createdByUsername == existing().createdByUsername
+          && incoming().kind == existing().kind
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              (isGroupLeader(groupId) || isGroupCoMod(groupId))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'title', 'description', 'reward', 'updatedAt'])
+            )
+            || (
+              existing().active == true
+              && request.auth.uid != existing().createdByUid
+              && !(request.auth.uid in existing().completedByUids)
+              && request.auth.uid in incoming().completedByUids
+              && incoming().completedByUids.size() == existing().completedByUids.size() + 1
+              && incoming().completedByUids.hasAll(existing().completedByUids)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['completedByUids', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(groupId)
+          && isValidId(taskId)
+          && (
+            isGroupLeader(groupId)
+            || (isGroupCoMod(groupId) && existing().createdByUid == request.auth.uid)
+          );
+      }
     }
   }
 }

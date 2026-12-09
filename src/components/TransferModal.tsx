@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
 import { AlertCircle, CheckCircle2, Film, Flame, Link2, Send, Upload, X } from 'lucide-react';
-import { AppLanguage, UserAccount } from '../types';
+import { formatU, playSoundEffect, roundU } from '../storage';
+import { AppLanguage } from '../types';
+
+export interface TransferRecipient {
+  id: string;
+  username: string;
+  name: string;
+}
 
 export interface TransferPayload {
   recipientUsername: string;
@@ -16,9 +23,11 @@ export interface TransferPayload {
 interface TransferModalProps {
   isOpen: boolean;
   currentBalance: number;
+  isInfinite?: boolean;
   currentUsername: string;
   highlightPasses: number;
-  recipients: UserAccount[];
+  recipients: TransferRecipient[];
+  soundEnabled?: boolean;
   lang?: AppLanguage;
   onClose: () => void;
   onSubmitTransfer: (params: TransferPayload) => Promise<string | null>;
@@ -30,9 +39,11 @@ const HIGHLIGHT_FEE = 25;
 export function TransferModal({
   isOpen,
   currentBalance,
+  isInfinite = false,
   currentUsername,
   highlightPasses,
   recipients,
+  soundEnabled = true,
   lang = 'ar',
   onClose,
   onSubmitTransfer,
@@ -81,7 +92,7 @@ export function TransferModal({
       );
       return;
     }
-    if (!matchedRecipient) {
+    if (!matchedRecipient && !isInfinite) {
       setError(
         isEn
           ? 'Account not found. Transfers can only be sent to an existing registered account.'
@@ -90,7 +101,7 @@ export function TransferModal({
       return;
     }
 
-    const parsedAmount = Math.round(Number(amount));
+    const parsedAmount = roundU(Number(amount));
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       setError(
         isEn ? 'Please enter a valid amount greater than 0 U.' : 'يرجى إدخال مبلغ صحيح أكبر من 0 U.'
@@ -98,7 +109,7 @@ export function TransferModal({
       return;
     }
     const extraFee = highlighted && highlightPasses <= 0 ? HIGHLIGHT_FEE : 0;
-    if (parsedAmount + extraFee > currentBalance) {
+    if (!isInfinite && parsedAmount + extraFee > currentBalance) {
       setError(
         extraFee > 0
           ? isEn
@@ -128,7 +139,7 @@ export function TransferModal({
 
     setIsSubmitting(true);
     const err = await onSubmitTransfer({
-      recipientUsername: matchedRecipient.username,
+      recipientUsername: matchedRecipient?.username || cleanTarget,
       amount: parsedAmount,
       note: note.trim(),
       mode: sendOption === 'normal' ? 'normal' : 'conditional_video',
@@ -171,7 +182,7 @@ export function TransferModal({
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
               {isEn ? 'Available Balance: ' : 'الرصيد المتاح: '}
               <span className="font-mono-num text-zinc-950 dark:text-white font-semibold">
-                {currentBalance.toLocaleString('en-US')} U
+                {isInfinite ? '∞ U' : `${formatU(currentBalance)} U`}
               </span>
             </p>
           </div>
@@ -196,6 +207,7 @@ export function TransferModal({
                   key={rec.id}
                   type="button"
                   onClick={() => {
+                    playSoundEffect('tap', soundEnabled);
                     setRecipientUsername(rec.username);
                     setError(null);
                   }}
@@ -213,8 +225,8 @@ export function TransferModal({
         ) : (
           <div className="p-3.5 rounded-xl bg-red-50 dark:bg-[#1a1313] border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-200 leading-relaxed">
             {isEn
-              ? 'No other account is registered on this device yet. Create a second account first so the recipient can be verified before sending.'
-              : 'لا يوجد حساب آخر مسجل على هذا الجهاز حالياً. أنشئ حساباً ثانياً حقيقياً أولاً حتى يتحقق النظام من وجوده قبل الإرسال.'}
+              ? 'No other registered members found yet.'
+              : 'لا يوجد أعضاء آخرون مسجلون حالياً.'}
           </div>
         )}
 
@@ -226,7 +238,10 @@ export function TransferModal({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 p-1 bg-zinc-100 dark:bg-[#171717] rounded-xl border border-zinc-200 dark:border-[#262626]">
               <button
                 type="button"
-                onClick={() => setSendOption('normal')}
+                onClick={() => {
+                  playSoundEffect('tap', soundEnabled);
+                  setSendOption('normal');
+                }}
                 className={`min-h-[42px] px-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   sendOption === 'normal'
                     ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
@@ -237,7 +252,10 @@ export function TransferModal({
               </button>
               <button
                 type="button"
-                onClick={() => setSendOption('url')}
+                onClick={() => {
+                  playSoundEffect('tap', soundEnabled);
+                  setSendOption('url');
+                }}
                 className={`min-h-[42px] px-2.5 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                   sendOption === 'url'
                     ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
@@ -249,7 +267,10 @@ export function TransferModal({
               </button>
               <button
                 type="button"
-                onClick={() => setSendOption('storage')}
+                onClick={() => {
+                  playSoundEffect('tap', soundEnabled);
+                  setSendOption('storage');
+                }}
                 className={`min-h-[42px] px-2.5 rounded-lg text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                   sendOption === 'storage'
                     ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
@@ -295,8 +316,9 @@ export function TransferModal({
               <input
                 id="transfer-amount"
                 type="number"
-                min={1}
-                max={Math.max(1, currentBalance)}
+                step="any"
+                min={0.1}
+                max={isInfinite ? undefined : Math.max(1, currentBalance)}
                 dir="ltr"
                 required
                 value={amount}
@@ -331,6 +353,15 @@ export function TransferModal({
                     {isEn
                       ? 'You cannot send coins to your active account.'
                       : 'لا يمكنك إرسال العملات إلى حسابك الحالي.'}
+                  </span>
+                </>
+              ) : isInfinite ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span>
+                    {isEn
+                      ? `Admin mode: @${cleanTarget} will receive this transfer when they sign in.`
+                      : `صلاحية الأدمن: سيتم إيداع التحويل لحساب @${cleanTarget} فور تسجيل دخوله.`}
                   </span>
                 </>
               ) : (
@@ -498,7 +529,7 @@ export function TransferModal({
 
           <button
             type="submit"
-            disabled={isSubmitting || !matchedRecipient}
+            disabled={isSubmitting || (!matchedRecipient && !isInfinite) || isSelf}
             className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black font-bold text-sm hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
             <Send className="w-4 h-4" />

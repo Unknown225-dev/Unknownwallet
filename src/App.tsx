@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { deleteDoc, doc } from 'firebase/firestore';
 import {
+  BookOpen,
   CheckSquare,
   Gamepad2,
   History,
@@ -12,16 +13,29 @@ import {
   Repeat,
   Send,
   Settings,
+  ShieldCheck,
   ShoppingBag,
+  UserPlus,
+  Users,
   X,
 } from 'lucide-react';
+import {
+  ADMIN_USERNAME,
+  buildInMemoryAdminAccount,
+  isAdminUsername,
+  verifyAdminCredentials,
+} from './adminAuth';
+import { AboutProjectFooter } from './components/AboutProjectCard';
 import { ActivityFeed } from './components/ActivityFeed';
+import { AdminPanel } from './components/AdminPanel';
 import { AuthGate } from './components/AuthGate';
 import { BalanceStatusBar } from './components/BalanceStatusBar';
 import { BrandMark } from './components/BrandMark';
 import { Coin3D } from './components/Coin3D';
 import { ConditionalTransfersPanel } from './components/ConditionalTransfersPanel';
+import { FriendsHub } from './components/FriendsHub';
 import { GamesModule } from './components/GamesModule';
+import { GroupsHub } from './components/GroupsHub';
 import { OathModal } from './components/OathModal';
 import { PrayersModule } from './components/PrayersModule';
 import { ProfileBadgeList } from './components/ProfileBadges';
@@ -31,38 +45,72 @@ import { TasbihModule } from './components/TasbihModule';
 import { TasksModule } from './components/TasksModule';
 import { TransferModal, TransferPayload } from './components/TransferModal';
 import {
+  addGroupMemberFirestore,
   addTransactionToFirestore,
   auth,
   castPollVoteToFirestore,
+  claimFriendChallengeRefundFirestore,
   claimLimitedDropToFirestore,
+  completeGroupTaskFirestore,
+  createFriendChallengeFirestore,
+  createGroupFirestore,
+  createGroupTaskFirestore,
   db,
+  deleteGroupFirestore,
+  deleteGroupTaskFirestore,
+  fetchMemberProfilesFromFirestore,
   fetchSharedCommunityData,
   loadOrCreateGoogleWallet,
   publishCommunityPostToFirestore,
+  removeFriendshipFirestore,
+  removeGroupMemberFirestore,
+  respondFriendRequestFirestore,
+  sendFriendMessageFirestore,
+  sendFriendRequestFirestore,
+  setGroupCoModFirestore,
   signInWithGooglePopup,
   signOutFirebase,
+  subscribeFriendChallengesForUser,
+  subscribeFriendMessages,
+  subscribeFriendshipsForUser,
+  subscribeGroupMembers,
+  subscribeGroupsForUser,
+  subscribeGroupTasks,
+  subscribeMemberProfilesFromFirestore,
+  syncMemberProfileToFirestore,
   syncWalletToFirestore,
+  toggleGroupTaskActiveFirestore,
+  topUpGroupTreasuryFirestore,
+  updateFriendChallengeStatusFirestore,
 } from './firebase';
 import {
+  buildCanonicalFriendshipId,
   buildNewUser,
   createEmptyPrayers,
   DEFAULT_COMMUNITY_STATE,
   DEFAULT_PREFERENCES,
+  formatU,
   GAME_WIN_REWARD,
   getPrayerRewardForBalance,
   getTaskRewardForBalance,
   getTierMultiplierForBalance,
   getTodayDateKey,
+  GROUP_INITIAL_TREASURY,
+  isFirebaseMemberUid,
   loadStore,
   loadUiPrefs,
   makeTransaction,
   normalizeCosmetics,
   OATH_PENALTY,
   playSoundEffect,
+  roundU,
   saveStore,
   saveUiPrefs,
   TASBIH_REWARD,
   TASBIH_STEP,
+  TASKS_MILESTONE_REWARD,
+  TASKS_MILESTONE_STEP,
+  toMemberUid,
   UiPrefs,
 } from './storage';
 import { getStoreItemLocalized, getTitleTextLocalized } from './i18n';
@@ -74,11 +122,23 @@ import {
 } from './storeCatalog';
 import {
   ActiveTab,
+  AdminChallenge,
   AppLanguage,
   AppTheme,
   CommunityPost,
   CommunityState,
   ConditionalTransfer,
+  FriendChallengeKind,
+  FriendChallengeRecord,
+  FriendMessageRecord,
+  FriendshipRecord,
+  GroupCategory,
+  GroupMemberRecord,
+  GroupRecord,
+  GroupTaskKind,
+  GroupTaskRecord,
+  MemberProfile,
+  PendingDirectTransfer,
   PendingOathAction,
   PollVoteRecord,
   PrayerKey,
@@ -94,10 +154,19 @@ import {
 } from './types';
 import { saveVideoBlob } from './videoStore';
 
-function getNavItems(lang: AppLanguage): { id: ActiveTab; label: string }[] {
+function getNavItems(
+  lang: AppLanguage,
+  isAdmin = false
+): { id: ActiveTab; label: string }[] {
+  const adminEntry: { id: ActiveTab; label: string }[] = isAdmin
+    ? [{ id: 'admin', label: lang === 'en' ? 'Admin' : 'الأدمن' }]
+    : [];
   if (lang === 'en') {
     return [
       { id: 'overview', label: 'Overview' },
+      ...adminEntry,
+      { id: 'friends', label: 'Friends' },
+      { id: 'groups', label: 'Groups' },
       { id: 'store', label: 'Store' },
       { id: 'prayers', label: 'Prayers' },
       { id: 'tasks', label: 'Tasks' },
@@ -109,6 +178,9 @@ function getNavItems(lang: AppLanguage): { id: ActiveTab; label: string }[] {
   }
   return [
     { id: 'overview', label: 'الرئيسية' },
+    ...adminEntry,
+    { id: 'friends', label: 'الأصدقاء' },
+    { id: 'groups', label: 'الجروبات' },
     { id: 'store', label: 'المتجر' },
     { id: 'prayers', label: 'الصلوات' },
     { id: 'tasks', label: 'المهام' },
@@ -121,6 +193,7 @@ function getNavItems(lang: AppLanguage): { id: ActiveTab; label: string }[] {
 
 export default function App() {
   const [store, setStore] = useState<WalletStore>(() => loadStore());
+  const [adminSession, setAdminSession] = useState<UserAccount | null>(null);
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>(() => loadUiPrefs());
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [pendingOath, setPendingOath] = useState<PendingOathAction | null>(null);
@@ -128,9 +201,24 @@ export default function App() {
   const [dismissedPinnedId, setDismissedPinnedId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
 
+  const [remoteMemberProfiles, setRemoteMemberProfiles] = useState<MemberProfile[]>([]);
+  const [remoteFriendships, setRemoteFriendships] = useState<FriendshipRecord[]>([]);
+  const [remoteFriendChallenges, setRemoteFriendChallenges] = useState<
+    FriendChallengeRecord[]
+  >([]);
+  const [remoteFriendMessages, setRemoteFriendMessages] = useState<FriendMessageRecord[]>(
+    []
+  );
+  const [selectedMemberUid, setSelectedMemberUid] = useState<string | null>(null);
+  const [remoteGroups, setRemoteGroups] = useState<GroupRecord[]>([]);
+  const [remoteGroupMembers, setRemoteGroupMembers] = useState<GroupMemberRecord[]>([]);
+  const [remoteGroupTasks, setRemoteGroupTasks] = useState<GroupTaskRecord[]>([]);
+  const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+
   const storeRef = useRef(store);
   const googleAuthBusyRef = useRef(false);
   const tasbihSyncTimerRef = useRef<number | null>(null);
+  const reconciledChallengeIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     storeRef.current = store;
@@ -146,9 +234,10 @@ export default function App() {
   }, []);
 
   const activeUser: UserAccount | null =
-    store.activeUserId && store.users[store.activeUserId]
+    adminSession ??
+    (store.activeUserId && store.users[store.activeUserId]
       ? store.users[store.activeUserId]
-      : null;
+      : null);
 
   const userPrefs: UserPreferences = {
     ...DEFAULT_PREFERENCES,
@@ -204,6 +293,10 @@ export default function App() {
       );
     });
 
+    void syncMemberProfileToFirestore(fbUid, account).catch((err) => {
+      console.error('Member profile sync warning:', err);
+    });
+
     for (const tx of newTxs) {
       void addTransactionToFirestore(fbUid, tx).catch((err) => {
         console.error(err);
@@ -235,7 +328,7 @@ export default function App() {
 
     const hydratedUser: UserAccount = {
       ...loadedAccount,
-      balance: loadedAccount.balance + bonusBalance,
+      balance: roundU(loadedAccount.balance + bonusBalance),
       transactions: [...incomingTxs, ...loadedAccount.transactions],
     };
 
@@ -255,7 +348,15 @@ export default function App() {
 
     if (incomingTxs.length > 0) {
       syncGoogleUser(hydratedUser, incomingTxs);
+    } else {
+      void syncMemberProfileToFirestore(fbUser.uid, hydratedUser).catch((err) => {
+        console.error('Member profile sync warning:', err);
+      });
     }
+
+    void fetchMemberProfilesFromFirestore().then((profiles) => {
+      setRemoteMemberProfiles(profiles);
+    });
 
     // Merge remote community posts, poll votes, and limited drop claims
     void fetchSharedCommunityData().then((remote) => {
@@ -308,7 +409,164 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Real-time public members directory subscription for ALL accounts (Google, regular, admin)
+  useEffect(() => {
+    if (!activeUser) {
+      setRemoteMemberProfiles([]);
+      return;
+    }
+    const unsubMembers = subscribeMemberProfilesFromFirestore(setRemoteMemberProfiles);
+    return () => {
+      unsubMembers();
+    };
+  }, [activeUser?.id]);
+
+  // Real-time subscriptions for Google friends, challenges & groups
+  useEffect(() => {
+    if (activeUser?.authProvider !== 'google') {
+      setRemoteFriendships([]);
+      setRemoteFriendChallenges([]);
+      setRemoteFriendMessages([]);
+      setRemoteGroups([]);
+      setRemoteGroupMembers([]);
+      setRemoteGroupTasks([]);
+      return;
+    }
+    const fbUid = auth.currentUser?.uid;
+    if (!fbUid || activeUser.id !== `google-${fbUid}`) return;
+
+    const unsubFriendships = subscribeFriendshipsForUser(fbUid, setRemoteFriendships);
+    const unsubChallenges = subscribeFriendChallengesForUser(
+      fbUid,
+      setRemoteFriendChallenges
+    );
+    const unsubGroups = subscribeGroupsForUser(fbUid, setRemoteGroups);
+
+    return () => {
+      unsubFriendships();
+      unsubChallenges();
+      unsubGroups();
+    };
+  }, [activeUser?.id, activeUser?.authProvider]);
+
+  // Subscribe to members and tasks of the active remote group
+  useEffect(() => {
+    if (
+      activeUser?.authProvider !== 'google' ||
+      !activeGroupId ||
+      !remoteGroups.some((g) => g.id === activeGroupId)
+    ) {
+      setRemoteGroupMembers([]);
+      setRemoteGroupTasks([]);
+      return;
+    }
+    const unsubMembers = subscribeGroupMembers(activeGroupId, setRemoteGroupMembers);
+    const unsubTasks = subscribeGroupTasks(activeGroupId, setRemoteGroupTasks);
+    return () => {
+      unsubMembers();
+      unsubTasks();
+    };
+  }, [activeUser?.id, activeUser?.authProvider, activeGroupId, remoteGroups]);
+
+  // Refresh public member directory when opening Friends or Groups tab
+  useEffect(() => {
+    if ((activeTab !== 'friends' && activeTab !== 'groups') || !activeUser) return;
+    void fetchMemberProfilesFromFirestore().then((profiles) => {
+      setRemoteMemberProfiles(profiles);
+    });
+  }, [activeTab, activeUser?.id]);
+
+  // Subscribe to direct chat messages when inspecting an accepted Google friend
+  useEffect(() => {
+    if (
+      activeUser?.authProvider !== 'google' ||
+      !selectedMemberUid ||
+      !isFirebaseMemberUid(selectedMemberUid)
+    ) {
+      setRemoteFriendMessages([]);
+      return;
+    }
+    const fbUid = auth.currentUser?.uid;
+    if (!fbUid || activeUser.id !== `google-${fbUid}`) return;
+
+    const canonicalId = buildCanonicalFriendshipId(fbUid, selectedMemberUid);
+    const accepted = remoteFriendships.find(
+      (f) => f.id === canonicalId && f.status === 'accepted'
+    );
+    if (!accepted) {
+      setRemoteFriendMessages([]);
+      return;
+    }
+
+    const unsubMessages = subscribeFriendMessages(accepted.id, setRemoteFriendMessages);
+    return () => unsubMessages();
+  }, [activeUser?.id, activeUser?.authProvider, selectedMemberUid, remoteFriendships]);
+
+  // Auto-reconcile refunds for declined remote friend challenges owned by current Google user
+  useEffect(() => {
+    if (activeUser?.authProvider !== 'google') return;
+    const fbUid = auth.currentUser?.uid;
+    if (!fbUid || activeUser.id !== `google-${fbUid}`) return;
+
+    const pendingRefunds = remoteFriendChallenges.filter(
+      (c) =>
+        c.fromUid === fbUid &&
+        c.status === 'declined' &&
+        !c.senderRefunded &&
+        !reconciledChallengeIdsRef.current.has(c.id)
+    );
+    if (pendingRefunds.length === 0) return;
+
+    let totalRefund = 0;
+    const refundTxs: TransactionRecord[] = [];
+    for (const c of pendingRefunds) {
+      reconciledChallengeIdsRef.current.add(c.id);
+      const amt = roundU(c.reward);
+      totalRefund = roundU(totalRefund + amt);
+      refundTxs.push(
+        makeTransaction({
+          title: isEn
+            ? `Refund: @${c.toUsername} declined "${c.title}"`
+            : `استرداد: رفض @${c.toUsername} "${c.title}"`,
+          type: 'conditional_in',
+          amount: amt,
+          counterparty: c.toUsername,
+        })
+      );
+      void claimFriendChallengeRefundFirestore(c.id).catch(console.error);
+    }
+
+    if (totalRefund > 0) {
+      const nextUser: UserAccount = {
+        ...activeUser,
+        balance: roundU(activeUser.balance + totalRefund),
+        transactions: [...refundTxs, ...activeUser.transactions],
+      };
+      updateActiveUser(() => nextUser);
+      syncGoogleUser(nextUser, refundTxs);
+      pushToast(
+        isEn
+          ? `Refunded +${formatU(totalRefund)} U from declined friend challenge(s)`
+          : `تم استرداد +${formatU(totalRefund)} U من طلب/تحدي مرفوض`,
+        'neutral'
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteFriendChallenges, activeUser?.id]);
+
   const updateActiveUser = (updater: (user: UserAccount) => UserAccount) => {
+    if (adminSession) {
+      setAdminSession((prev) => {
+        if (!prev) return prev;
+        const updated = updater(prev);
+        return {
+          ...updated,
+          isAdmin: true,
+          balance: prev.balance,
+        };
+      });
+      return;
+    }
     setStore((prev) => {
       if (!prev.activeUserId || !prev.users[prev.activeUserId]) return prev;
       const updated = updater(prev.users[prev.activeUserId]);
@@ -324,6 +582,28 @@ export default function App() {
 
   // Real Auth Handlers
   const handleLogin = (username: string, password: string): string | null => {
+    if (isAdminUsername(username)) {
+      if (!verifyAdminCredentials(username, password)) {
+        return isEn ? 'Incorrect admin password.' : 'كلمة مرور الأدمن غير صحيحة.';
+      }
+      const adminAccount = buildInMemoryAdminAccount({
+        ...DEFAULT_PREFERENCES,
+        language: uiPrefs.language,
+        theme: uiPrefs.theme,
+      });
+      setAdminSession(adminAccount);
+      setStore((prev) => ({ ...prev, activeUserId: null }));
+      setActiveTab('admin');
+      playSoundEffect('notify', uiPrefs.language ? userPrefs.soundEnabled : true);
+      pushToast(
+        isEn
+          ? 'Signed in as AdminUnknown (Infinite U)'
+          : 'تم الدخول إلى حساب الأدمن AdminUnknown (رصيد لا نهائي)',
+        'positive'
+      );
+      return null;
+    }
+
     const clean = username.trim().toLowerCase();
     const match = Object.values(store.users).find(
       (u) => u.username.toLowerCase() === clean
@@ -339,10 +619,13 @@ export default function App() {
         : 'هذا الحساب مسجل عبر جوجل. استخدم زر تسجيل الدخول بحساب جوجل.';
     }
     if (match.password !== password) {
+      playSoundEffect('penalty', userPrefs.soundEnabled);
       return isEn ? 'Incorrect password.' : 'كلمة المرور غير صحيحة.';
     }
+    setAdminSession(null);
     setStore((prev) => ({ ...prev, activeUserId: match.id }));
     setActiveTab('overview');
+    playSoundEffect('notify', match.preferences?.soundEnabled ?? userPrefs.soundEnabled);
     pushToast(isEn ? `Welcome back, ${match.name}` : `أهلاً بعودتك، ${match.name}`, 'positive');
     return null;
   };
@@ -357,6 +640,11 @@ export default function App() {
       return isEn
         ? 'Please enter your name, username, and password.'
         : 'يرجى إدخال الاسم واسم المستخدم وكلمة المرور.';
+    }
+    if (isAdminUsername(cleanUsername)) {
+      return isEn
+        ? 'This username is reserved for Admin.'
+        : 'اسم المستخدم هذا محجوز لحساب الأدمن.';
     }
     const exists = Object.values(store.users).some(
       (u) => u.username.toLowerCase() === cleanUsername
@@ -386,10 +674,11 @@ export default function App() {
 
     const hydratedUser: UserAccount = {
       ...newUser,
-      balance: newUser.balance + bonusBalance,
+      balance: roundU(newUser.balance + bonusBalance),
       transactions: [...incomingTxs, ...newUser.transactions],
     };
 
+    setAdminSession(null);
     setStore((prev) => ({
       ...prev,
       users: { ...prev.users, [hydratedUser.id]: hydratedUser },
@@ -405,10 +694,11 @@ export default function App() {
     }));
 
     setActiveTab('overview');
+    playSoundEffect('notify', hydratedUser.preferences?.soundEnabled ?? userPrefs.soundEnabled);
     pushToast(
       isEn
-        ? `Account created! You received +${hydratedUser.balance} U`
-        : `تم إنشاء حسابك وحصلت على +${hydratedUser.balance} U`,
+        ? `Account created! You received +${formatU(hydratedUser.balance)} U`
+        : `تم إنشاء حسابك وحصلت على +${formatU(hydratedUser.balance)} U`,
       'positive'
     );
     return null;
@@ -418,8 +708,10 @@ export default function App() {
     googleAuthBusyRef.current = true;
     try {
       const fbUser = await signInWithGooglePopup();
+      setAdminSession(null);
       const account = await hydrateGoogleAccount(fbUser);
       setActiveTab('overview');
+      playSoundEffect('notify', account.preferences?.soundEnabled ?? userPrefs.soundEnabled);
       pushToast(
         isEn
           ? `Signed in with Google, welcome ${account.name}`
@@ -461,8 +753,10 @@ export default function App() {
         return;
       }
     }
+    setAdminSession(null);
     setStore((prev) => ({ ...prev, activeUserId: userId }));
     setActiveTab('overview');
+    playSoundEffect('tap', target.preferences?.soundEnabled ?? userPrefs.soundEnabled);
     pushToast(
       isEn ? `Switched to ${target.name}` : `تم الدخول إلى حساب ${target.name}`,
       'neutral'
@@ -477,7 +771,9 @@ export default function App() {
     if (activeUser?.authProvider === 'google' || auth.currentUser) {
       void signOutFirebase().catch(console.error);
     }
+    setAdminSession(null);
     setStore((prev) => ({ ...prev, activeUserId: null }));
+    setActiveTab('overview');
     setPendingOath(null);
     setIsTransferOpen(false);
   };
@@ -485,6 +781,7 @@ export default function App() {
   // Prayers + Oath Flow
   const handleRequestCompletePrayer = (prayerKey: PrayerKey, label: string) => {
     const reward = activeUser ? getPrayerRewardForBalance(activeUser.balance) : 25;
+    playSoundEffect('tap', userPrefs.soundEnabled);
     setPendingOath({
       kind: 'prayer',
       prayerKey,
@@ -536,11 +833,13 @@ export default function App() {
       ...user,
       tasks: [newTask, ...user.tasks],
     }));
+    playSoundEffect('tap', userPrefs.soundEnabled);
     pushToast(isEn ? 'Task added successfully' : 'تمت إضافة المهمة بنجاح', 'positive');
   };
 
   const handleRequestCompleteTask = (task: TaskItem) => {
     const reward = activeUser ? getTaskRewardForBalance(activeUser.balance) : 25;
+    playSoundEffect('tap', userPrefs.soundEnabled);
     setPendingOath({
       kind: 'task',
       taskId: task.id,
@@ -554,10 +853,215 @@ export default function App() {
       ...user,
       tasks: user.tasks.filter((t) => t.id !== taskId),
     }));
+    playSoundEffect('tap', userPrefs.soundEnabled);
     pushToast(isEn ? 'Task deleted' : 'تم حذف المهمة', 'neutral');
   };
 
+  // Admin Control Center Handlers
+  const handleAdminSendCoins = (params: {
+    recipientUsername: string;
+    amount: number;
+    note: string;
+    highlighted: boolean;
+  }): string | null => {
+    if (!adminSession?.isAdmin) {
+      return isEn ? 'Admin privileges required.' : 'يتطلب صلاحية الأدمن.';
+    }
+    const cleanTarget = params.recipientUsername.trim().replace(/^@/, '').toLowerCase();
+    if (!cleanTarget || isAdminUsername(cleanTarget)) {
+      return isEn ? 'Enter a valid recipient username.' : 'يرجى إدخال اسم مستخدم صحيح.';
+    }
+    const cleanAmount = roundU(params.amount);
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      return isEn ? 'Enter a valid amount greater than 0 U.' : 'يرجى إدخال مبلغ أكبر من 0 U.';
+    }
+
+    const targetUser = Object.values(store.users).find(
+      (u) => u.username.toLowerCase() === cleanTarget
+    );
+
+    const txOut = makeTransaction({
+      title: isEn
+        ? `Admin grant to @${targetUser?.username || cleanTarget}${
+            params.note ? ` (${params.note})` : ''
+          }`
+        : `إرسال من الأدمن إلى @${targetUser?.username || cleanTarget}${
+            params.note ? ` (${params.note})` : ''
+          }`,
+      type: 'transfer_out',
+      amount: -cleanAmount,
+      counterparty: targetUser?.username || cleanTarget,
+    });
+
+    const publicPost: CommunityPost | null = params.highlighted
+      ? {
+          id: `post-admin-tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'public_transfer',
+          authorName: adminSession.name,
+          authorUsername: adminSession.username,
+          authorFace: adminSession.cosmetics?.equippedFace,
+          authorBadges: adminSession.cosmetics?.equippedBadges,
+          body: isEn
+            ? `Admin sent ${formatU(cleanAmount)} U to @${targetUser?.username || cleanTarget}${
+                params.note ? ` · ${params.note}` : ''
+              }`
+            : `أرسل الأدمن ${formatU(cleanAmount)} U إلى @${targetUser?.username || cleanTarget}${
+                params.note ? ` · ${params.note}` : ''
+              }`,
+          highlighted: true,
+          amount: cleanAmount,
+          recipientUsername: targetUser?.username || cleanTarget,
+          createdAt: new Date().toISOString(),
+        }
+      : null;
+
+    const shouldCreditLocally = Boolean(targetUser && targetUser.authProvider !== 'google');
+
+    if (shouldCreditLocally && targetUser) {
+      const incomingTx = makeTransaction({
+        title: isEn
+          ? params.note
+            ? `Admin gift from @${ADMIN_USERNAME} (${params.note})`
+            : `Admin gift from @${ADMIN_USERNAME}`
+          : params.note
+          ? `هدية من الأدمن @${ADMIN_USERNAME} (${params.note})`
+          : `هدية عملات من الأدمن @${ADMIN_USERNAME}`,
+        type: 'transfer_in',
+        amount: cleanAmount,
+        counterparty: ADMIN_USERNAME,
+      });
+
+      setStore((prev) => {
+        const receiver = prev.users[targetUser.id];
+        if (!receiver) return prev;
+        const curCommunity = prev.community ?? DEFAULT_COMMUNITY_STATE;
+        return {
+          ...prev,
+          community: publicPost
+            ? {
+                ...curCommunity,
+                posts: [publicPost, ...curCommunity.posts].slice(0, 80),
+              }
+            : curCommunity,
+          users: {
+            ...prev.users,
+            [receiver.id]: {
+              ...receiver,
+              balance: roundU(receiver.balance + cleanAmount),
+              transactions: [incomingTx, ...receiver.transactions],
+            },
+          },
+        };
+      });
+    } else {
+      const queuedTransfer: PendingDirectTransfer = {
+        id: `pdt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        fromUsername: ADMIN_USERNAME,
+        toUsername: targetUser?.username || cleanTarget,
+        amount: cleanAmount,
+        note: params.note || undefined,
+        createdAt: new Date().toISOString(),
+      };
+      setStore((prev) => {
+        const curCommunity = prev.community ?? DEFAULT_COMMUNITY_STATE;
+        return {
+          ...prev,
+          pendingDirectTransfers: [queuedTransfer, ...prev.pendingDirectTransfers],
+          community: publicPost
+            ? {
+                ...curCommunity,
+                posts: [publicPost, ...curCommunity.posts].slice(0, 80),
+              }
+            : curCommunity,
+        };
+      });
+    }
+
+    setAdminSession((prev) =>
+      prev ? { ...prev, transactions: [txOut, ...prev.transactions] } : prev
+    );
+    playSoundEffect('transfer', userPrefs.soundEnabled);
+    pushToast(
+      shouldCreditLocally && targetUser
+        ? isEn
+          ? `Sent +${formatU(cleanAmount)} U to @${targetUser.username}`
+          : `تم إرسال +${formatU(cleanAmount)} U إلى @${targetUser.username}`
+        : isEn
+        ? `Queued +${formatU(cleanAmount)} U for @${targetUser?.username || cleanTarget} (delivered on next sign-in)`
+        : `تم تسجيل +${formatU(cleanAmount)} U لـ @${targetUser?.username || cleanTarget} (تُضاف عند دخوله)`,
+      'positive'
+    );
+    return null;
+  };
+
+  const handleCreateAdminChallenge = (input: {
+    title: string;
+    description: string;
+    category: string;
+    reward: number;
+  }): string | null => {
+    if (!adminSession?.isAdmin) {
+      return isEn ? 'Admin privileges required.' : 'يتطلب صلاحية الأدمن.';
+    }
+    const cleanReward = roundU(input.reward);
+    if (!input.title.trim() || !input.description.trim() || !Number.isFinite(cleanReward) || cleanReward <= 0) {
+      return isEn ? 'Please enter valid challenge details.' : 'يرجى إدخال تفاصيل التحدي بشكل صحيح.';
+    }
+    const newChallenge: AdminChallenge = {
+      id: `ch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      category: input.category.trim() || (isEn ? 'Challenge' : 'تحدي'),
+      reward: cleanReward,
+      active: true,
+      completedByUserIds: [],
+      createdAt: new Date().toISOString(),
+    };
+    setStore((prev) => ({
+      ...prev,
+      adminChallenges: [newChallenge, ...(prev.adminChallenges ?? [])],
+    }));
+    playSoundEffect('reward', userPrefs.soundEnabled);
+    pushToast(
+      isEn ? `Challenge "${newChallenge.title}" published` : `تم نشر التحدي "${newChallenge.title}"`,
+      'positive'
+    );
+    return null;
+  };
+
+  const handleToggleAdminChallenge = (challengeId: string) => {
+    if (!adminSession?.isAdmin) return;
+    setStore((prev) => ({
+      ...prev,
+      adminChallenges: (prev.adminChallenges ?? []).map((c) =>
+        c.id === challengeId ? { ...c, active: !c.active } : c
+      ),
+    }));
+  };
+
+  const handleDeleteAdminChallenge = (challengeId: string) => {
+    if (!adminSession?.isAdmin) return;
+    setStore((prev) => ({
+      ...prev,
+      adminChallenges: (prev.adminChallenges ?? []).filter((c) => c.id !== challengeId),
+    }));
+    pushToast(isEn ? 'Challenge deleted' : 'تم حذف التحدي', 'neutral');
+  };
+
+  const handleRequestCompleteChallenge = (challenge: AdminChallenge) => {
+    if (!activeUser || activeUser.isAdmin || !challenge.active) return;
+    if (challenge.completedByUserIds.includes(activeUser.id)) return;
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    setPendingOath({
+      kind: 'admin_challenge',
+      challengeId: challenge.id,
+      label: challenge.title,
+      reward: roundU(challenge.reward),
+    });
+  };
+
   const handleRequestClaimConditional = (transfer: ConditionalTransfer) => {
+    playSoundEffect('tap', userPrefs.soundEnabled);
     setPendingOath({
       kind: 'conditional_transfer',
       transferId: transfer.id,
@@ -575,6 +1079,8 @@ export default function App() {
     const current = pendingOath;
     setPendingOath(null);
 
+    let customToastMessage: string | null = null;
+
     if (current.kind === 'prayer') {
       if (activeUser.prayers[current.prayerKey]) return;
       const newTx = makeTransaction({
@@ -584,7 +1090,9 @@ export default function App() {
       });
       const nextUser: UserAccount = {
         ...activeUser,
-        balance: activeUser.balance + current.reward,
+        balance: activeUser.isAdmin
+          ? activeUser.balance
+          : roundU(activeUser.balance + current.reward),
         prayers: { ...activeUser.prayers, [current.prayerKey]: true },
         transactions: [newTx, ...activeUser.transactions],
       };
@@ -611,7 +1119,9 @@ export default function App() {
       });
       const nextUser: UserAccount = {
         ...activeUser,
-        balance: activeUser.balance + current.reward,
+        balance: activeUser.isAdmin
+          ? activeUser.balance
+          : roundU(activeUser.balance + current.reward),
         transactions: [newTx, ...activeUser.transactions],
       };
       setStore((prev) => ({
@@ -621,15 +1131,215 @@ export default function App() {
             ? { ...t, status: 'claimed', claimedAt: new Date().toISOString() }
             : t
         ),
-        users: {
-          ...prev.users,
-          [activeUser.id]: nextUser,
-        },
+        users: activeUser.isAdmin
+          ? prev.users
+          : {
+              ...prev.users,
+              [activeUser.id]: nextUser,
+            },
       }));
+      if (activeUser.isAdmin) {
+        setAdminSession(nextUser);
+      }
+      syncGoogleUser(nextUser, [newTx]);
+    } else if (current.kind === 'admin_challenge') {
+      const challenge = (store.adminChallenges ?? []).find(
+        (c) => c.id === current.challengeId
+      );
+      if (
+        !challenge ||
+        !challenge.active ||
+        challenge.completedByUserIds.includes(activeUser.id)
+      ) {
+        return;
+      }
+      const newTx = makeTransaction({
+        title: isEn
+          ? `Admin challenge: ${challenge.title}`
+          : `إتمام تحدي الأدمن: ${challenge.title}`,
+        type: 'task',
+        amount: roundU(current.reward),
+      });
+      const nextUser: UserAccount = {
+        ...activeUser,
+        balance: activeUser.isAdmin
+          ? activeUser.balance
+          : roundU(activeUser.balance + current.reward),
+        transactions: [newTx, ...activeUser.transactions],
+      };
+      setStore((prev) => ({
+        ...prev,
+        adminChallenges: (prev.adminChallenges ?? []).map((c) =>
+          c.id === challenge.id
+            ? { ...c, completedByUserIds: [...c.completedByUserIds, activeUser.id] }
+            : c
+        ),
+        users: activeUser.isAdmin
+          ? prev.users
+          : {
+              ...prev.users,
+              [activeUser.id]: nextUser,
+            },
+      }));
+      if (activeUser.isAdmin) {
+        setAdminSession(nextUser);
+      }
+      syncGoogleUser(nextUser, [newTx]);
+    } else if (current.kind === 'friend_challenge') {
+      const currentUid = toMemberUid(activeUser.id);
+      const isRemote = remoteFriendChallenges.some((c) => c.id === current.challengeId);
+      const targetChallenge =
+        remoteFriendChallenges.find((c) => c.id === current.challengeId) ??
+        (store.friendChallenges ?? []).find((c) => c.id === current.challengeId);
+
+      if (
+        !targetChallenge ||
+        targetChallenge.status !== 'active' ||
+        targetChallenge.toUid !== currentUid
+      ) {
+        return;
+      }
+
+      if (isRemote) {
+        void updateFriendChallengeStatusFirestore(targetChallenge.id, 'completed').catch(
+          (err) => {
+            console.error(err);
+          }
+        );
+      }
+
+      const cleanReward = roundU(current.reward);
+      const newTx = makeTransaction({
+        title: isEn
+          ? `Friend ${targetChallenge.kind === 'challenge' ? 'challenge' : 'request'} from @${targetChallenge.fromUsername}: ${targetChallenge.title}`
+          : `إتمام ${targetChallenge.kind === 'challenge' ? 'تحدي' : 'طلب'} من @${targetChallenge.fromUsername}: ${targetChallenge.title}`,
+        type: 'task',
+        amount: cleanReward,
+        counterparty: targetChallenge.fromUsername,
+      });
+
+      const nextUser: UserAccount = {
+        ...activeUser,
+        balance: activeUser.isAdmin
+          ? activeUser.balance
+          : roundU(activeUser.balance + cleanReward),
+        transactions: [newTx, ...activeUser.transactions],
+      };
+
+      setStore((prev) => ({
+        ...prev,
+        friendChallenges: isRemote
+          ? prev.friendChallenges ?? []
+          : (prev.friendChallenges ?? []).map((c) =>
+              c.id === targetChallenge.id
+                ? { ...c, status: 'completed', updatedAt: new Date().toISOString() }
+                : c
+            ),
+        users: activeUser.isAdmin
+          ? prev.users
+          : {
+              ...prev.users,
+              [activeUser.id]: nextUser,
+            },
+      }));
+      if (activeUser.isAdmin) {
+        setAdminSession(nextUser);
+      }
+      syncGoogleUser(nextUser, [newTx]);
+    } else if (current.kind === 'group_task') {
+      const currentUid = toMemberUid(activeUser.id);
+      const isRemoteGroup = remoteGroups.some((g) => g.id === current.groupId);
+      const targetGroup =
+        remoteGroups.find((g) => g.id === current.groupId) ??
+        (store.groups ?? []).find((g) => g.id === current.groupId);
+      const targetTask =
+        (isRemoteGroup
+          ? remoteGroupTasks.find((t) => t.id === current.taskId)
+          : (store.groupTasks ?? []).find((t) => t.id === current.taskId));
+
+      if (
+        !targetGroup ||
+        !targetTask ||
+        !targetTask.active ||
+        targetTask.createdByUid === currentUid ||
+        targetTask.completedByUids.includes(currentUid) ||
+        targetGroup.treasuryBalance < targetTask.reward
+      ) {
+        return;
+      }
+
+      const cleanReward = roundU(targetTask.reward);
+      const nextCompletedBy = [...targetTask.completedByUids, currentUid];
+      const nextTreasury = roundU(Math.max(0, targetGroup.treasuryBalance - cleanReward));
+
+      if (isRemoteGroup) {
+        void completeGroupTaskFirestore(
+          targetGroup.id,
+          targetTask.id,
+          nextCompletedBy,
+          nextTreasury
+        ).catch(console.error);
+      }
+
+      const newTx = makeTransaction({
+        title: isEn
+          ? `Group ${targetTask.kind === 'challenge' ? 'challenge' : 'task'} (${targetGroup.name}): ${targetTask.title}`
+          : `${targetTask.kind === 'challenge' ? 'تحدي' : 'مهمة'} جروب (${targetGroup.name}): ${targetTask.title}`,
+        type: 'task',
+        amount: cleanReward,
+      });
+
+      const nextUser: UserAccount = {
+        ...activeUser,
+        balance: activeUser.isAdmin
+          ? activeUser.balance
+          : roundU(activeUser.balance + cleanReward),
+        completedTasksTotal: (activeUser.completedTasksTotal ?? 0) + 1,
+        transactions: [newTx, ...activeUser.transactions],
+      };
+
+      setStore((prev) => ({
+        ...prev,
+        groups: isRemoteGroup
+          ? prev.groups ?? []
+          : (prev.groups ?? []).map((g) =>
+              g.id === targetGroup.id
+                ? { ...g, treasuryBalance: nextTreasury, updatedAt: new Date().toISOString() }
+                : g
+            ),
+        groupTasks: isRemoteGroup
+          ? prev.groupTasks ?? []
+          : (prev.groupTasks ?? []).map((t) =>
+              t.id === targetTask.id
+                ? {
+                    ...t,
+                    completedByUids: nextCompletedBy,
+                    updatedAt: new Date().toISOString(),
+                  }
+                : t
+            ),
+        users: activeUser.isAdmin
+          ? prev.users
+          : {
+              ...prev.users,
+              [activeUser.id]: nextUser,
+            },
+      }));
+      if (activeUser.isAdmin) {
+        setAdminSession(nextUser);
+      }
       syncGoogleUser(nextUser, [newTx]);
     } else {
       const targetTask = activeUser.tasks.find((t) => t.id === current.taskId);
       if (!targetTask || targetTask.completed) return;
+
+      const prevCompletedTotal =
+        activeUser.completedTasksTotal ??
+        activeUser.tasks.filter((t) => t.completed).length;
+      const nextCompletedTotal = prevCompletedTotal + 1;
+      const hitMilestone = nextCompletedTotal % TASKS_MILESTONE_STEP === 0;
+      const milestoneBonus = hitMilestone ? TASKS_MILESTONE_REWARD : 0;
+
       const newTx = makeTransaction({
         title: isEn
           ? `Task completed: ${targetTask.message.slice(0, 42)}`
@@ -637,23 +1347,52 @@ export default function App() {
         type: 'task',
         amount: current.reward,
       });
+
+      const milestoneTx = hitMilestone
+        ? makeTransaction({
+            title: isEn
+              ? `10-task milestone bonus (${nextCompletedTotal} tasks)`
+              : `مكافأة إتمام ${TASKS_MILESTONE_STEP} مهمات (الإجمالي ${nextCompletedTotal})`,
+            type: 'task',
+            amount: TASKS_MILESTONE_REWARD,
+          })
+        : null;
+
       const nextUser: UserAccount = {
         ...activeUser,
-        balance: activeUser.balance + current.reward,
+        balance: activeUser.isAdmin
+          ? activeUser.balance
+          : roundU(activeUser.balance + current.reward + milestoneBonus),
+        completedTasksTotal: nextCompletedTotal,
         tasks: activeUser.tasks.map((t) =>
           t.id === current.taskId ? { ...t, completed: true, reward: current.reward } : t
         ),
-        transactions: [newTx, ...activeUser.transactions],
+        transactions: milestoneTx
+          ? [milestoneTx, newTx, ...activeUser.transactions]
+          : [newTx, ...activeUser.transactions],
       };
       updateActiveUser(() => nextUser);
-      syncGoogleUser(nextUser, [newTx]);
+      syncGoogleUser(nextUser, milestoneTx ? [newTx, milestoneTx] : [newTx]);
+
+      if (hitMilestone) {
+        customToastMessage = isEn
+          ? `Oath confirmed! +${formatU(current.reward)} U + ${TASKS_MILESTONE_REWARD} U (10-task milestone!)`
+          : `تم تأكيد القسم! +${formatU(current.reward)} U و+${TASKS_MILESTONE_REWARD} U مكافأة إتمام 10 مهمات!`;
+      }
     }
 
-    playSoundEffect('reward', userPrefs.soundEnabled);
+    const oathSound =
+      current.kind === 'conditional_transfer'
+        ? 'transfer'
+        : current.kind === 'task' && customToastMessage
+        ? 'reward'
+        : 'task';
+    playSoundEffect(oathSound, userPrefs.soundEnabled);
     pushToast(
-      isEn
-        ? `Oath confirmed! +${current.reward} U added to your balance`
-        : `تم تأكيد القسم وإضافة +${current.reward} U إلى رصيدك`,
+      customToastMessage ||
+        (isEn
+          ? `Oath confirmed! +${formatU(current.reward)} U added to your balance`
+          : `تم تأكيد القسم وإضافة +${formatU(current.reward)} U إلى رصيدك`),
       'positive'
     );
   };
@@ -663,8 +1402,12 @@ export default function App() {
     const current = pendingOath;
     setPendingOath(null);
 
-    const nextBalance = Math.max(0, activeUser.balance - OATH_PENALTY);
-    const appliedDeduction = activeUser.balance - nextBalance;
+    const nextBalance = activeUser.isAdmin
+      ? activeUser.balance
+      : roundU(Math.max(0, activeUser.balance - OATH_PENALTY));
+    const appliedDeduction = activeUser.isAdmin
+      ? 0
+      : roundU(activeUser.balance - nextBalance);
     const newTx = makeTransaction({
       title: isEn
         ? `Uncertainty penalty (${current.label.slice(0, 32)})`
@@ -683,7 +1426,11 @@ export default function App() {
 
     playSoundEffect('penalty', userPrefs.soundEnabled);
     pushToast(
-      appliedDeduction < OATH_PENALTY
+      activeUser.isAdmin
+        ? isEn
+          ? 'Uncertainty logged (Admin ∞ balance unaffected)'
+          : 'تم تسجيل عدم التأكد (رصيد الأدمن ∞ لا ينقص)'
+        : appliedDeduction < OATH_PENALTY
         ? isEn
           ? `Applied -${OATH_PENALTY} U penalty and floored balance at 0 U`
           : `تم تطبيق خصم -${OATH_PENALTY} U وتثبيت الرصيد عند 0 U`
@@ -712,7 +1459,10 @@ export default function App() {
     const nextUser: UserAccount = {
       ...activeUser,
       tasbihTotal: nextTotal,
-      balance: hitMilestone ? activeUser.balance + TASBIH_REWARD : activeUser.balance,
+      balance:
+        hitMilestone && !activeUser.isAdmin
+          ? roundU(activeUser.balance + TASBIH_REWARD)
+          : activeUser.balance,
       transactions: newTx
         ? [newTx, ...activeUser.transactions]
         : activeUser.transactions,
@@ -758,7 +1508,9 @@ export default function App() {
     });
     const nextUser: UserAccount = {
       ...activeUser,
-      balance: activeUser.balance + GAME_WIN_REWARD,
+      balance: activeUser.isAdmin
+        ? activeUser.balance
+        : roundU(activeUser.balance + GAME_WIN_REWARD),
       transactions: [newTx, ...activeUser.transactions],
     };
     updateActiveUser(() => nextUser);
@@ -776,8 +1528,10 @@ export default function App() {
   ): Promise<string | null> => {
     if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
     const cleanTarget = params.recipientUsername.replace(/^@/, '').trim().toLowerCase();
+    const isAdminSender = Boolean(activeUser.isAdmin);
+    const cleanAmount = roundU(params.amount);
 
-    if (!cleanTarget) {
+    if (!cleanTarget || isAdminUsername(cleanTarget)) {
       return isEn ? 'Please enter a recipient username.' : 'يرجى إدخال اسم المستلم.';
     }
     if (cleanTarget === activeUser.username.toLowerCase()) {
@@ -788,22 +1542,26 @@ export default function App() {
     const activeCosmetics = normalizeCosmetics(activeUser.cosmetics);
     const extraHighlightFee =
       params.highlighted && activeCosmetics.highlightTransferPasses <= 0 ? 25 : 0;
-    const totalSenderDeduction = params.amount + extraHighlightFee;
+    const totalSenderDeduction = roundU(cleanAmount + extraHighlightFee);
 
-    if (totalSenderDeduction > activeUser.balance) {
+    if (!isAdminSender && totalSenderDeduction > activeUser.balance) {
       return isEn ? 'Insufficient available balance.' : 'الرصيد المتاح غير كافٍ.';
     }
 
     const targetUser = Object.values(store.users).find(
       (u) => u.username.toLowerCase() === cleanTarget
     );
+    const targetRemoteMember = !targetUser
+      ? remoteMemberProfiles.find((m) => m.username.toLowerCase() === cleanTarget)
+      : undefined;
 
-    if (!targetUser) {
+    if (!targetUser && !targetRemoteMember && !isAdminSender) {
       return isEn
         ? `Transfer failed: Account @${cleanTarget} was not found. Please verify the username first.`
         : `تعذر الإرسال: الحساب @${cleanTarget} غير موجود. يرجى التحقق من وجود الحساب أولاً.`;
     }
 
+    const recipientLabel = targetUser?.username || targetRemoteMember?.username || cleanTarget;
     const equippedTitleText = activeCosmetics.equippedTitleId
       ? getStoreItemById(activeCosmetics.equippedTitleId)?.titleText
       : undefined;
@@ -827,22 +1585,22 @@ export default function App() {
       authorBadges: activeCosmetics.equippedBadges,
       body: isEn
         ? isConditional
-          ? `Sent ${params.amount} U to @${targetUser.username} (video watch required)${
+          ? `Sent ${formatU(cleanAmount)} U to @${recipientLabel} (video watch required)${
               params.note ? ` · ${params.note}` : ''
             }`
-          : `Sent ${params.amount} U to @${targetUser.username}${
+          : `Sent ${formatU(cleanAmount)} U to @${recipientLabel}${
               params.note ? ` · ${params.note}` : ''
             }`
         : isConditional
-        ? `أرسل ${params.amount} U إلى @${targetUser.username} بشرط مشاهدة فيديو${
+        ? `أرسل ${formatU(cleanAmount)} U إلى @${recipientLabel} بشرط مشاهدة فيديو${
             params.note ? ` · ${params.note}` : ''
           }`
-        : `أرسل ${params.amount} U إلى @${targetUser.username}${
+        : `أرسل ${formatU(cleanAmount)} U إلى @${recipientLabel}${
             params.note ? ` · ${params.note}` : ''
           }`,
       highlighted: Boolean(params.highlighted),
-      amount: params.amount,
-      recipientUsername: targetUser.username,
+      amount: cleanAmount,
+      recipientUsername: recipientLabel,
       createdAt: new Date().toISOString(),
     });
 
@@ -864,10 +1622,10 @@ export default function App() {
         fromUserId: activeUser.id,
         fromUsername: activeUser.username,
         fromName: activeUser.name,
-        toUserId: targetUser.id,
-        toUsername: targetUser.username,
-        toName: targetUser.name,
-        amount: params.amount,
+        toUserId: targetUser?.id,
+        toUsername: recipientLabel,
+        toName: targetUser?.name || targetRemoteMember?.name || recipientLabel,
+        amount: cleanAmount,
         note: params.note || undefined,
         mediaSource: params.mediaSource || 'url',
         mediaUrl: params.mediaUrl,
@@ -879,20 +1637,22 @@ export default function App() {
 
       const txOut = makeTransaction({
         title: isEn
-          ? `Conditional video transfer to @${targetUser.username}${
+          ? `Conditional video transfer to @${recipientLabel}${
               extraHighlightFee > 0 ? ' + Public highlight' : ''
             }`
-          : `تحويل مشروط بمشاهدة فيديو إلى @${targetUser.username}${
+          : `تحويل مشروط بمشاهدة فيديو إلى @${recipientLabel}${
               extraHighlightFee > 0 ? ' + تمييز عام' : ''
             }`,
         type: 'conditional_out',
         amount: -totalSenderDeduction,
-        counterparty: targetUser.username,
+        counterparty: recipientLabel,
       });
 
       const nextSender: UserAccount = {
         ...activeUser,
-        balance: activeUser.balance - totalSenderDeduction,
+        balance: isAdminSender
+          ? activeUser.balance
+          : roundU(activeUser.balance - totalSenderDeduction),
         cosmetics: nextCosmetics,
         transactions: [txOut, ...activeUser.transactions],
       };
@@ -900,9 +1660,19 @@ export default function App() {
       const publicPost = buildPublicTransferPost(true);
 
       setStore((prev) => {
+        const curCommunity = prev.community ?? DEFAULT_COMMUNITY_STATE;
+        if (isAdminSender) {
+          return {
+            ...prev,
+            conditionalTransfers: [newConditional, ...prev.conditionalTransfers],
+            community: {
+              ...curCommunity,
+              posts: [publicPost, ...curCommunity.posts].slice(0, 80),
+            },
+          };
+        }
         const sender = prev.users[activeUser.id];
         if (!sender || sender.balance < totalSenderDeduction) return prev;
-        const curCommunity = prev.community ?? DEFAULT_COMMUNITY_STATE;
         return {
           ...prev,
           conditionalTransfers: [newConditional, ...prev.conditionalTransfers],
@@ -917,17 +1687,21 @@ export default function App() {
         };
       });
 
-      syncGoogleUser(nextSender, [txOut]);
-      if (activeUser.authProvider === 'google' && auth.currentUser?.uid) {
-        void publishCommunityPostToFirestore(auth.currentUser.uid, publicPost).catch(
-          console.error
-        );
+      if (isAdminSender) {
+        setAdminSession(nextSender);
+      } else {
+        syncGoogleUser(nextSender, [txOut]);
+        if (activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+          void publishCommunityPostToFirestore(auth.currentUser.uid, publicPost).catch(
+            console.error
+          );
+        }
       }
-      playSoundEffect('reward', userPrefs.soundEnabled);
+      playSoundEffect('transfer', userPrefs.soundEnabled);
       pushToast(
         isEn
-          ? `Account verified. Sent ${params.amount} U to @${targetUser.username} (video watch required)`
-          : `تم التحقق من الحساب وإرسال ${params.amount} U إلى @${targetUser.username} بشرط مشاهدة الفيديو`,
+          ? `Sent ${formatU(cleanAmount)} U to @${recipientLabel} (video watch required)`
+          : `تم إرسال ${formatU(cleanAmount)} U إلى @${recipientLabel} بشرط مشاهدة الفيديو`,
         'positive'
       );
       return null;
@@ -936,37 +1710,129 @@ export default function App() {
     const txOut = makeTransaction({
       title: isEn
         ? params.note
-          ? `Transfer to @${targetUser.username} (${params.note})${
+          ? `Transfer to @${recipientLabel} (${params.note})${
               extraHighlightFee > 0 ? ' + Public highlight' : ''
             }`
-          : `Sent U to @${targetUser.username}${
+          : `Sent U to @${recipientLabel}${
               extraHighlightFee > 0 ? ' + Public highlight' : ''
             }`
         : params.note
-        ? `تحويل إلى @${targetUser.username} (${params.note})${
+        ? `تحويل إلى @${recipientLabel} (${params.note})${
             extraHighlightFee > 0 ? ' + تمييز عام' : ''
           }`
-        : `تحويل U إلى @${targetUser.username}${
+        : `تحويل U إلى @${recipientLabel}${
             extraHighlightFee > 0 ? ' + تمييز عام' : ''
           }`,
       type: 'transfer_out',
       amount: -totalSenderDeduction,
-      counterparty: targetUser.username,
+      counterparty: recipientLabel,
     });
     const nextSender: UserAccount = {
       ...activeUser,
-      balance: activeUser.balance - totalSenderDeduction,
+      balance: isAdminSender
+        ? activeUser.balance
+        : roundU(activeUser.balance - totalSenderDeduction),
       cosmetics: nextCosmetics,
       transactions: [txOut, ...activeUser.transactions],
     };
 
     const publicPost = buildPublicTransferPost(false);
 
+    if (!targetUser || targetUser?.authProvider === 'google') {
+      const queued: PendingDirectTransfer = {
+        id: `pdt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        fromUsername: activeUser.username,
+        toUsername: recipientLabel,
+        amount: cleanAmount,
+        note: params.note || undefined,
+        createdAt: new Date().toISOString(),
+      };
+      setStore((prev) => {
+        const curCommunity = prev.community ?? DEFAULT_COMMUNITY_STATE;
+        if (isAdminSender) {
+          return {
+            ...prev,
+            pendingDirectTransfers: [queued, ...prev.pendingDirectTransfers],
+            community: {
+              ...curCommunity,
+              posts: [publicPost, ...curCommunity.posts].slice(0, 80),
+            },
+          };
+        }
+        const sender = prev.users[activeUser.id];
+        if (!sender || sender.balance < totalSenderDeduction) return prev;
+        return {
+          ...prev,
+          pendingDirectTransfers: [queued, ...prev.pendingDirectTransfers],
+          community: {
+            ...curCommunity,
+            posts: [publicPost, ...curCommunity.posts].slice(0, 80),
+          },
+          users: {
+            ...prev.users,
+            [sender.id]: nextSender,
+          },
+        };
+      });
+      if (isAdminSender) {
+        setAdminSession(nextSender);
+      } else {
+        syncGoogleUser(nextSender, [txOut]);
+        if (activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+          void publishCommunityPostToFirestore(auth.currentUser.uid, publicPost).catch(
+            console.error
+          );
+        }
+      }
+      playSoundEffect('transfer', userPrefs.soundEnabled);
+      pushToast(
+        isEn
+          ? `Queued +${formatU(cleanAmount)} U for @${recipientLabel} (delivered on next sign-in)`
+          : `تم إرسال +${formatU(cleanAmount)} U لـ @${recipientLabel} (تُضاف فور دخوله)`,
+        'positive'
+      );
+      return null;
+    }
+
+    if (!targetUser) return null;
+
     setStore((prev) => {
-      const sender = prev.users[activeUser.id];
       const receiver = prev.users[targetUser.id];
-      if (!sender || !receiver || sender.balance < totalSenderDeduction) return prev;
+      if (!receiver) return prev;
       const curCommunity = prev.community ?? DEFAULT_COMMUNITY_STATE;
+      const receiverTx = makeTransaction({
+        title: isEn
+          ? params.note
+            ? `Received from @${activeUser.username} (${params.note})`
+            : `Received U from @${activeUser.username}`
+          : params.note
+          ? `استلام من @${activeUser.username} (${params.note})`
+          : `استلام U من @${activeUser.username}`,
+        type: 'transfer_in',
+        amount: cleanAmount,
+        counterparty: activeUser.username,
+      });
+
+      if (isAdminSender) {
+        return {
+          ...prev,
+          community: {
+            ...curCommunity,
+            posts: [publicPost, ...curCommunity.posts].slice(0, 80),
+          },
+          users: {
+            ...prev.users,
+            [receiver.id]: {
+              ...receiver,
+              balance: roundU(receiver.balance + cleanAmount),
+              transactions: [receiverTx, ...receiver.transactions],
+            },
+          },
+        };
+      }
+
+      const sender = prev.users[activeUser.id];
+      if (!sender || sender.balance < totalSenderDeduction) return prev;
 
       return {
         ...prev,
@@ -979,38 +1845,28 @@ export default function App() {
           [sender.id]: nextSender,
           [receiver.id]: {
             ...receiver,
-            balance: receiver.balance + params.amount,
-            transactions: [
-              makeTransaction({
-                title: isEn
-                  ? params.note
-                    ? `Received from @${sender.username} (${params.note})`
-                    : `Received U from @${sender.username}`
-                  : params.note
-                  ? `استلام من @${sender.username} (${params.note})`
-                  : `استلام U من @${sender.username}`,
-                type: 'transfer_in',
-                amount: params.amount,
-                counterparty: sender.username,
-              }),
-              ...receiver.transactions,
-            ],
+            balance: roundU(receiver.balance + cleanAmount),
+            transactions: [receiverTx, ...receiver.transactions],
           },
         },
       };
     });
 
-    syncGoogleUser(nextSender, [txOut]);
-    if (activeUser.authProvider === 'google' && auth.currentUser?.uid) {
-      void publishCommunityPostToFirestore(auth.currentUser.uid, publicPost).catch(
-        console.error
-      );
+    if (isAdminSender) {
+      setAdminSession(nextSender);
+    } else {
+      syncGoogleUser(nextSender, [txOut]);
+      if (activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+        void publishCommunityPostToFirestore(auth.currentUser.uid, publicPost).catch(
+          console.error
+        );
+      }
     }
-    playSoundEffect('reward', userPrefs.soundEnabled);
+    playSoundEffect('transfer', userPrefs.soundEnabled);
     pushToast(
       isEn
-        ? `Account verified. Sent ${params.amount} U to @${targetUser.username}`
-        : `تم التحقق من الحساب وإرسال ${params.amount} U إلى @${targetUser.username} بنجاح`,
+        ? `Sent ${formatU(cleanAmount)} U to @${targetUser.username}`
+        : `تم إرسال ${formatU(cleanAmount)} U إلى @${targetUser.username} بنجاح`,
       'positive'
     );
     return null;
@@ -1183,7 +2039,9 @@ export default function App() {
 
     const nextUser: UserAccount = {
       ...activeUser,
-      balance: activeUser.balance - item.price,
+      balance: activeUser.isAdmin
+        ? activeUser.balance
+        : roundU(activeUser.balance - item.price),
       cosmetics: nextCosmetics,
       transactions: [tx, ...activeUser.transactions],
     };
@@ -1207,11 +2065,16 @@ export default function App() {
     setStore((prev) => ({
       ...prev,
       community: nextCommunity,
-      users: {
-        ...prev.users,
-        [nextUser.id]: nextUser,
-      },
+      users: activeUser.isAdmin
+        ? prev.users
+        : {
+            ...prev.users,
+            [nextUser.id]: nextUser,
+          },
     }));
+    if (activeUser.isAdmin) {
+      setAdminSession(nextUser);
+    }
 
     syncGoogleUser(nextUser, [tx]);
     if (activeUser.authProvider === 'google' && auth.currentUser?.uid) {
@@ -1229,7 +2092,7 @@ export default function App() {
       }
     }
 
-    playSoundEffect('reward', userPrefs.soundEnabled);
+    playSoundEffect('purchase', userPrefs.soundEnabled);
     pushToast(
       isEn
         ? `Purchased & activated "${localizedItem.name}" (-${item.price} U)`
@@ -1278,7 +2141,9 @@ export default function App() {
       });
       const nextUser: UserAccount = {
         ...activeUser,
-        balance: activeUser.balance - MYSTERY_DROP_PRICE,
+        balance: activeUser.isAdmin
+          ? activeUser.balance
+          : roundU(activeUser.balance - MYSTERY_DROP_PRICE),
         cosmetics: nextCosmetics,
         transactions: [tx, ...activeUser.transactions],
       };
@@ -1307,7 +2172,7 @@ export default function App() {
     });
     const nextUser: UserAccount = {
       ...activeUser,
-      balance: activeUser.balance - netCost,
+      balance: activeUser.isAdmin ? activeUser.balance : roundU(activeUser.balance - netCost),
       cosmetics: {
         ...curCosmetics,
         highlightTransferPasses: curCosmetics.highlightTransferPasses + 1,
@@ -1329,6 +2194,7 @@ export default function App() {
     };
     updateActiveUser(() => nextUser);
     syncGoogleUser(nextUser);
+    playSoundEffect('tap', userPrefs.soundEnabled);
     pushToast(isEn ? 'Profile appearance updated' : 'تم تحديث مظهر البروفايل', 'neutral');
   };
 
@@ -1397,6 +2263,993 @@ export default function App() {
     });
   };
 
+  // Friends, Communication & P2P Challenges Handlers
+  const handleRefreshMembers = async () => {
+    if (!activeUser) return;
+    try {
+      if (activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+        await syncMemberProfileToFirestore(auth.currentUser.uid, activeUser);
+      }
+      const profiles = await fetchMemberProfilesFromFirestore();
+      setRemoteMemberProfiles(profiles);
+      playSoundEffect('tap', userPrefs.soundEnabled);
+      pushToast(
+        isEn ? 'Members directory refreshed' : 'تم تحديث قائمة الأعضاء',
+        'positive'
+      );
+    } catch (err) {
+      console.error('Could not refresh member profiles:', err);
+      pushToast(
+        isEn ? 'Could not refresh members list right now' : 'تعذر تحديث قائمة الأعضاء حالياً',
+        'negative'
+      );
+    }
+  };
+
+  const canUseRemoteFriendGraph = (targetUid: string): boolean => {
+    if (!activeUser || activeUser.authProvider !== 'google') return false;
+    const fbUid = auth.currentUser?.uid;
+    if (!fbUid || activeUser.id !== `google-${fbUid}`) return false;
+    return isFirebaseMemberUid(targetUid);
+  };
+
+  const handleSendFriendRequest = async (
+    targetMember: MemberProfile
+  ): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const myUid = toMemberUid(activeUser.id);
+    if (targetMember.uid === myUid) {
+      return isEn ? 'You cannot add yourself.' : 'لا يمكنك إضافة نفسك.';
+    }
+    const myCosmetics = normalizeCosmetics(activeUser.cosmetics);
+    const friendshipId = buildCanonicalFriendshipId(myUid, targetMember.uid);
+
+    if (canUseRemoteFriendGraph(targetMember.uid)) {
+      try {
+        await sendFriendRequestFirestore({
+          requesterUid: myUid,
+          requesterName: activeUser.name,
+          requesterUsername: activeUser.username,
+          requesterFace: myCosmetics.equippedFace,
+          recipientUid: targetMember.uid,
+          recipientName: targetMember.name,
+          recipientUsername: targetMember.username,
+          recipientFace: targetMember.face,
+        });
+        playSoundEffect('tap', userPrefs.soundEnabled);
+        pushToast(
+          isEn
+            ? `Friend request sent to @${targetMember.username}`
+            : `تم إرسال طلب صداقة إلى @${targetMember.username}`,
+          'positive'
+        );
+        return null;
+      } catch (err) {
+        console.error(err);
+        return isEn
+          ? 'Could not send friend request right now.'
+          : 'تعذر إرسال طلب الصداقة حالياً.';
+      }
+    }
+
+    const now = new Date().toISOString();
+    const record: FriendshipRecord = {
+      id: friendshipId,
+      requesterUid: myUid,
+      recipientUid: targetMember.uid,
+      participantUids: [myUid, targetMember.uid].sort() as [string, string],
+      requesterName: activeUser.name,
+      requesterUsername: activeUser.username,
+      requesterFace: myCosmetics.equippedFace,
+      recipientName: targetMember.name,
+      recipientUsername: targetMember.username,
+      recipientFace: targetMember.face,
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    setStore((prev) => {
+      const existingList = prev.friendships ?? [];
+      const existing = existingList.find((f) => f.id === friendshipId);
+      if (existing && (existing.status === 'accepted' || existing.status === 'pending')) {
+        return prev;
+      }
+      return {
+        ...prev,
+        friendships: [record, ...existingList.filter((f) => f.id !== friendshipId)],
+      };
+    });
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    pushToast(
+      isEn
+        ? `Friend request sent to @${targetMember.username}`
+        : `تم إرسال طلب صداقة إلى @${targetMember.username}`,
+      'positive'
+    );
+    return null;
+  };
+
+  const handleRespondFriendRequest = async (
+    friendshipId: string,
+    accept: boolean
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const nextStatus = accept ? 'accepted' : 'declined';
+    const isRemote = remoteFriendships.some((f) => f.id === friendshipId);
+
+    if (isRemote) {
+      try {
+        await respondFriendRequestFirestore(friendshipId, nextStatus);
+      } catch (err) {
+        console.error(err);
+        return isEn
+          ? 'Could not update friend request right now.'
+          : 'تعذر الرد على طلب الصداقة حالياً.';
+      }
+    } else {
+      const now = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        friendships: (prev.friendships ?? []).map((f) =>
+          f.id === friendshipId ? { ...f, status: nextStatus, updatedAt: now } : f
+        ),
+      }));
+    }
+
+    playSoundEffect(accept ? 'reward' : 'tap', userPrefs.soundEnabled);
+    pushToast(
+      accept
+        ? isEn
+          ? 'Friend request accepted!'
+          : 'تمت الموافقة على الصداقة!'
+        : isEn
+        ? 'Friend request declined'
+        : 'تم رفض طلب الصداقة',
+      accept ? 'positive' : 'neutral'
+    );
+    return null;
+  };
+
+  const handleRemoveFriendship = async (friendshipId: string): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteFriendships.some((f) => f.id === friendshipId);
+    if (isRemote) {
+      try {
+        await removeFriendshipFirestore(friendshipId);
+      } catch (err) {
+        console.error(err);
+        return isEn ? 'Could not remove friend.' : 'تعذر إزالة الصداقة حالياً.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        friendships: (prev.friendships ?? []).filter((f) => f.id !== friendshipId),
+      }));
+    }
+    pushToast(isEn ? 'Updated friend status' : 'تم تحديث حالة الصداقة', 'neutral');
+    return null;
+  };
+
+  const handleSendFriendMessage = async (
+    friendship: FriendshipRecord,
+    body: string
+  ): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const cleanBody = body.trim().slice(0, 300);
+    if (!cleanBody) return isEn ? 'Message cannot be empty.' : 'اكتب رسالة أولاً.';
+
+    const myUid = toMemberUid(activeUser.id);
+    const msg: FriendMessageRecord = {
+      id: `fmsg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      friendshipId: friendship.id,
+      senderUid: myUid,
+      senderName: activeUser.name,
+      senderUsername: activeUser.username,
+      body: cleanBody,
+      createdAt: new Date().toISOString(),
+    };
+
+    const isRemote = remoteFriendships.some((f) => f.id === friendship.id);
+    if (isRemote) {
+      try {
+        await sendFriendMessageFirestore(friendship.id, msg);
+      } catch (err) {
+        console.error(err);
+        return isEn ? 'Could not send message.' : 'تعذر إرسال الرسالة حالياً.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        friendMessages: [...(prev.friendMessages ?? []), msg].slice(-250),
+      }));
+    }
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    return null;
+  };
+
+  const handleCreateFriendChallenge = async (input: {
+    friendship: FriendshipRecord;
+    recipient: MemberProfile;
+    kind: FriendChallengeKind;
+    title: string;
+    description: string;
+    reward: number;
+  }): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const cleanTitle = input.title.trim().slice(0, 100);
+    const cleanDesc = input.description.trim().slice(0, 300);
+    const cleanReward = roundU(input.reward);
+
+    if (!cleanTitle || !cleanDesc) {
+      return isEn ? 'Please enter title and details.' : 'يرجى إدخال العنوان والتفاصيل.';
+    }
+    if (!Number.isFinite(cleanReward) || cleanReward <= 0 || cleanReward > 1000000) {
+      return isEn ? 'Enter a valid U reward amount.' : 'أدخل قيمة عملة صحيحة.';
+    }
+    if (!activeUser.isAdmin && cleanReward > activeUser.balance) {
+      return isEn ? 'Insufficient available balance.' : 'الرصيد المتاح غير كافٍ.';
+    }
+
+    const myUid = toMemberUid(activeUser.id);
+    const now = new Date().toISOString();
+    const challenge: FriendChallengeRecord = {
+      id: `fch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      friendshipId: input.friendship.id,
+      fromUid: myUid,
+      fromUsername: activeUser.username,
+      fromName: activeUser.name,
+      toUid: input.recipient.uid,
+      toUsername: input.recipient.username,
+      toName: input.recipient.name,
+      participantUids: [myUid, input.recipient.uid].sort() as [string, string],
+      kind: input.kind,
+      title: cleanTitle,
+      description: cleanDesc,
+      reward: cleanReward,
+      status: 'pending_accept',
+      senderRefunded: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const isRemote =
+      remoteFriendships.some((f) => f.id === input.friendship.id) &&
+      canUseRemoteFriendGraph(input.recipient.uid);
+
+    if (isRemote) {
+      try {
+        await createFriendChallengeFirestore(challenge);
+      } catch (err) {
+        console.error(err);
+        return isEn
+          ? 'Could not send challenge right now.'
+          : 'تعذر إرسال الطلب/التحدي حالياً.';
+      }
+    }
+
+    const txOut = makeTransaction({
+      title: isEn
+        ? `${input.kind === 'challenge' ? 'Friend challenge' : 'Friend request'} to @${input.recipient.username}: ${cleanTitle}`
+        : `إرسال ${input.kind === 'challenge' ? 'تحدي' : 'طلب'} إلى @${input.recipient.username}: ${cleanTitle}`,
+      type: 'conditional_out',
+      amount: -cleanReward,
+      counterparty: input.recipient.username,
+    });
+
+    const nextSender: UserAccount = {
+      ...activeUser,
+      balance: activeUser.isAdmin
+        ? activeUser.balance
+        : roundU(activeUser.balance - cleanReward),
+      transactions: [txOut, ...activeUser.transactions],
+    };
+
+    setStore((prev) => ({
+      ...prev,
+      friendChallenges: isRemote
+        ? prev.friendChallenges ?? []
+        : [challenge, ...(prev.friendChallenges ?? [])],
+      users: activeUser.isAdmin
+        ? prev.users
+        : {
+            ...prev.users,
+            [activeUser.id]: nextSender,
+          },
+    }));
+    if (activeUser.isAdmin) {
+      setAdminSession(nextSender);
+    } else {
+      syncGoogleUser(nextSender, [txOut]);
+    }
+
+    playSoundEffect('reward', userPrefs.soundEnabled);
+    pushToast(
+      isEn
+        ? `Sent ${formatU(cleanReward)} U ${input.kind} to @${input.recipient.username}`
+        : `تم إرسال ${input.kind === 'challenge' ? 'تحدي' : 'طلب'} بقيمة ${formatU(cleanReward)} U إلى @${input.recipient.username}`,
+      'positive'
+    );
+    return null;
+  };
+
+  const handleRespondFriendChallenge = async (
+    challengeId: string,
+    accept: boolean
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteFriendChallenges.some((c) => c.id === challengeId);
+    const target =
+      remoteFriendChallenges.find((c) => c.id === challengeId) ??
+      (store.friendChallenges ?? []).find((c) => c.id === challengeId);
+    if (!target || target.status !== 'pending_accept') return null;
+
+    if (isRemote) {
+      try {
+        await updateFriendChallengeStatusFirestore(
+          challengeId,
+          accept ? 'active' : 'declined'
+        );
+      } catch (err) {
+        console.error(err);
+        return isEn ? 'Could not update challenge.' : 'تعذر تحديث التحدي حالياً.';
+      }
+    } else {
+      const now = new Date().toISOString();
+      setStore((prev) => {
+        const nextUsers = { ...prev.users };
+        let senderRefunded = false;
+        if (!accept && !target.senderRefunded) {
+          const localSender = nextUsers[target.fromUid];
+          if (localSender) {
+            const refundTx = makeTransaction({
+              title: isEn
+                ? `Refund: @${target.toUsername} declined "${target.title}"`
+                : `استرداد: رفض @${target.toUsername} "${target.title}"`,
+              type: 'conditional_in',
+              amount: roundU(target.reward),
+              counterparty: target.toUsername,
+            });
+            nextUsers[localSender.id] = {
+              ...localSender,
+              balance: roundU(localSender.balance + target.reward),
+              transactions: [refundTx, ...localSender.transactions],
+            };
+          }
+          senderRefunded = true;
+        }
+
+        return {
+          ...prev,
+          users: nextUsers,
+          friendChallenges: (prev.friendChallenges ?? []).map((c) =>
+            c.id === challengeId
+              ? {
+                  ...c,
+                  status: accept ? 'active' : 'declined',
+                  senderRefunded: accept ? c.senderRefunded : senderRefunded,
+                  updatedAt: now,
+                }
+              : c
+          ),
+        };
+      });
+    }
+
+    playSoundEffect(accept ? 'reward' : 'tap', userPrefs.soundEnabled);
+    pushToast(
+      accept
+        ? isEn
+          ? 'Challenge accepted! Complete it when ready to earn U.'
+          : 'تم قبول التحدي! أتممه للحصول على العملة.'
+        : isEn
+        ? 'Declined. Escrowed U will be refunded to sender.'
+        : 'تم الرفض واسترداد العملة للمُرسل.',
+      accept ? 'positive' : 'neutral'
+    );
+    return null;
+  };
+
+  const handleCancelFriendChallenge = async (
+    challengeId: string
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteFriendChallenges.some((c) => c.id === challengeId);
+    const target =
+      remoteFriendChallenges.find((c) => c.id === challengeId) ??
+      (store.friendChallenges ?? []).find((c) => c.id === challengeId);
+    if (!target || target.status !== 'pending_accept') return null;
+
+    if (isRemote) {
+      try {
+        await updateFriendChallengeStatusFirestore(challengeId, 'cancelled', true);
+      } catch (err) {
+        console.error(err);
+        return isEn ? 'Could not cancel challenge.' : 'تعذر إلغاء الطلب حالياً.';
+      }
+    }
+
+    const cleanReward = roundU(target.reward);
+    const refundTx = makeTransaction({
+      title: isEn
+        ? `Cancelled ${target.kind} to @${target.toUsername}: ${target.title}`
+        : `استرداد إلغاء ${target.kind === 'challenge' ? 'تحدي' : 'طلب'} @${target.toUsername}: ${target.title}`,
+      type: 'conditional_in',
+      amount: cleanReward,
+      counterparty: target.toUsername,
+    });
+
+    const nextUser: UserAccount = {
+      ...activeUser,
+      balance: activeUser.isAdmin
+        ? activeUser.balance
+        : roundU(activeUser.balance + cleanReward),
+      transactions: [refundTx, ...activeUser.transactions],
+    };
+
+    setStore((prev) => ({
+      ...prev,
+      friendChallenges: isRemote
+        ? prev.friendChallenges ?? []
+        : (prev.friendChallenges ?? []).map((c) =>
+            c.id === challengeId
+              ? {
+                  ...c,
+                  status: 'cancelled',
+                  senderRefunded: true,
+                  updatedAt: new Date().toISOString(),
+                }
+              : c
+          ),
+      users: activeUser.isAdmin
+        ? prev.users
+        : {
+            ...prev.users,
+            [activeUser.id]: nextUser,
+          },
+    }));
+    if (activeUser.isAdmin) {
+      setAdminSession(nextUser);
+    } else {
+      syncGoogleUser(nextUser, [refundTx]);
+    }
+
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    pushToast(
+      isEn
+        ? `Cancelled & refunded +${formatU(cleanReward)} U`
+        : `تم الإلغاء واسترداد +${formatU(cleanReward)} U`,
+      'neutral'
+    );
+    return null;
+  };
+
+  const handleRequestCompleteFriendChallenge = (challenge: FriendChallengeRecord) => {
+    if (!activeUser || challenge.status !== 'active') return;
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    setPendingOath({
+      kind: 'friend_challenge',
+      challengeId: challenge.id,
+      label: challenge.title,
+      reward: roundU(challenge.reward),
+      fromUsername: challenge.fromUsername,
+    });
+  };
+
+  // Groups (Study / Task Squads with 1000 U treasury, limited leader, optional co-mod) Handlers
+  const handleCreateGroup = async (input: {
+    name: string;
+    description: string;
+    category: GroupCategory;
+    initialMemberUids: string[];
+    coModUid: string;
+  }): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const cleanName = input.name.trim().slice(0, 80);
+    if (!cleanName) {
+      return isEn ? 'Please enter a group name.' : 'يرجى إدخال اسم الجروب.';
+    }
+    const myUid = toMemberUid(activeUser.id);
+    const myCosmetics = normalizeCosmetics(activeUser.cosmetics);
+    const now = new Date().toISOString();
+    const groupId = `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const useCloudGroup =
+      activeUser.authProvider === 'google' &&
+      Boolean(auth.currentUser?.uid) &&
+      activeUser.id === `google-${auth.currentUser?.uid}` &&
+      input.initialMemberUids.every((uid) => isFirebaseMemberUid(uid));
+
+    const memberUids = Array.from(
+      new Set([myUid, ...input.initialMemberUids])
+    ).slice(0, 50);
+
+    const safeCoModUid =
+      input.coModUid &&
+      input.coModUid !== myUid &&
+      memberUids.includes(input.coModUid)
+        ? input.coModUid
+        : '';
+
+    const groupRecord: GroupRecord = {
+      id: groupId,
+      name: cleanName,
+      description: input.description.trim().slice(0, 300),
+      category: input.category,
+      leaderUid: myUid,
+      leaderName: activeUser.name,
+      leaderUsername: activeUser.username,
+      coModUid: safeCoModUid,
+      memberUids,
+      treasuryBalance: GROUP_INITIAL_TREASURY,
+      initialGrant: GROUP_INITIAL_TREASURY,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const memberMap = new Map<string, MemberProfile>();
+    allMemberProfiles.forEach((m) => memberMap.set(m.uid, m));
+
+    const memberDocs: GroupMemberRecord[] = memberUids.map((uid) => {
+      if (uid === myUid) {
+        return {
+          uid,
+          groupId,
+          name: activeUser.name,
+          username: activeUser.username,
+          face: myCosmetics.equippedFace || '·‿·',
+          role: 'leader',
+          joinedAt: now,
+        };
+      }
+      const prof = memberMap.get(uid);
+      return {
+        uid,
+        groupId,
+        name: prof?.name || 'Member',
+        username: prof?.username || 'member',
+        face: prof?.face || '·‿·',
+        role: uid === safeCoModUid ? 'co_mod' : 'member',
+        joinedAt: now,
+      };
+    });
+
+    if (useCloudGroup) {
+      try {
+        await createGroupFirestore({ group: groupRecord, members: memberDocs });
+      } catch (err) {
+        console.error(err);
+        return isEn
+          ? 'Could not create group right now.'
+          : 'تعذر إنشاء الجروب حالياً.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        groups: [groupRecord, ...(prev.groups ?? [])],
+        groupMembers: [...memberDocs, ...(prev.groupMembers ?? [])],
+      }));
+    }
+
+    setActiveGroupId(groupId);
+    playSoundEffect('reward', userPrefs.soundEnabled);
+    pushToast(
+      isEn
+        ? `Group "${cleanName}" created with 1,000 U treasury!`
+        : `تم إنشاء جروب "${cleanName}" برصيد 1,000 U!`,
+      'positive'
+    );
+    return null;
+  };
+
+  const handleAddGroupMember = async (
+    group: GroupRecord,
+    member: MemberProfile
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    if (group.memberUids.includes(member.uid)) {
+      return isEn ? 'Member is already in this group.' : 'العضو موجود بالفعل في الجروب.';
+    }
+    if (group.memberUids.length >= 50) {
+      return isEn ? 'Group has reached the 50-member limit.' : 'وصل الجروب للحد الأقصى (50 عضو).';
+    }
+
+    const isRemote = remoteGroups.some((g) => g.id === group.id);
+    if (isRemote && !isFirebaseMemberUid(member.uid)) {
+      return isEn
+        ? 'This member profile is offline-only and cannot join synced groups yet.'
+        : 'هذا العضو مسجل محلياً فقط ولا يمكن إضافته لجروب متزامن.';
+    }
+
+    const now = new Date().toISOString();
+    const nextUids = [...group.memberUids, member.uid];
+    const memberDoc: GroupMemberRecord = {
+      uid: member.uid,
+      groupId: group.id,
+      name: member.name,
+      username: member.username,
+      face: member.face || '·‿·',
+      role: 'member',
+      joinedAt: now,
+    };
+
+    if (isRemote) {
+      try {
+        await addGroupMemberFirestore(group.id, nextUids, memberDoc);
+      } catch (err) {
+        console.error(err);
+        return isEn ? 'Could not add member.' : 'تعذر إضافة العضو للجروب.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        groups: (prev.groups ?? []).map((g) =>
+          g.id === group.id ? { ...g, memberUids: nextUids, updatedAt: now } : g
+        ),
+        groupMembers: [...(prev.groupMembers ?? []), memberDoc],
+      }));
+    }
+
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    pushToast(
+      isEn ? `Added @${member.username} to group` : `تمت إضافة @${member.username} للجروب`,
+      'positive'
+    );
+    return null;
+  };
+
+  const handleRemoveGroupMember = async (
+    group: GroupRecord,
+    targetUid: string
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    if (targetUid === group.leaderUid) {
+      return isEn ? 'The group leader cannot be removed.' : 'لا يمكن إخراج مدير الجروب.';
+    }
+    const nextUids = group.memberUids.filter((id) => id !== targetUid);
+    const nextCoModUid = group.coModUid === targetUid ? '' : group.coModUid;
+    const isRemote = remoteGroups.some((g) => g.id === group.id);
+
+    if (isRemote) {
+      try {
+        await removeGroupMemberFirestore(
+          group.id,
+          nextUids,
+          targetUid,
+          nextCoModUid
+        );
+      } catch (err) {
+        console.error(err);
+        return isEn ? 'Could not remove member.' : 'تعذر إخراج العضو من الجروب.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        groups: (prev.groups ?? []).map((g) =>
+          g.id === group.id
+            ? {
+                ...g,
+                memberUids: nextUids,
+                coModUid: nextCoModUid,
+                updatedAt: new Date().toISOString(),
+              }
+            : g
+        ),
+        groupMembers: (prev.groupMembers ?? []).filter(
+          (m) => !(m.groupId === group.id && m.uid === targetUid)
+        ),
+      }));
+    }
+
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    pushToast(
+      isEn ? 'Member removed from group' : 'تم إخراج العضو من الجروب',
+      'neutral'
+    );
+    return null;
+  };
+
+  const handleLeaveGroup = async (group: GroupRecord): Promise<string | null> => {
+    if (!activeUser) return null;
+    const myUid = toMemberUid(activeUser.id);
+    if (myUid === group.leaderUid) {
+      return isEn
+        ? 'Leader cannot leave their own group (you may delete it).'
+        : 'لا يمكن لمدير الجروب المغادرة (يمكنك حذف الجروب).';
+    }
+    const err = await handleRemoveGroupMember(group, myUid);
+    if (!err) {
+      setActiveGroupId(null);
+    }
+    return err;
+  };
+
+  const handleSetGroupCoMod = async (
+    group: GroupRecord,
+    nextCoModUid: string
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const myUid = toMemberUid(activeUser.id);
+    if (group.leaderUid !== myUid) {
+      return isEn
+        ? 'Only the group leader can assign an assistant moderator.'
+        : 'مدير الجروب فقط يمكنه تعيين أو إلغاء المساعد المشرف.';
+    }
+
+    const isRemote = remoteGroups.some((g) => g.id === group.id);
+    if (isRemote) {
+      try {
+        await setGroupCoModFirestore(group.id, nextCoModUid, group.coModUid);
+      } catch (err) {
+        console.error(err);
+        return isEn
+          ? 'Could not update assistant moderator.'
+          : 'تعذر تحديث المساعد المشرف.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        groups: (prev.groups ?? []).map((g) =>
+          g.id === group.id
+            ? {
+                ...g,
+                coModUid: nextCoModUid,
+                updatedAt: new Date().toISOString(),
+              }
+            : g
+        ),
+        groupMembers: (prev.groupMembers ?? []).map((m) => {
+          if (m.groupId !== group.id || m.role === 'leader') return m;
+          if (m.uid === nextCoModUid) return { ...m, role: 'co_mod' };
+          return { ...m, role: 'member' };
+        }),
+      }));
+    }
+
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    pushToast(
+      nextCoModUid
+        ? isEn
+          ? 'Assistant moderator assigned'
+          : 'تم تعيين مساعد المشرف'
+        : isEn
+        ? 'Assistant moderator removed'
+        : 'تم إلغاء تعيين المساعد المشرف',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleTopUpGroupTreasury = async (
+    group: GroupRecord,
+    amount: number
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const cleanAmt = roundU(amount);
+    if (!Number.isFinite(cleanAmt) || cleanAmt <= 0) {
+      return isEn ? 'Enter a valid U amount.' : 'أدخل مبلغاً صحيحاً.';
+    }
+    if (!activeUser.isAdmin && cleanAmt > activeUser.balance) {
+      return isEn ? 'Insufficient balance.' : 'الرصيد غير كافٍ.';
+    }
+
+    const nextTreasury = roundU(group.treasuryBalance + cleanAmt);
+    const isRemote = remoteGroups.some((g) => g.id === group.id);
+    if (isRemote) {
+      try {
+        await topUpGroupTreasuryFirestore(group.id, nextTreasury);
+      } catch (err) {
+        console.error(err);
+        return isEn ? 'Could not top up treasury.' : 'تعذر دعم خزينة الجروب حالياً.';
+      }
+    }
+
+    const txOut = makeTransaction({
+      title: isEn
+        ? `Topped up group "${group.name}" treasury`
+        : `دعم خزينة جروب "${group.name}"`,
+      type: 'transfer_out',
+      amount: -cleanAmt,
+    });
+
+    const nextUser: UserAccount = {
+      ...activeUser,
+      balance: activeUser.isAdmin
+        ? activeUser.balance
+        : roundU(activeUser.balance - cleanAmt),
+      transactions: [txOut, ...activeUser.transactions],
+    };
+
+    setStore((prev) => ({
+      ...prev,
+      groups: isRemote
+        ? prev.groups ?? []
+        : (prev.groups ?? []).map((g) =>
+            g.id === group.id
+              ? {
+                  ...g,
+                  treasuryBalance: nextTreasury,
+                  updatedAt: new Date().toISOString(),
+                }
+              : g
+          ),
+      users: activeUser.isAdmin
+        ? prev.users
+        : {
+            ...prev.users,
+            [activeUser.id]: nextUser,
+          },
+    }));
+    if (activeUser.isAdmin) {
+      setAdminSession(nextUser);
+    } else {
+      syncGoogleUser(nextUser, [txOut]);
+    }
+
+    playSoundEffect('transfer', userPrefs.soundEnabled);
+    pushToast(
+      isEn
+        ? `Added +${formatU(cleanAmt)} U to group treasury`
+        : `تمت إضافة +${formatU(cleanAmt)} U إلى خزينة الجروب`,
+      'positive'
+    );
+    return null;
+  };
+
+  const handleDeleteGroup = async (group: GroupRecord): Promise<string | null> => {
+    if (!activeUser) return null;
+    const myUid = toMemberUid(activeUser.id);
+    if (group.leaderUid !== myUid) {
+      return isEn
+        ? 'Only the group leader can delete this group.'
+        : 'مدير الجروب فقط يمكنه حذف الجروب.';
+    }
+    const isRemote = remoteGroups.some((g) => g.id === group.id);
+    if (isRemote) {
+      try {
+        const taskIds = remoteGroupTasks
+          .filter((t) => t.groupId === group.id)
+          .map((t) => t.id);
+        await deleteGroupFirestore(group.id, group.memberUids, taskIds);
+      } catch (err) {
+        console.error(err);
+        return isEn ? 'Could not delete group.' : 'تعذر حذف الجروب حالياً.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        groups: (prev.groups ?? []).filter((g) => g.id !== group.id),
+        groupMembers: (prev.groupMembers ?? []).filter((m) => m.groupId !== group.id),
+        groupTasks: (prev.groupTasks ?? []).filter((t) => t.groupId !== group.id),
+      }));
+    }
+    setActiveGroupId(null);
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    pushToast(isEn ? 'Group deleted' : 'تم حذف الجروب', 'neutral');
+    return null;
+  };
+
+  const handleCreateGroupTask = async (input: {
+    group: GroupRecord;
+    kind: GroupTaskKind;
+    title: string;
+    description: string;
+    reward: number;
+  }): Promise<string | null> => {
+    if (!activeUser) return null;
+    const myUid = toMemberUid(activeUser.id);
+    const now = new Date().toISOString();
+    const task: GroupTaskRecord = {
+      id: `gtask-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      groupId: input.group.id,
+      createdByUid: myUid,
+      createdByName: activeUser.name,
+      createdByUsername: activeUser.username,
+      kind: input.kind,
+      title: input.title.trim().slice(0, 100),
+      description: input.description.trim().slice(0, 300),
+      reward: roundU(input.reward),
+      active: true,
+      completedByUids: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const isRemote = remoteGroups.some((g) => g.id === input.group.id);
+    if (isRemote) {
+      try {
+        await createGroupTaskFirestore(input.group.id, task);
+      } catch (err) {
+        console.error(err);
+        return isEn ? 'Could not publish group task.' : 'تعذر إضافة المهمة للجروب.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        groupTasks: [task, ...(prev.groupTasks ?? [])],
+      }));
+    }
+
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    pushToast(
+      input.kind === 'challenge'
+        ? isEn
+          ? 'Group challenge published'
+          : 'تم نشر التحدي في الجروب'
+        : isEn
+        ? 'Group task published'
+        : 'تمت إضافة المهمة للجروب',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleToggleGroupTaskActive = async (
+    group: GroupRecord,
+    task: GroupTaskRecord
+  ): Promise<string | null> => {
+    const isRemote = remoteGroups.some((g) => g.id === group.id);
+    const nextActive = !task.active;
+    if (isRemote) {
+      try {
+        await toggleGroupTaskActiveFirestore(group.id, task.id, nextActive);
+      } catch (err) {
+        console.error(err);
+        return isEn ? 'Could not update task.' : 'تعذر تحديث حالة المهمة.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        groupTasks: (prev.groupTasks ?? []).map((t) =>
+          t.id === task.id
+            ? { ...t, active: nextActive, updatedAt: new Date().toISOString() }
+            : t
+        ),
+      }));
+    }
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    return null;
+  };
+
+  const handleDeleteGroupTask = async (
+    group: GroupRecord,
+    taskId: string
+  ): Promise<string | null> => {
+    const isRemote = remoteGroups.some((g) => g.id === group.id);
+    if (isRemote) {
+      try {
+        await deleteGroupTaskFirestore(group.id, taskId);
+      } catch (err) {
+        console.error(err);
+        return isEn ? 'Could not delete task.' : 'تعذر حذف المهمة.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        groupTasks: (prev.groupTasks ?? []).filter((t) => t.id !== taskId),
+      }));
+    }
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    return null;
+  };
+
+  const handleRequestCompleteGroupTask = (
+    group: GroupRecord,
+    task: GroupTaskRecord
+  ) => {
+    if (!activeUser || !task.active) return;
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    setPendingOath({
+      kind: 'group_task',
+      groupId: group.id,
+      groupName: group.name,
+      taskId: task.id,
+      taskKind: task.kind,
+      label: `${group.name}: ${task.title}`,
+      reward: roundU(task.reward),
+    });
+  };
+
   // Settings Handlers
   const handleUpdateProfile = (name: string) => {
     if (!activeUser) return;
@@ -1411,6 +3264,11 @@ export default function App() {
     newPassword: string
   ): string | null => {
     if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    if (activeUser.isAdmin) {
+      return isEn
+        ? 'Admin credentials cannot be changed from wallet settings.'
+        : 'لا يمكن تغيير كلمة مرور حساب الأدمن من الإعدادات.';
+    }
     if (activeUser.authProvider === 'google') {
       return isEn
         ? 'Google account passwords are managed in Google Account settings.'
@@ -1472,6 +3330,10 @@ export default function App() {
 
   const handleDeleteAccount = () => {
     if (!activeUser) return;
+    if (activeUser.isAdmin) {
+      handleLogout();
+      return;
+    }
     if (tasbihSyncTimerRef.current !== null) {
       window.clearTimeout(tasbihSyncTimerRef.current);
       tasbihSyncTimerRef.current = null;
@@ -1481,11 +3343,12 @@ export default function App() {
     const fbUid = auth.currentUser?.uid;
 
     if (isGoogle && fbUid && deletedId === `google-${fbUid}`) {
-      void deleteDoc(doc(db, 'wallets', fbUid))
-        .catch(console.error)
-        .finally(() => {
-          void signOutFirebase().catch(console.error);
-        });
+      void Promise.all([
+        deleteDoc(doc(db, 'wallets', fbUid)).catch(console.error),
+        deleteDoc(doc(db, 'member_profiles', fbUid)).catch(console.error),
+      ]).finally(() => {
+        void signOutFirebase().catch(console.error);
+      });
     }
 
     setStore((prev) => {
@@ -1530,6 +3393,10 @@ export default function App() {
     );
   }
 
+  const isAdmin = Boolean(activeUser.isAdmin);
+  const completedTasksTotal =
+    activeUser.completedTasksTotal ?? activeUser.tasks.filter((t) => t.completed).length;
+  const adminChallenges = store.adminChallenges ?? [];
   const otherUsers = Object.values(store.users).filter((u) => u.id !== activeUser.id);
   const tierMultiplier = getTierMultiplierForBalance(activeUser.balance);
   const currentPrayerReward = getPrayerRewardForBalance(activeUser.balance);
@@ -1558,7 +3425,138 @@ export default function App() {
       p.id !== dismissedPinnedId &&
       (!p.expiresAtMs || p.expiresAtMs > nowMs)
   );
-  const navItems = getNavItems(currentLang);
+  const navItems = getNavItems(currentLang, isAdmin);
+
+  // Merged Members, Friendships, Challenges & Direct Messages
+  const currentMemberUid = toMemberUid(activeUser.id);
+  const allMemberProfiles: MemberProfile[] = (() => {
+    const byUid = new Map<string, MemberProfile>();
+    for (const remote of remoteMemberProfiles) {
+      byUid.set(remote.uid, remote);
+    }
+    for (const localU of Object.values(store.users)) {
+      const uid = toMemberUid(localU.id);
+      const cosm = normalizeCosmetics(localU.cosmetics);
+      const existingRemote = byUid.get(uid);
+      byUid.set(uid, {
+        ...(existingRemote || {}),
+        uid,
+        name: localU.name,
+        username: localU.username,
+        face: cosm.equippedFace,
+        titleId: cosm.equippedTitleId,
+        badges: cosm.equippedBadges,
+        frame: cosm.equippedFrame,
+        accent: cosm.equippedAccent,
+        pixelNameEnabled: cosm.pixelNameEnabled,
+        source: localU.authProvider === 'google' ? 'google' : 'local',
+        updatedAt: localU.createdAt,
+      });
+    }
+    if (isAdmin) {
+      byUid.set(currentMemberUid, {
+        uid: currentMemberUid,
+        name: activeUser.name,
+        username: activeUser.username,
+        face: activeCosmetics.equippedFace,
+        titleId: activeCosmetics.equippedTitleId,
+        badges: activeCosmetics.equippedBadges,
+        frame: activeCosmetics.equippedFrame,
+        accent: activeCosmetics.equippedAccent,
+        pixelNameEnabled: activeCosmetics.pixelNameEnabled,
+        isAdmin: true,
+        source: 'admin',
+        updatedAt: activeUser.createdAt,
+      });
+    }
+    return Array.from(byUid.values());
+  })();
+
+  const mergedFriendships: FriendshipRecord[] = (() => {
+    const map = new Map<string, FriendshipRecord>();
+    for (const f of store.friendships ?? []) {
+      if (f.participantUids.includes(currentMemberUid)) {
+        map.set(f.id, f);
+      }
+    }
+    for (const f of remoteFriendships) {
+      map.set(f.id, f);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    );
+  })();
+
+  const mergedFriendChallenges: FriendChallengeRecord[] = (() => {
+    const map = new Map<string, FriendChallengeRecord>();
+    for (const c of store.friendChallenges ?? []) {
+      if (c.participantUids.includes(currentMemberUid)) {
+        map.set(c.id, c);
+      }
+    }
+    for (const c of remoteFriendChallenges) {
+      map.set(c.id, c);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  })();
+
+  const activeFriendshipForSelected = selectedMemberUid
+    ? mergedFriendships.find(
+        (f) =>
+          f.id === buildCanonicalFriendshipId(currentMemberUid, selectedMemberUid) &&
+          f.status === 'accepted'
+      ) ?? null
+    : null;
+
+  const activeFriendMessages: FriendMessageRecord[] = activeFriendshipForSelected
+    ? remoteFriendships.some((f) => f.id === activeFriendshipForSelected.id)
+      ? remoteFriendMessages
+      : (store.friendMessages ?? []).filter(
+          (m) => m.friendshipId === activeFriendshipForSelected.id
+        )
+    : [];
+
+  const incomingFriendRequests = mergedFriendships.filter(
+    (f) => f.status === 'pending' && f.recipientUid === currentMemberUid
+  );
+  const incomingPendingFriendChallenges = mergedFriendChallenges.filter(
+    (c) => c.toUid === currentMemberUid && c.status === 'pending_accept'
+  );
+  const pendingFriendAlertsCount =
+    incomingFriendRequests.length + incomingPendingFriendChallenges.length;
+
+  // Merged Groups, Members & Group Tasks
+  const mergedGroups: GroupRecord[] = (() => {
+    const map = new Map<string, GroupRecord>();
+    for (const g of store.groups ?? []) {
+      if (g.memberUids.includes(currentMemberUid)) {
+        map.set(g.id, g);
+      }
+    }
+    for (const g of remoteGroups) {
+      map.set(g.id, g);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    );
+  })();
+
+  const selectedGroupObj =
+    mergedGroups.find((g) => g.id === activeGroupId) ?? mergedGroups[0] ?? null;
+
+  const activeGroupMembers: GroupMemberRecord[] = selectedGroupObj
+    ? remoteGroups.some((g) => g.id === selectedGroupObj.id)
+      ? remoteGroupMembers
+      : (store.groupMembers ?? []).filter((m) => m.groupId === selectedGroupObj.id)
+    : [];
+
+  const activeGroupTasks: GroupTaskRecord[] = selectedGroupObj
+    ? remoteGroups.some((g) => g.id === selectedGroupObj.id)
+      ? remoteGroupTasks
+      : (store.groupTasks ?? []).filter((t) => t.groupId === selectedGroupObj.id)
+    : [];
 
   return (
     <div className="min-h-screen bg-white text-zinc-950 dark:bg-black dark:text-white pb-24 lg:pb-12 transition-colors">
@@ -1580,13 +3578,18 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`text-sm font-semibold whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
+                className={`text-sm font-semibold whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                   activeTab === item.id
                     ? 'text-zinc-950 border-zinc-950 dark:text-white dark:border-white'
                     : 'text-zinc-500 border-transparent hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
                 }`}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {item.id === 'friends' && pendingFriendAlertsCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-zinc-950 text-white dark:bg-white dark:text-black text-[10px] font-mono-num font-bold leading-none">
+                    {pendingFriendAlertsCount}
+                  </span>
+                )}
               </button>
             ))}
           </nav>
@@ -1606,6 +3609,41 @@ export default function App() {
 
       {/* Main Dashboard Container */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
+        {/* Pending Incoming Friend Requests / Coin Challenges Notification Banner */}
+        {pendingFriendAlertsCount > 0 && activeTab !== 'friends' && (
+          <div className="bg-zinc-950 text-white dark:bg-white dark:text-black rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs sm:text-sm min-w-0">
+              <UserPlus className="w-4 h-4 shrink-0" />
+              <span className="font-bold">
+                {incomingFriendRequests.length > 0
+                  ? isEn
+                    ? `${incomingFriendRequests[0].requesterName} (@${incomingFriendRequests[0].requesterUsername}) wants to be your friend`
+                    : `${incomingFriendRequests[0].requesterName} (@${incomingFriendRequests[0].requesterUsername}) يريد إضافتك كصديق`
+                  : isEn
+                  ? `You have ${incomingPendingFriendChallenges.length} friend challenge/request waiting`
+                  : `لديك ${incomingPendingFriendChallenges.length} طلب/تحدي جديد من صديق`}
+              </span>
+              {pendingFriendAlertsCount > 1 && (
+                <span className="text-xs opacity-75 font-mono-num">
+                  (+{pendingFriendAlertsCount - 1})
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (incomingFriendRequests.length > 0) {
+                  setSelectedMemberUid(incomingFriendRequests[0].requesterUid);
+                }
+                setActiveTab('friends');
+              }}
+              className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-white text-black dark:bg-black dark:text-white text-xs font-bold hover:opacity-90 transition-opacity cursor-pointer shrink-0"
+            >
+              {isEn ? 'Review & Respond' : 'عرض والموافقة'}
+            </button>
+          </div>
+        )}
+
         {/* Community Pinned Note Banner (24h) */}
         {topPinnedNote && (
           <div className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#2e2e2e] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 transition-colors">
@@ -1702,7 +3740,7 @@ export default function App() {
 
                 <div className="flex flex-wrap items-baseline gap-3">
                   <span className="font-mono-num text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-zinc-950 dark:text-white">
-                    {activeUser.balance.toLocaleString('en-US')}
+                    {isAdmin ? '∞' : formatU(activeUser.balance)}
                   </span>
                   <span className="font-mono-num text-2xl sm:text-3xl font-bold text-zinc-500 dark:text-zinc-400">
                     U
@@ -1722,13 +3760,51 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('admin')}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>{isEn ? 'Admin Control' : 'لوحة الأدمن'}</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => setIsTransferOpen(true)}
+                  onClick={() => {
+                    playSoundEffect('tap', userPrefs.soundEnabled);
+                    setIsTransferOpen(true);
+                  }}
                   className="min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
                 >
                   <Send className="w-4 h-4" />
                   <span>{isEn ? 'Send U' : 'إرسال U'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('friends')}
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#383838] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                >
+                  <Users className="w-4 h-4" />
+                  <span>
+                    {isEn ? 'Friends' : 'الأصدقاء'}
+                    {pendingFriendAlertsCount > 0 ? ` (${pendingFriendAlertsCount})` : ''}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('groups')}
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#383838] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                >
+                  <BookOpen className="w-4 h-4" />
+                  <span>
+                    {isEn ? 'Groups' : 'الجروبات'}
+                    {mergedGroups.length > 0 ? ` (${mergedGroups.length})` : ''}
+                  </span>
                 </button>
 
                 <button
@@ -1816,11 +3892,28 @@ export default function App() {
           </div>
 
           {userPrefs.showStatusBar && (
-            <BalanceStatusBar balance={activeUser.balance} lang={currentLang} />
+            <BalanceStatusBar
+              balance={activeUser.balance}
+              isInfinite={isAdmin}
+              lang={currentLang}
+            />
           )}
         </section>
 
         {/* Active Workspace Views */}
+        {activeTab === 'admin' && isAdmin && (
+          <AdminPanel
+            users={Object.values(store.users)}
+            challenges={adminChallenges}
+            pendingDirectCount={store.pendingDirectTransfers.length}
+            lang={currentLang}
+            onAdminSendCoins={handleAdminSendCoins}
+            onCreateChallenge={handleCreateAdminChallenge}
+            onToggleChallenge={handleToggleAdminChallenge}
+            onDeleteChallenge={handleDeleteAdminChallenge}
+          />
+        )}
+
         {activeTab === 'overview' && (
           <div className="space-y-6">
             <ConditionalTransfersPanel
@@ -1845,12 +3938,17 @@ export default function App() {
 
                 <TasksModule
                   tasks={activeUser.tasks}
+                  currentUserId={activeUser.id}
+                  isAdmin={isAdmin}
+                  completedTasksTotal={completedTasksTotal}
                   taskReward={currentTaskReward}
                   tierMultiplier={tierMultiplier}
+                  adminChallenges={adminChallenges}
                   lang={currentLang}
                   onCreateTask={handleCreateTask}
                   onRequestCompleteTask={handleRequestCompleteTask}
                   onDeleteTask={handleDeleteTask}
+                  onRequestCompleteChallenge={handleRequestCompleteChallenge}
                 />
               </div>
 
@@ -1861,7 +3959,11 @@ export default function App() {
                   onTapTasbih={handleTapTasbih}
                 />
 
-                <GamesModule lang={currentLang} onWinGame={handleWinGame} />
+                <GamesModule
+                  lang={currentLang}
+                  soundEnabled={userPrefs.soundEnabled}
+                  onWinGame={handleWinGame}
+                />
 
                 <ActivityFeed
                   transactions={activeUser.transactions}
@@ -1872,6 +3974,57 @@ export default function App() {
               </div>
             </div>
           </div>
+        )}
+
+        {activeTab === 'friends' && (
+          <FriendsHub
+            currentMemberUid={currentMemberUid}
+            currentUsername={activeUser.username}
+            currentBalance={activeUser.balance}
+            isAdmin={isAdmin}
+            members={allMemberProfiles}
+            friendships={mergedFriendships}
+            friendChallenges={mergedFriendChallenges}
+            activeMessages={activeFriendMessages}
+            selectedMemberUid={selectedMemberUid}
+            lang={currentLang}
+            onRefreshMembers={handleRefreshMembers}
+            onSelectMember={setSelectedMemberUid}
+            onSendFriendRequest={handleSendFriendRequest}
+            onRespondFriendRequest={handleRespondFriendRequest}
+            onRemoveFriendship={handleRemoveFriendship}
+            onSendFriendMessage={handleSendFriendMessage}
+            onCreateFriendChallenge={handleCreateFriendChallenge}
+            onRespondFriendChallenge={handleRespondFriendChallenge}
+            onCancelFriendChallenge={handleCancelFriendChallenge}
+            onRequestCompleteFriendChallenge={handleRequestCompleteFriendChallenge}
+          />
+        )}
+
+        {activeTab === 'groups' && (
+          <GroupsHub
+            currentMemberUid={currentMemberUid}
+            currentBalance={activeUser.balance}
+            isAdmin={isAdmin}
+            allMembers={allMemberProfiles}
+            groups={mergedGroups}
+            activeGroupId={selectedGroupObj?.id ?? null}
+            activeGroupMembers={activeGroupMembers}
+            activeGroupTasks={activeGroupTasks}
+            lang={currentLang}
+            onSelectGroup={setActiveGroupId}
+            onCreateGroup={handleCreateGroup}
+            onAddGroupMember={handleAddGroupMember}
+            onRemoveGroupMember={handleRemoveGroupMember}
+            onLeaveGroup={handleLeaveGroup}
+            onSetGroupCoMod={handleSetGroupCoMod}
+            onTopUpTreasury={handleTopUpGroupTreasury}
+            onDeleteGroup={handleDeleteGroup}
+            onCreateGroupTask={handleCreateGroupTask}
+            onToggleGroupTaskActive={handleToggleGroupTaskActive}
+            onDeleteGroupTask={handleDeleteGroupTask}
+            onRequestCompleteGroupTask={handleRequestCompleteGroupTask}
+          />
         )}
 
         {activeTab === 'store' && (
@@ -1911,17 +4064,28 @@ export default function App() {
             />
             <TasksModule
               tasks={activeUser.tasks}
+              currentUserId={activeUser.id}
+              isAdmin={isAdmin}
+              completedTasksTotal={completedTasksTotal}
               taskReward={currentTaskReward}
               tierMultiplier={tierMultiplier}
+              adminChallenges={adminChallenges}
               lang={currentLang}
               onCreateTask={handleCreateTask}
               onRequestCompleteTask={handleRequestCompleteTask}
               onDeleteTask={handleDeleteTask}
+              onRequestCompleteChallenge={handleRequestCompleteChallenge}
             />
           </div>
         )}
 
-        {activeTab === 'games' && <GamesModule lang={currentLang} onWinGame={handleWinGame} />}
+        {activeTab === 'games' && (
+          <GamesModule
+            lang={currentLang}
+            soundEnabled={userPrefs.soundEnabled}
+            onWinGame={handleWinGame}
+          />
+        )}
 
         {activeTab === 'tasbih' && (
           <TasbihModule
@@ -1946,6 +4110,8 @@ export default function App() {
             onDeleteAccount={handleDeleteAccount}
           />
         )}
+
+        <AboutProjectFooter lang={currentLang} className="pt-5" />
       </main>
 
       {/* Mobile Bottom Thumb-Zone Navigation */}
@@ -1954,14 +4120,24 @@ export default function App() {
         className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-black/95 backdrop-blur-md border-t border-zinc-200 dark:border-[#222222] transition-colors"
       >
         <div className="grid grid-cols-6 h-14 items-center">
-          {[
-            { id: 'overview', label: isEn ? 'Home' : 'الرئيسية', icon: LayoutGrid },
-            { id: 'store', label: isEn ? 'Store' : 'المتجر', icon: ShoppingBag },
-            { id: 'prayers', label: isEn ? 'Prayers' : 'الصلوات', icon: MoonStar },
-            { id: 'tasks', label: isEn ? 'Tasks' : 'المهام', icon: CheckSquare },
-            { id: 'tasbih', label: isEn ? 'Tasbih' : 'السبحة', icon: Repeat },
-            { id: 'settings', label: isEn ? 'Settings' : 'الإعدادات', icon: Settings },
-          ].map((item) => {
+          {(isAdmin
+            ? [
+                { id: 'overview', label: isEn ? 'Home' : 'الرئيسية', icon: LayoutGrid },
+                { id: 'admin', label: isEn ? 'Admin' : 'الأدمن', icon: ShieldCheck },
+                { id: 'friends', label: isEn ? 'Friends' : 'الأصدقاء', icon: Users },
+                { id: 'groups', label: isEn ? 'Groups' : 'الجروبات', icon: BookOpen },
+                { id: 'tasks', label: isEn ? 'Tasks' : 'المهام', icon: CheckSquare },
+                { id: 'settings', label: isEn ? 'Settings' : 'الإعدادات', icon: Settings },
+              ]
+            : [
+                { id: 'overview', label: isEn ? 'Home' : 'الرئيسية', icon: LayoutGrid },
+                { id: 'friends', label: isEn ? 'Friends' : 'الأصدقاء', icon: Users },
+                { id: 'groups', label: isEn ? 'Groups' : 'الجروبات', icon: BookOpen },
+                { id: 'store', label: isEn ? 'Store' : 'المتجر', icon: ShoppingBag },
+                { id: 'tasks', label: isEn ? 'Tasks' : 'المهام', icon: CheckSquare },
+                { id: 'settings', label: isEn ? 'Settings' : 'الإعدادات', icon: Settings },
+              ]
+          ).map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
@@ -1969,13 +4145,16 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id as ActiveTab)}
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
                   isActive
                     ? 'text-zinc-950 dark:text-white'
                     : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300'
                 }`}
               >
                 <Icon className="w-4 h-4" />
+                {item.id === 'friends' && pendingFriendAlertsCount > 0 && (
+                  <span className="absolute top-1.5 end-3 w-2 h-2 rounded-full bg-zinc-950 dark:bg-white" />
+                )}
                 <span className="truncate max-w-full px-0.5">{item.label}</span>
               </button>
             );
@@ -1995,9 +4174,17 @@ export default function App() {
       <TransferModal
         isOpen={isTransferOpen}
         currentBalance={activeUser.balance}
+        isInfinite={isAdmin}
         currentUsername={activeUser.username}
         highlightPasses={activeCosmetics.highlightTransferPasses}
-        recipients={otherUsers}
+        recipients={allMemberProfiles
+          .filter(
+            (m) =>
+              m.uid !== currentMemberUid &&
+              m.username.toLowerCase() !== activeUser.username.toLowerCase()
+          )
+          .map((m) => ({ id: m.uid, username: m.username, name: m.name }))}
+        soundEnabled={userPrefs.soundEnabled}
         lang={currentLang}
         onClose={() => setIsTransferOpen(false)}
         onSubmitTransfer={handleSubmitTransfer}

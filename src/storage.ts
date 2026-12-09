@@ -19,10 +19,37 @@ export const UI_PREFS_STORAGE_KEY = 'unknown_ui_prefs_v1';
 export const STARTING_BALANCE = 250;
 export const PRAYER_REWARD = 25;
 export const TASK_REWARD = 25;
+export const TASKS_MILESTONE_STEP = 10;
+export const TASKS_MILESTONE_REWARD = 0.3;
 export const GAME_WIN_REWARD = 50;
 export const OATH_PENALTY = 90;
 export const TASBIH_STEP = 10;
 export const TASBIH_REWARD = 10;
+export const GROUP_INITIAL_TREASURY = 1000;
+
+export function roundU(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+export function formatU(value: number): string {
+  return roundU(value).toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+export function toMemberUid(userId: string): string {
+  return userId.startsWith('google-') ? userId.slice('google-'.length) : userId;
+}
+
+export function isFirebaseMemberUid(uid: string): boolean {
+  return Boolean(uid) && !uid.startsWith('user-') && uid !== 'admin-unknown';
+}
+
+export function buildCanonicalFriendshipId(uidA: string, uidB: string): string {
+  const pair = [uidA, uidB].sort();
+  return `${pair[0]}__${pair[1]}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+}
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   soundEnabled: true,
@@ -206,53 +233,183 @@ export function getTaskRewardForBalance(balance: number): number {
   return TASK_REWARD * getTierMultiplierForBalance(balance);
 }
 
+export type SoundEffectKind =
+  | 'tap'
+  | 'task'
+  | 'transfer'
+  | 'purchase'
+  | 'reward'
+  | 'notify'
+  | 'penalty';
+
+let sharedAudioContext: AudioContext | null = null;
+
+function getSharedAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
+    sharedAudioContext = new AudioCtx();
+  }
+  if (sharedAudioContext.state === 'suspended') {
+    void sharedAudioContext.resume().catch(() => undefined);
+  }
+  return sharedAudioContext;
+}
+
+function scheduleTone(
+  ctx: AudioContext,
+  opts: {
+    type: OscillatorType;
+    freqStart: number;
+    freqEnd?: number;
+    startOffset: number;
+    duration: number;
+    peakGain: number;
+  }
+): void {
+  const start = ctx.currentTime + opts.startOffset;
+  const end = start + opts.duration;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = opts.type;
+  osc.frequency.setValueAtTime(opts.freqStart, start);
+  if (opts.freqEnd && opts.freqEnd !== opts.freqStart) {
+    osc.frequency.exponentialRampToValueAtTime(opts.freqEnd, end);
+  }
+
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.linearRampToValueAtTime(opts.peakGain, start + Math.min(0.015, opts.duration * 0.25));
+  gain.gain.exponentialRampToValueAtTime(0.0001, end);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(start);
+  osc.stop(end + 0.01);
+}
+
 export function playSoundEffect(
-  kind: 'tap' | 'reward' | 'penalty',
+  kind: SoundEffectKind,
   enabled: boolean
 ): void {
-  if (!enabled || typeof window === 'undefined') return;
+  if (!enabled) return;
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return;
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
 
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    const now = ctx.currentTime;
     if (kind === 'tap') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(520, now);
-      gain.gain.setValueAtTime(0.05, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-      osc.start(now);
-      osc.stop(now + 0.06);
+      scheduleTone(ctx, {
+        type: 'sine',
+        freqStart: 540,
+        freqEnd: 640,
+        startOffset: 0,
+        duration: 0.055,
+        peakGain: 0.075,
+      });
+    } else if (kind === 'task') {
+      scheduleTone(ctx, {
+        type: 'triangle',
+        freqStart: 523.25, // C5
+        startOffset: 0,
+        duration: 0.09,
+        peakGain: 0.11,
+      });
+      scheduleTone(ctx, {
+        type: 'triangle',
+        freqStart: 783.99, // G5
+        startOffset: 0.075,
+        duration: 0.16,
+        peakGain: 0.12,
+      });
+    } else if (kind === 'transfer') {
+      scheduleTone(ctx, {
+        type: 'sine',
+        freqStart: 659.25, // E5
+        freqEnd: 987.77, // B5
+        startOffset: 0,
+        duration: 0.1,
+        peakGain: 0.11,
+      });
+      scheduleTone(ctx, {
+        type: 'triangle',
+        freqStart: 1318.51, // E6
+        startOffset: 0.09,
+        duration: 0.17,
+        peakGain: 0.11,
+      });
+    } else if (kind === 'purchase') {
+      scheduleTone(ctx, {
+        type: 'sine',
+        freqStart: 987.77, // B5
+        startOffset: 0,
+        duration: 0.07,
+        peakGain: 0.1,
+      });
+      scheduleTone(ctx, {
+        type: 'sine',
+        freqStart: 1318.51, // E6
+        startOffset: 0.065,
+        duration: 0.14,
+        peakGain: 0.11,
+      });
     } else if (kind === 'reward') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(587.33, now);
-      osc.frequency.setValueAtTime(880, now + 0.08);
-      gain.gain.setValueAtTime(0.08, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-      osc.start(now);
-      osc.stop(now + 0.22);
+      scheduleTone(ctx, {
+        type: 'triangle',
+        freqStart: 587.33, // D5
+        startOffset: 0,
+        duration: 0.09,
+        peakGain: 0.11,
+      });
+      scheduleTone(ctx, {
+        type: 'triangle',
+        freqStart: 739.99, // F#5
+        startOffset: 0.07,
+        duration: 0.09,
+        peakGain: 0.11,
+      });
+      scheduleTone(ctx, {
+        type: 'triangle',
+        freqStart: 880, // A5
+        startOffset: 0.14,
+        duration: 0.18,
+        peakGain: 0.12,
+      });
+    } else if (kind === 'notify') {
+      scheduleTone(ctx, {
+        type: 'sine',
+        freqStart: 740,
+        startOffset: 0,
+        duration: 0.075,
+        peakGain: 0.085,
+      });
+      scheduleTone(ctx, {
+        type: 'sine',
+        freqStart: 987.77,
+        startOffset: 0.08,
+        duration: 0.12,
+        peakGain: 0.09,
+      });
     } else {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(220, now);
-      osc.frequency.setValueAtTime(140, now + 0.12);
-      gain.gain.setValueAtTime(0.06, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-      osc.start(now);
-      osc.stop(now + 0.25);
+      scheduleTone(ctx, {
+        type: 'triangle',
+        freqStart: 250,
+        freqEnd: 170,
+        startOffset: 0,
+        duration: 0.14,
+        peakGain: 0.1,
+      });
+      scheduleTone(ctx, {
+        type: 'sine',
+        freqStart: 165,
+        freqEnd: 120,
+        startOffset: 0.12,
+        duration: 0.16,
+        peakGain: 0.09,
+      });
     }
-
-    osc.onended = () => {
-      ctx.close().catch(() => undefined);
-    };
   } catch {
     // Ignore audio context restriction errors
   }
@@ -292,6 +449,7 @@ export function buildNewUser(params: {
     password: params.password,
     balance: STARTING_BALANCE,
     tasbihTotal: 0,
+    completedTasksTotal: 0,
     lastPrayerDate: today,
     prayers: createEmptyPrayers(),
     tasks: [],
@@ -319,6 +477,7 @@ export function loadStore(): WalletStore {
         activeUserId: null,
         conditionalTransfers: [],
         pendingDirectTransfers: [],
+        adminChallenges: [],
         community: { ...DEFAULT_COMMUNITY_STATE },
       };
     }
@@ -329,13 +488,21 @@ export function loadStore(): WalletStore {
         activeUserId: null,
         conditionalTransfers: [],
         pendingDirectTransfers: [],
+        adminChallenges: [],
         community: { ...DEFAULT_COMMUNITY_STATE },
       };
     }
     const today = getTodayDateKey();
     const syncedUsers: Record<string, UserAccount> = {};
     for (const [uid, user] of Object.entries(parsed.users)) {
-      if (uid.startsWith('demo-') || uid.startsWith('guest-')) continue;
+      if (
+        uid.startsWith('demo-') ||
+        uid.startsWith('guest-') ||
+        uid === 'admin-unknown' ||
+        user.isAdmin
+      ) {
+        continue;
+      }
       const cleanTasks = Array.isArray(user.tasks)
         ? user.tasks.filter(
             (t) => !t.id.startsWith('sample-') && !t.id.startsWith('starter-')
@@ -343,6 +510,10 @@ export function loadStore(): WalletStore {
         : [];
       const baseUser: UserAccount = {
         ...user,
+        completedTasksTotal:
+          typeof user.completedTasksTotal === 'number'
+            ? user.completedTasksTotal
+            : cleanTasks.filter((t) => t.completed).length,
         tasks: cleanTasks,
         preferences: { ...DEFAULT_PREFERENCES, ...user.preferences },
         cosmetics: normalizeCosmetics(user.cosmetics),
@@ -382,7 +553,18 @@ export function loadStore(): WalletStore {
       pendingDirectTransfers: Array.isArray(parsed.pendingDirectTransfers)
         ? parsed.pendingDirectTransfers
         : [],
+      adminChallenges: Array.isArray(parsed.adminChallenges)
+        ? parsed.adminChallenges
+        : [],
       community,
+      friendships: Array.isArray(parsed.friendships) ? parsed.friendships : [],
+      friendMessages: Array.isArray(parsed.friendMessages) ? parsed.friendMessages : [],
+      friendChallenges: Array.isArray(parsed.friendChallenges)
+        ? parsed.friendChallenges
+        : [],
+      groups: Array.isArray(parsed.groups) ? parsed.groups : [],
+      groupMembers: Array.isArray(parsed.groupMembers) ? parsed.groupMembers : [],
+      groupTasks: Array.isArray(parsed.groupTasks) ? parsed.groupTasks : [],
     };
   } catch {
     return {
@@ -390,7 +572,14 @@ export function loadStore(): WalletStore {
       activeUserId: null,
       conditionalTransfers: [],
       pendingDirectTransfers: [],
+      adminChallenges: [],
       community: { ...DEFAULT_COMMUNITY_STATE },
+      friendships: [],
+      friendMessages: [],
+      friendChallenges: [],
+      groups: [],
+      groupMembers: [],
+      groupTasks: [],
     };
   }
 }
@@ -399,6 +588,7 @@ export function saveStore(store: WalletStore): void {
   try {
     const sanitizedUsers: Record<string, UserAccount> = {};
     for (const [uid, user] of Object.entries(store.users)) {
+      if (uid === 'admin-unknown' || user.isAdmin) continue;
       sanitizedUsers[uid] = {
         ...user,
         tasks: user.tasks.map((t) =>
@@ -406,14 +596,25 @@ export function saveStore(store: WalletStore): void {
         ),
       };
     }
+    const safeActiveId =
+      store.activeUserId && sanitizedUsers[store.activeUserId]
+        ? store.activeUserId
+        : null;
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
         users: sanitizedUsers,
-        activeUserId: store.activeUserId,
+        activeUserId: safeActiveId,
         conditionalTransfers: store.conditionalTransfers,
         pendingDirectTransfers: store.pendingDirectTransfers,
+        adminChallenges: store.adminChallenges ?? [],
         community: store.community ?? DEFAULT_COMMUNITY_STATE,
+        friendships: store.friendships ?? [],
+        friendMessages: (store.friendMessages ?? []).slice(-250),
+        friendChallenges: store.friendChallenges ?? [],
+        groups: store.groups ?? [],
+        groupMembers: store.groupMembers ?? [],
+        groupTasks: store.groupTasks ?? [],
       })
     );
   } catch {

@@ -11,6 +11,7 @@ import {
   Trash2,
   User,
 } from 'lucide-react';
+import { AboutProjectSection } from './AboutProjectCard';
 import { formatTimestampLocalized } from '../i18n';
 import { DEFAULT_PREFERENCES } from '../storage';
 import { AppLanguage, AppTheme, UserAccount, UserPreferences } from '../types';
@@ -40,6 +41,7 @@ export function SettingsModule({
   const isEn = lang === 'en';
 
   const isGoogleUser = user.authProvider === 'google';
+  const isAdminUser = Boolean(user.isAdmin);
 
   const [nameInput, setNameInput] = useState(user.name);
   const [nameSaved, setNameSaved] = useState(false);
@@ -161,8 +163,24 @@ export function SettingsModule({
             </form>
           </section>
 
-          {/* Security / Password or Google Account Info */}
-          {isGoogleUser ? (
+          {/* Security / Password or Google/Admin Account Info */}
+          {isAdminUser ? (
+            <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-3 transition-colors">
+              <div className="flex items-center gap-2.5">
+                <ShieldCheck className="w-5 h-5 text-zinc-950 dark:text-white" />
+                <div>
+                  <h2 className="text-lg font-bold text-zinc-950 dark:text-white">
+                    {isEn ? 'Protected Admin Session' : 'جلسة أدمن محمية'}
+                  </h2>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {isEn
+                      ? 'AdminUnknown credentials are verified dynamically and never stored in browser storage.'
+                      : 'بيانات دخول AdminUnknown محمية بالتحقق المشفّر ولا تُحفظ في المتصفح.'}
+                  </p>
+                </div>
+              </div>
+            </section>
+          ) : isGoogleUser ? (
             <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-4 transition-colors">
               <div className="flex items-center gap-2.5">
                 <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
@@ -470,7 +488,7 @@ export function SettingsModule({
               )}
 
               {/* Delete Account */}
-              {!confirmDeleteAccount ? (
+              {!isAdminUser && (!confirmDeleteAccount ? (
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteAccount(true)}
@@ -510,11 +528,13 @@ export function SettingsModule({
                     </button>
                   </div>
                 </div>
-              )}
+              ))}
             </div>
           </section>
         </div>
       </div>
+
+      <AboutProjectSection lang={lang} />
     </div>
   );
 }

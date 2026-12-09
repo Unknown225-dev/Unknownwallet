@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, ShieldAlert } from 'lucide-react';
-import { OATH_PENALTY } from '../storage';
+import { formatU, OATH_PENALTY } from '../storage';
 import { AppLanguage, PendingOathAction } from '../types';
 
 interface OathModalProps {
@@ -17,6 +17,7 @@ export function OathModal({
 }: OathModalProps) {
   if (!action) return null;
   const isEn = lang === 'en';
+  const rewardText = formatU(action.reward);
 
   return (
     <div
@@ -50,8 +51,8 @@ export function OathModal({
           <p className="text-sm font-semibold text-zinc-950 dark:text-white">{action.label}</p>
           <p className="text-xs font-mono-num text-zinc-700 dark:text-zinc-300 pt-1">
             {isEn
-              ? `Reward on confirmation: +${action.reward} U`
-              : `المكافأة عند التأكيد: +${action.reward} U`}
+              ? `Reward on confirmation: +${rewardText} U`
+              : `المكافأة عند التأكيد: +${rewardText} U`}
           </p>
         </div>
 

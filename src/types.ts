@@ -18,6 +18,17 @@ export interface TaskItem {
   createdAt: string;
 }
 
+export interface AdminChallenge {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  reward: number;
+  active: boolean;
+  completedByUserIds: string[];
+  createdAt: string;
+}
+
 export type TransactionType =
   | 'prayer'
   | 'game'
@@ -153,10 +164,12 @@ export interface UserAccount {
   name: string;
   username: string;
   password: string;
+  isAdmin?: boolean;
   authProvider?: 'local' | 'google';
   email?: string;
   balance: number;
   tasbihTotal: number;
+  completedTasksTotal?: number;
   lastPrayerDate: string;
   prayers: PrayersMap;
   tasks: TaskItem[];
@@ -166,12 +179,136 @@ export interface UserAccount {
   createdAt: string;
 }
 
+export interface MemberProfile {
+  uid: string;
+  name: string;
+  username: string;
+  face: string;
+  titleId?: string | null;
+  badges: string[];
+  frame: ProfileFrameStyle;
+  accent: ProfileAccentTheme;
+  pixelNameEnabled: boolean;
+  isAdmin?: boolean;
+  source: 'google' | 'local' | 'admin';
+  updatedAt: string;
+}
+
+export type FriendshipStatus = 'pending' | 'accepted' | 'declined';
+
+export interface FriendshipRecord {
+  id: string;
+  requesterUid: string;
+  recipientUid: string;
+  participantUids: [string, string];
+  requesterName: string;
+  requesterUsername: string;
+  requesterFace?: string;
+  recipientName: string;
+  recipientUsername: string;
+  recipientFace?: string;
+  status: FriendshipStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FriendMessageRecord {
+  id: string;
+  friendshipId: string;
+  senderUid: string;
+  senderName: string;
+  senderUsername: string;
+  body: string;
+  createdAt: string;
+}
+
+export type FriendChallengeKind = 'request' | 'challenge';
+export type FriendChallengeStatus =
+  | 'pending_accept'
+  | 'active'
+  | 'completed'
+  | 'declined'
+  | 'cancelled';
+
+export interface FriendChallengeRecord {
+  id: string;
+  friendshipId: string;
+  fromUid: string;
+  fromUsername: string;
+  fromName: string;
+  toUid: string;
+  toUsername: string;
+  toName: string;
+  participantUids: [string, string];
+  kind: FriendChallengeKind;
+  title: string;
+  description: string;
+  reward: number;
+  status: FriendChallengeStatus;
+  senderRefunded: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type GroupCategory = 'students' | 'tasks' | 'challenges';
+export type GroupRole = 'leader' | 'co_mod' | 'member';
+export type GroupTaskKind = 'task' | 'challenge';
+
+export interface GroupRecord {
+  id: string;
+  name: string;
+  description: string;
+  category: GroupCategory;
+  leaderUid: string;
+  leaderName: string;
+  leaderUsername: string;
+  coModUid: string;
+  memberUids: string[];
+  treasuryBalance: number;
+  initialGrant: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GroupMemberRecord {
+  uid: string;
+  groupId: string;
+  name: string;
+  username: string;
+  face: string;
+  role: GroupRole;
+  joinedAt: string;
+}
+
+export interface GroupTaskRecord {
+  id: string;
+  groupId: string;
+  createdByUid: string;
+  createdByName: string;
+  createdByUsername: string;
+  kind: GroupTaskKind;
+  title: string;
+  description: string;
+  reward: number;
+  active: boolean;
+  completedByUids: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface WalletStore {
   users: Record<string, UserAccount>;
   activeUserId: string | null;
   conditionalTransfers: ConditionalTransfer[];
   pendingDirectTransfers: PendingDirectTransfer[];
+  adminChallenges?: AdminChallenge[];
   community?: CommunityState;
+  friendships?: FriendshipRecord[];
+  friendMessages?: FriendMessageRecord[];
+  friendChallenges?: FriendChallengeRecord[];
+  groups?: GroupRecord[];
+  groupMembers?: GroupMemberRecord[];
+  groupTasks?: GroupTaskRecord[];
 }
 
 export type PendingOathAction =
@@ -188,6 +325,28 @@ export type PendingOathAction =
       reward: number;
     }
   | {
+      kind: 'admin_challenge';
+      challengeId: string;
+      label: string;
+      reward: number;
+    }
+  | {
+      kind: 'friend_challenge';
+      challengeId: string;
+      label: string;
+      reward: number;
+      fromUsername: string;
+    }
+  | {
+      kind: 'group_task';
+      groupId: string;
+      groupName: string;
+      taskId: string;
+      taskKind: GroupTaskKind;
+      label: string;
+      reward: number;
+    }
+  | {
       kind: 'conditional_transfer';
       transferId: string;
       label: string;
@@ -197,6 +356,9 @@ export type PendingOathAction =
 
 export type ActiveTab =
   | 'overview'
+  | 'admin'
+  | 'friends'
+  | 'groups'
   | 'store'
   | 'prayers'
   | 'tasks'

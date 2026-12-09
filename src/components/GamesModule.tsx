@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { RotateCcw, Trophy } from 'lucide-react';
-import { GAME_WIN_REWARD } from '../storage';
+import { GAME_WIN_REWARD, playSoundEffect } from '../storage';
 import { AppLanguage } from '../types';
 
 interface GamesModuleProps {
   lang?: AppLanguage;
+  soundEnabled?: boolean;
   onWinGame: (gameName: string) => void;
 }
 
@@ -66,7 +67,7 @@ const RPS_META: { id: RpsMove; ar: string; en: string; glyph: string }[] = [
   { id: 'scissors', ar: 'مقص', en: 'Scissors', glyph: '✌️' },
 ];
 
-export function GamesModule({ lang = 'ar', onWinGame }: GamesModuleProps) {
+export function GamesModule({ lang = 'ar', soundEnabled = true, onWinGame }: GamesModuleProps) {
   const isEn = lang === 'en';
   const [activeGame, setActiveGame] = useState<'xo' | 'rps'>('xo');
 
@@ -92,8 +93,10 @@ export function GamesModule({ lang = 'ar', onWinGame }: GamesModuleProps) {
         setBoard(nextBoard);
         const after = checkXoWinner(nextBoard);
         if (after.winner === 'O') {
+          playSoundEffect('penalty', soundEnabled);
           setXoStats((s) => ({ ...s, losses: s.losses + 1 }));
         } else if (after.winner === 'draw') {
+          playSoundEffect('tap', soundEnabled);
           setXoStats((s) => ({ ...s, draws: s.draws + 1 }));
         }
       }
@@ -101,7 +104,7 @@ export function GamesModule({ lang = 'ar', onWinGame }: GamesModuleProps) {
     }, 260);
 
     return () => window.clearTimeout(timer);
-  }, [isComputerTurn, board, xoResult.winner]);
+  }, [isComputerTurn, board, xoResult.winner, soundEnabled]);
 
   const handleXoCellClick = (index: number) => {
     if (board[index] !== null || xoResult.winner !== null || isComputerTurn) return;
@@ -114,13 +117,16 @@ export function GamesModule({ lang = 'ar', onWinGame }: GamesModuleProps) {
       setXoStats((s) => ({ ...s, wins: s.wins + 1 }));
       onWinGame(isEn ? 'Tic-Tac-Toe (XO)' : 'لعبة إكس أو (XO)');
     } else if (after.winner === 'draw') {
+      playSoundEffect('tap', soundEnabled);
       setXoStats((s) => ({ ...s, draws: s.draws + 1 }));
     } else {
+      playSoundEffect('tap', soundEnabled);
       setIsComputerTurn(true);
     }
   };
 
   const resetXo = () => {
+    playSoundEffect('tap', soundEnabled);
     setBoard(Array(9).fill(null));
     setIsComputerTurn(false);
   };
@@ -143,8 +149,10 @@ export function GamesModule({ lang = 'ar', onWinGame }: GamesModuleProps) {
       setRpsStats((s) => ({ ...s, wins: s.wins + 1 }));
       onWinGame(isEn ? 'Rock Paper Scissors' : 'لعبة حجرة ورق مقص');
     } else if (outcome === 'lose') {
+      playSoundEffect('penalty', soundEnabled);
       setRpsStats((s) => ({ ...s, losses: s.losses + 1 }));
     } else {
+      playSoundEffect('tap', soundEnabled);
       setRpsStats((s) => ({ ...s, draws: s.draws + 1 }));
     }
   };
