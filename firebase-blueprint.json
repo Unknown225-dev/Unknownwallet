@@ -26,6 +26,10 @@
           "format": "email",
           "maxLength": 160
         },
+        "avatar": {
+          "type": "string",
+          "maxLength": 32000
+        },
         "balance": {
           "type": "number"
         },
@@ -276,6 +280,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 16
+        },
+        "avatar": {
+          "type": "string",
+          "maxLength": 32000
         },
         "titleId": {
           "type": "string",

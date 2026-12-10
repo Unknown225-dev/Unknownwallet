@@ -167,6 +167,7 @@ export interface UserAccount {
   isAdmin?: boolean;
   authProvider?: 'local' | 'google';
   email?: string;
+  avatar?: string;
   balance: number;
   tasbihTotal: number;
   completedTasksTotal?: number;
@@ -184,6 +185,7 @@ export interface MemberProfile {
   name: string;
   username: string;
   face: string;
+  avatar?: string;
   titleId?: string | null;
   badges: string[];
   frame: ProfileFrameStyle;

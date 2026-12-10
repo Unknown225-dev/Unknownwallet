@@ -396,6 +396,11 @@ export async function loadOrCreateGoogleWallet(
         : createEmptyPrayers();
     const initialPrefs = { ...DEFAULT_PREFERENCES, ...existingLocal?.preferences };
     const initialCosmetics = normalizeCosmetics(existingLocal?.cosmetics);
+    const initialAvatar =
+      existingLocal?.avatar ??
+      (fbUser.photoURL && fbUser.photoURL.startsWith('https://')
+        ? fbUser.photoURL.slice(0, 500)
+        : '');
 
     const welcomeTx = makeTransaction({
       title: 'رصيد البداية عند الدخول بحساب جوجل',
@@ -409,6 +414,7 @@ export async function loadOrCreateGoogleWallet(
         name: displayName,
         username,
         ...(fbUser.email ? { email: fbUser.email.slice(0, 160) } : {}),
+        ...(initialAvatar ? { avatar: initialAvatar.slice(0, 32000) } : {}),
         balance: initialBalance,
         tasbihTotal: initialTasbih,
         completedTasksTotal: Math.max(0, Math.floor(Number(existingLocal?.completedTasksTotal ?? 0))),
@@ -444,6 +450,7 @@ export async function loadOrCreateGoogleWallet(
       password: '',
       authProvider: 'google',
       email: fbUser.email || undefined,
+      avatar: initialAvatar || undefined,
       balance: initialBalance,
       tasbihTotal: initialTasbih,
       completedTasksTotal: existingLocal?.completedTasksTotal ?? 0,
@@ -512,6 +519,10 @@ export async function loadOrCreateGoogleWallet(
     password: '',
     authProvider: 'google',
     email: fbUser.email || (data.email ? String(data.email) : undefined),
+    avatar:
+      typeof data.avatar === 'string'
+        ? data.avatar || undefined
+        : existingLocal?.avatar,
     balance: Number(data.balance ?? STARTING_BALANCE),
     tasbihTotal: Number(data.tasbihTotal ?? 0),
     completedTasksTotal:
@@ -537,6 +548,7 @@ export async function syncWalletToFirestore(
     await updateDoc(doc(db, 'wallets', uid), {
       name: account.name.slice(0, 100),
       username: account.username.slice(0, 64),
+      avatar: typeof account.avatar === 'string' ? account.avatar.slice(0, 32000) : '',
       balance: Math.max(0, Math.min(1000000000, Number(account.balance))),
       tasbihTotal: Math.max(0, Math.floor(Number(account.tasbihTotal))),
       completedTasksTotal: Math.max(0, Math.floor(Number(account.completedTasksTotal ?? 0))),
@@ -767,6 +779,7 @@ export async function syncMemberProfileToFirestore(
     name: account.name.trim().slice(0, 100) || 'Member',
     username: sanitizeSafeUsername(account.username),
     face: (cosmetics.equippedFace || '·‿·').slice(0, 16),
+    avatar: typeof account.avatar === 'string' ? account.avatar.slice(0, 32000) : '',
     badges: cleanBadges,
     frame: cosmetics.equippedFrame === 'dashed_white' ? 'dashed_white' : 'none',
     accent: cosmetics.equippedAccent === 'crimson' ? 'crimson' : 'mono',
@@ -791,6 +804,7 @@ function mapDocToMemberProfile(id: string, row: Record<string, unknown>): Member
     name: String(row.name || 'Member'),
     username: String(row.username || 'member'),
     face: String(row.face || '·‿·'),
+    avatar: typeof row.avatar === 'string' && row.avatar ? String(row.avatar) : undefined,
     titleId: row.titleId ? String(row.titleId) : null,
     badges: Array.isArray(row.badges) ? row.badges.map((b: unknown) => String(b)) : [],
     frame: row.frame === 'dashed_white' ? 'dashed_white' : 'none',

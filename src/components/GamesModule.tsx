@@ -1,16 +1,20 @@
-import { useEffect, useState } from 'react';
-import { RotateCcw, Trophy } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Flame, Maximize2, Minimize2, RotateCcw, Sparkles, Trophy } from 'lucide-react';
 import { GAME_WIN_REWARD, playSoundEffect } from '../storage';
 import { AppLanguage } from '../types';
+import { StickmanFightGame } from './StickmanFightGame';
 
 interface GamesModuleProps {
   lang?: AppLanguage;
   soundEnabled?: boolean;
+  gameReward?: number;
+  tierMultiplier?: number;
   onWinGame: (gameName: string) => void;
 }
 
 type CellValue = 'X' | 'O' | null;
 type RpsMove = 'rock' | 'paper' | 'scissors';
+type RpsPhase = 'idle' | 'shaking' | 'revealed';
 
 const WINNING_LINES = [
   [0, 1, 2],
@@ -61,27 +65,467 @@ function pickComputerXoMove(board: CellValue[]): number {
   return emptyIndices[Math.floor(Math.random() * emptyIndices.length)];
 }
 
-const RPS_META: { id: RpsMove; ar: string; en: string; glyph: string }[] = [
-  { id: 'rock', ar: 'حجرة', en: 'Rock', glyph: '✊' },
-  { id: 'paper', ar: 'ورقة', en: 'Paper', glyph: '✋' },
-  { id: 'scissors', ar: 'مقص', en: 'Scissors', glyph: '✌️' },
+const RPS_META: { id: RpsMove; ar: string; en: string }[] = [
+  { id: 'rock', ar: 'طوبة', en: 'Rock' },
+  { id: 'paper', ar: 'ورقة', en: 'Paper' },
+  { id: 'scissors', ar: 'مقص', en: 'Scissors' },
 ];
 
-export function GamesModule({ lang = 'ar', soundEnabled = true, onWinGame }: GamesModuleProps) {
+function RpsHandIllustration({
+  move,
+  animated = false,
+  sizeClass = 'w-24 h-24 sm:w-28 sm:h-28',
+}: {
+  move: RpsMove;
+  animated?: boolean;
+  sizeClass?: string;
+}) {
+  if (move === 'rock') {
+    return (
+      <svg
+        viewBox="0 0 120 120"
+        className={sizeClass}
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+      >
+        {animated && (
+          <circle
+            cx="60"
+            cy="58"
+            r="46"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeDasharray="6 6"
+            className="animate-rps-rock-ring opacity-60"
+          />
+        )}
+        {/* Wrist */}
+        <rect
+          x="38"
+          y="82"
+          width="42"
+          height="22"
+          rx="10"
+          className="fill-zinc-200 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+        {/* Main Fist Palm */}
+        <rect
+          x="26"
+          y="36"
+          width="66"
+          height="54"
+          rx="22"
+          className="fill-white dark:fill-zinc-900 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+        {/* 4 Curled Fingers */}
+        <rect
+          x="26"
+          y="28"
+          width="17"
+          height="26"
+          rx="8.5"
+          className="fill-zinc-100 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+        <rect
+          x="42"
+          y="24"
+          width="17"
+          height="29"
+          rx="8.5"
+          className="fill-zinc-100 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+        <rect
+          x="58"
+          y="26"
+          width="17"
+          height="27"
+          rx="8.5"
+          className="fill-zinc-100 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+        <rect
+          x="74"
+          y="32"
+          width="16"
+          height="23"
+          rx="8"
+          className="fill-zinc-100 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+        {/* Thumb tucked across front */}
+        <rect
+          x="35"
+          y="49"
+          width="42"
+          height="16"
+          rx="8"
+          className="fill-white dark:fill-zinc-900 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+      </svg>
+    );
+  }
+
+  if (move === 'paper') {
+    return (
+      <svg
+        viewBox="0 0 120 120"
+        className={`${sizeClass} ${animated ? 'animate-rps-paper-float' : ''}`}
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+      >
+        {/* Wrist */}
+        <rect
+          x="40"
+          y="86"
+          width="38"
+          height="22"
+          rx="10"
+          className="fill-zinc-200 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+        {/* Four Extended Fingers */}
+        <rect
+          x="29"
+          y="22"
+          width="14"
+          height="46"
+          rx="7"
+          className="fill-zinc-100 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+        <rect
+          x="45"
+          y="14"
+          width="14"
+          height="52"
+          rx="7"
+          className="fill-zinc-100 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+        <rect
+          x="61"
+          y="17"
+          width="14"
+          height="49"
+          rx="7"
+          className="fill-zinc-100 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+        <rect
+          x="77"
+          y="27"
+          width="13"
+          height="42"
+          rx="6.5"
+          className="fill-zinc-100 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+        {/* Thumb */}
+        <rect
+          x="16"
+          y="50"
+          width="24"
+          height="14"
+          rx="7"
+          transform="rotate(-24 16 50)"
+          className="fill-zinc-100 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+        {/* Palm */}
+        <rect
+          x="29"
+          y="48"
+          width="61"
+          height="46"
+          rx="20"
+          className="fill-white dark:fill-zinc-900 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+        {/* Palm Line */}
+        <path
+          d="M42 68C51 64 66 65 76 72"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          className="stroke-zinc-400 dark:stroke-zinc-500 opacity-70"
+        />
+      </svg>
+    );
+  }
+
+  // Scissors Pose with Scissor-Snipping Finger Animation
+  return (
+    <svg
+      viewBox="0 0 120 120"
+      className={sizeClass}
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      {/* Wrist */}
+      <rect
+        x="40"
+        y="86"
+        width="38"
+        height="22"
+        rx="10"
+        className="fill-zinc-200 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+        strokeWidth="3.5"
+      />
+      {/* Left Blade Finger (Index) */}
+      <g className={animated ? 'animate-rps-scissor-top' : ''}>
+        <rect
+          x="39"
+          y="16"
+          width="15"
+          height="48"
+          rx="7.5"
+          transform="rotate(-14 46 58)"
+          className="fill-zinc-100 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+      </g>
+      {/* Right Blade Finger (Middle) */}
+      <g className={animated ? 'animate-rps-scissor-bottom' : ''}>
+        <rect
+          x="61"
+          y="16"
+          width="15"
+          height="48"
+          rx="7.5"
+          transform="rotate(14 68 58)"
+          className="fill-zinc-100 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+          strokeWidth="3.5"
+        />
+      </g>
+      {/* Palm */}
+      <rect
+        x="30"
+        y="48"
+        width="60"
+        height="45"
+        rx="20"
+        className="fill-white dark:fill-zinc-900 stroke-zinc-900 dark:stroke-white"
+        strokeWidth="3.5"
+      />
+      {/* Tucked Ring & Pinky */}
+      <rect
+        x="58"
+        y="50"
+        width="15"
+        height="22"
+        rx="7.5"
+        className="fill-zinc-100 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+        strokeWidth="3.5"
+      />
+      <rect
+        x="73"
+        y="53"
+        width="14"
+        height="20"
+        rx="7"
+        className="fill-zinc-100 dark:fill-zinc-800 stroke-zinc-900 dark:stroke-white"
+        strokeWidth="3.5"
+      />
+      {/* Thumb across */}
+      <rect
+        x="33"
+        y="58"
+        width="32"
+        height="15"
+        rx="7.5"
+        className="fill-white dark:fill-zinc-900 stroke-zinc-900 dark:stroke-white"
+        strokeWidth="3.5"
+      />
+    </svg>
+  );
+}
+
+export function GamesModule({
+  lang = 'ar',
+  soundEnabled = true,
+  gameReward = GAME_WIN_REWARD,
+  tierMultiplier = 1,
+  onWinGame,
+}: GamesModuleProps) {
   const isEn = lang === 'en';
-  const [activeGame, setActiveGame] = useState<'xo' | 'rps'>('xo');
+  const [activeGame, setActiveGame] = useState<'xo' | 'rps' | 'stickman'>('rps');
 
   const [board, setBoard] = useState<CellValue[]>(Array(9).fill(null));
   const [isComputerTurn, setIsComputerTurn] = useState(false);
   const [xoStats, setXoStats] = useState({ wins: 0, draws: 0, losses: 0 });
   const xoResult = checkXoWinner(board);
 
+  const [rpsPhase, setRpsPhase] = useState<RpsPhase>('idle');
+  const [rpsBeat, setRpsBeat] = useState<1 | 2 | 3>(1);
+  const [rpsRoundKey, setRpsRoundKey] = useState(0);
   const [rpsLastRound, setRpsLastRound] = useState<{
     player: RpsMove;
     computer: RpsMove;
     outcome: 'win' | 'lose' | 'draw';
   } | null>(null);
   const [rpsStats, setRpsStats] = useState({ wins: 0, draws: 0, losses: 0 });
+  const [rpsStreak, setRpsStreak] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isPortraitViewport, setIsPortraitViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
+  );
+  const containerRef = useRef<HTMLElement | null>(null);
+  const nativeFsActiveRef = useRef(false);
+  const rpsTimersRef = useRef<number[]>([]);
+
+  const clearRpsTimers = () => {
+    for (const id of rpsTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    rpsTimersRef.current = [];
+  };
+
+  const lockLandscapeOrientation = useCallback(() => {
+    try {
+      const orientationApi = window.screen?.orientation as
+        | (ScreenOrientation & { lock?: (mode: string) => Promise<void> })
+        | undefined;
+      if (orientationApi && typeof orientationApi.lock === 'function') {
+        void orientationApi.lock('landscape').catch(() => undefined);
+      }
+    } catch {
+      // Fallback CSS landscape rotation handles browsers/webviews where lock is unsupported
+    }
+  }, []);
+
+  const unlockOrientation = useCallback(() => {
+    try {
+      const orientationApi = window.screen?.orientation as
+        | (ScreenOrientation & { unlock?: () => void })
+        | undefined;
+      if (orientationApi && typeof orientationApi.unlock === 'function') {
+        orientationApi.unlock();
+      }
+    } catch {
+      // Ignore unlock errors
+    }
+  }, []);
+
+  const exitFullscreenMode = useCallback(() => {
+    setIsFullscreen(false);
+    unlockOrientation();
+    try {
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        nativeFsActiveRef.current = false;
+        void document.exitFullscreen?.().catch(() => undefined);
+      }
+    } catch {
+      // Ignore if Fullscreen API is unavailable
+    }
+  }, [unlockOrientation]);
+
+  const toggleFullscreen = () => {
+    playSoundEffect('tap', soundEnabled);
+
+    if (isFullscreen) {
+      exitFullscreenMode();
+      return;
+    }
+
+    setIsFullscreen(true);
+    try {
+      const el = containerRef.current;
+      if (el && typeof el.requestFullscreen === 'function') {
+        void el
+          .requestFullscreen()
+          .then(() => {
+            nativeFsActiveRef.current = true;
+            if (activeGame === 'stickman') {
+              lockLandscapeOrientation();
+            }
+          })
+          .catch(() => {
+            nativeFsActiveRef.current = false;
+          });
+      }
+    } catch {
+      nativeFsActiveRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    const updateViewportOrientation = () => {
+      setIsPortraitViewport(window.innerHeight > window.innerWidth);
+    };
+    updateViewportOrientation();
+    window.addEventListener('resize', updateViewportOrientation);
+    window.addEventListener('orientationchange', updateViewportOrientation);
+    return () => {
+      window.removeEventListener('resize', updateViewportOrientation);
+      window.removeEventListener('orientationchange', updateViewportOrientation);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isFullscreen && activeGame === 'stickman') {
+      lockLandscapeOrientation();
+    } else {
+      unlockOrientation();
+    }
+  }, [isFullscreen, activeGame, lockLandscapeOrientation, unlockOrientation]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      if (document.fullscreenElement === containerRef.current) {
+        nativeFsActiveRef.current = true;
+        setIsFullscreen(true);
+      } else if (nativeFsActiveRef.current && !document.fullscreenElement) {
+        nativeFsActiveRef.current = false;
+        setIsFullscreen(false);
+        unlockOrientation();
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    };
+  }, [unlockOrientation]);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        exitFullscreenMode();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isFullscreen, exitFullscreenMode]);
+
+  useEffect(() => {
+    return () => {
+      clearRpsTimers();
+      unlockOrientation();
+      try {
+        if (typeof document !== 'undefined' && document.fullscreenElement === containerRef.current) {
+          void document.exitFullscreen?.().catch(() => undefined);
+        }
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+  }, [unlockOrientation]);
 
   useEffect(() => {
     if (!isComputerTurn || xoResult.winner !== null) return;
@@ -132,6 +576,9 @@ export function GamesModule({ lang = 'ar', soundEnabled = true, onWinGame }: Gam
   };
 
   const handlePlayRps = (playerMove: RpsMove) => {
+    if (rpsPhase === 'shaking') return;
+    clearRpsTimers();
+
     const moves: RpsMove[] = ['rock', 'paper', 'scissors'];
     const computerMove = moves[Math.floor(Math.random() * moves.length)];
 
@@ -144,17 +591,40 @@ export function GamesModule({ lang = 'ar', soundEnabled = true, onWinGame }: Gam
       outcome = playerWins ? 'win' : 'lose';
     }
 
-    setRpsLastRound({ player: playerMove, computer: computerMove, outcome });
-    if (outcome === 'win') {
-      setRpsStats((s) => ({ ...s, wins: s.wins + 1 }));
-      onWinGame(isEn ? 'Rock Paper Scissors' : 'لعبة حجرة ورق مقص');
-    } else if (outcome === 'lose') {
-      playSoundEffect('penalty', soundEnabled);
-      setRpsStats((s) => ({ ...s, losses: s.losses + 1 }));
-    } else {
+    setRpsRoundKey((k) => k + 1);
+    setRpsPhase('shaking');
+    setRpsBeat(1);
+    playSoundEffect('tap', soundEnabled);
+
+    const t1 = window.setTimeout(() => {
+      setRpsBeat(2);
       playSoundEffect('tap', soundEnabled);
-      setRpsStats((s) => ({ ...s, draws: s.draws + 1 }));
-    }
+    }, 280);
+
+    const t2 = window.setTimeout(() => {
+      setRpsBeat(3);
+      playSoundEffect('tap', soundEnabled);
+    }, 560);
+
+    const t3 = window.setTimeout(() => {
+      setRpsLastRound({ player: playerMove, computer: computerMove, outcome });
+      setRpsPhase('revealed');
+
+      if (outcome === 'win') {
+        setRpsStats((s) => ({ ...s, wins: s.wins + 1 }));
+        setRpsStreak((st) => st + 1);
+        onWinGame(isEn ? 'Rock Paper Scissors' : 'لعبة طوبة ورقة مقص');
+      } else if (outcome === 'lose') {
+        playSoundEffect('penalty', soundEnabled);
+        setRpsStats((s) => ({ ...s, losses: s.losses + 1 }));
+        setRpsStreak(0);
+      } else {
+        playSoundEffect('tap', soundEnabled);
+        setRpsStats((s) => ({ ...s, draws: s.draws + 1 }));
+      }
+    }, 860);
+
+    rpsTimersRef.current = [t1, t2, t3];
   };
 
   const getRpsLabel = (move: RpsMove) => {
@@ -162,63 +632,151 @@ export function GamesModule({ lang = 'ar', soundEnabled = true, onWinGame }: Gam
     return found ? (isEn ? found.en : found.ar) : move;
   };
 
+  const getBeatLabel = () => {
+    if (isEn) {
+      return rpsBeat === 1 ? 'Rock...' : rpsBeat === 2 ? 'Paper...' : 'Scissors!';
+    }
+    return rpsBeat === 1 ? 'طوبة...' : rpsBeat === 2 ? 'ورقة...' : 'مقص!';
+  };
+
+  const isStickmanFullscreen = isFullscreen && activeGame === 'stickman';
+  const isStickmanLandscapeRotated = isStickmanFullscreen && isPortraitViewport;
+
   return (
-    <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <h2 className="text-lg sm:text-xl font-bold text-zinc-950 dark:text-white">
-            {isEn ? 'Mini-Games' : 'الألعاب المصغّرة'}
-          </h2>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            {isEn ? (
-              <>
-                Play against the CPU and win{' '}
-                <span className="font-mono-num text-zinc-950 dark:text-white font-semibold">
-                  +{GAME_WIN_REWARD} U
-                </span>{' '}
-                every victory
-              </>
-            ) : (
-              <>
-                نافس الحاسوب واربح{' '}
-                <span className="font-mono-num text-zinc-950 dark:text-white font-semibold">
-                  +{GAME_WIN_REWARD} U
-                </span>{' '}
-                عند كل فوز
-              </>
-            )}
-          </p>
-        </div>
+    <section
+      ref={containerRef}
+      className={
+        isStickmanLandscapeRotated
+          ? 'fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rotate-90 w-[100dvh] h-[100dvw] z-50 bg-[#fafafa] dark:bg-[#0f0f10] overflow-hidden flex flex-col'
+          : isStickmanFullscreen
+          ? 'fixed inset-0 w-screen h-[100dvh] z-50 bg-[#fafafa] dark:bg-[#0f0f10] overflow-hidden flex flex-col'
+          : isFullscreen
+          ? 'fixed inset-0 z-50 bg-zinc-50 dark:bg-[#0b0b0b] p-4 sm:p-8 overflow-y-auto flex flex-col justify-between gap-6 transition-colors'
+          : 'bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors'
+      }
+    >
+      <div
+        className={
+          isStickmanFullscreen
+            ? 'w-full h-full flex-1 flex flex-col min-h-0'
+            : isFullscreen
+            ? 'w-full max-w-4xl mx-auto flex-1 flex flex-col justify-between gap-6'
+            : 'space-y-5'
+        }
+      >
+        {!isStickmanFullscreen && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg sm:text-xl font-bold text-zinc-950 dark:text-white">
+                {isEn ? 'Mini-Games' : 'الألعاب المصغّرة'}
+              </h2>
+              {tierMultiplier > 1 && (
+                <span
+                  dir="ltr"
+                  className="font-mono-num text-[11px] font-bold px-2 py-0.5 rounded-md bg-zinc-200 dark:bg-[#1e1e1e] text-zinc-950 dark:text-white"
+                >
+                  ×{tierMultiplier}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              {isEn ? (
+                <>
+                  Play against the CPU and win{' '}
+                  <span className="font-mono-num text-zinc-950 dark:text-white font-semibold">
+                    +{gameReward} U
+                  </span>{' '}
+                  every victory (base {GAME_WIN_REWARD} U, doubles per tier)
+                </>
+              ) : (
+                <>
+                  نافس الحاسوب واربح{' '}
+                  <span className="font-mono-num text-zinc-950 dark:text-white font-semibold">
+                    +{gameReward} U
+                  </span>{' '}
+                  عند كل فوز (تبدأ من {GAME_WIN_REWARD} U وتتضاعف مع الشريط)
+                </>
+              )}
+            </p>
+          </div>
 
-        {/* Game Switcher */}
-        <div className="flex items-center gap-1 p-1 bg-zinc-200/80 dark:bg-[#171717] rounded-xl border border-zinc-200 dark:border-[#262626]">
-          <button
-            type="button"
-            onClick={() => setActiveGame('xo')}
-            className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
-              activeGame === 'xo'
-                ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
-                : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
-            }`}
-          >
-            {isEn ? 'Tic-Tac-Toe (XO)' : 'إكس أو (XO)'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveGame('rps')}
-            className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
-              activeGame === 'rps'
-                ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
-                : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
-            }`}
-          >
-            {isEn ? 'Rock Paper Scissors' : 'حجرة ورق مقص'}
-          </button>
-        </div>
-      </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Game Switcher */}
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-zinc-200/80 dark:bg-[#171717] rounded-xl border border-zinc-200 dark:border-[#262626]">
+              <button
+                type="button"
+                onClick={() => setActiveGame('rps')}
+                className={`min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                  activeGame === 'rps'
+                    ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
+                    : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+                }`}
+              >
+                {isEn ? 'Rock Paper Scissors' : 'طوبة ورقة مقص'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveGame('xo')}
+                className={`min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                  activeGame === 'xo'
+                    ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
+                    : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+                }`}
+              >
+                {isEn ? 'Tic-Tac-Toe (XO)' : 'إكس أو (XO)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveGame('stickman')}
+                className={`min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                  activeGame === 'stickman'
+                    ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
+                    : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+                }`}
+              >
+                {isEn ? 'Fight Stickman' : 'قتال ستيك مان'}
+              </button>
+            </div>
 
-      {activeGame === 'xo' ? (
-        <div className="space-y-5">
+            {/* Fullscreen Toggle */}
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-bold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+                isFullscreen
+                  ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                  : 'bg-white dark:bg-[#171717] text-zinc-900 dark:text-white border-zinc-200 dark:border-[#262626] hover:border-zinc-950 dark:hover:border-white/60'
+              }`}
+              aria-pressed={isFullscreen}
+              aria-label={
+                isFullscreen
+                  ? isEn
+                    ? 'Exit fullscreen'
+                    : 'إنهاء ملء الشاشة'
+                  : isEn
+                  ? 'Fullscreen'
+                  : 'ملء الشاشة'
+              }
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 className="w-4 h-4" />
+                  <span>{isEn ? 'Exit Fullscreen' : 'خروج من ملء الشاشة'}</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-4 h-4" />
+                  <span>{isEn ? 'Fullscreen' : 'ملء الشاشة'}</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+        )}
+
+      {activeGame === 'xo' && (
+        <div className={isFullscreen ? 'flex-1 flex flex-col justify-center space-y-6' : 'space-y-5'}>
           {/* Status + Score */}
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white dark:bg-[#131313] border border-zinc-200 dark:border-[#242424]">
             <div className="text-sm font-bold text-zinc-950 dark:text-white">
@@ -227,8 +785,8 @@ export function GamesModule({ lang = 'ar', soundEnabled = true, onWinGame }: Gam
                   <Trophy className="w-4 h-4" />
                   <span>
                     {isEn
-                      ? `You won! +${GAME_WIN_REWARD} U added`
-                      : `فزت! تم إضافة +${GAME_WIN_REWARD} U`}
+                      ? `You won! +${gameReward} U added`
+                      : `فزت! تم إضافة +${gameReward} U`}
                   </span>
                 </span>
               ) : xoResult.winner === 'O' ? (
@@ -256,7 +814,12 @@ export function GamesModule({ lang = 'ar', soundEnabled = true, onWinGame }: Gam
           </div>
 
           {/* 3x3 Board */}
-          <div dir="ltr" className="grid grid-cols-3 gap-2.5 max-w-[280px] mx-auto">
+          <div
+            dir="ltr"
+            className={`grid grid-cols-3 mx-auto w-full ${
+              isFullscreen ? 'gap-3.5 max-w-[340px] sm:max-w-[390px]' : 'gap-2.5 max-w-[280px]'
+            }`}
+          >
             {board.map((cell, idx) => {
               const isWinCell = xoResult.line.includes(idx);
               return (
@@ -265,7 +828,9 @@ export function GamesModule({ lang = 'ar', soundEnabled = true, onWinGame }: Gam
                   type="button"
                   onClick={() => handleXoCellClick(idx)}
                   disabled={cell !== null || xoResult.winner !== null || isComputerTurn}
-                  className={`aspect-square rounded-xl border text-3xl font-mono-num font-bold flex items-center justify-center transition-all cursor-pointer disabled:cursor-default ${
+                  className={`aspect-square rounded-xl border font-mono-num font-bold flex items-center justify-center transition-all cursor-pointer disabled:cursor-default ${
+                    isFullscreen ? 'text-4xl sm:text-5xl' : 'text-3xl'
+                  } ${
                     isWinCell
                       ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
                       : cell === 'X'
@@ -293,13 +858,27 @@ export function GamesModule({ lang = 'ar', soundEnabled = true, onWinGame }: Gam
             </button>
           </div>
         </div>
-      ) : (
-        <div className="space-y-5">
-          {/* RPS Score */}
+      )}
+
+      {activeGame === 'rps' && (
+        <div className={isFullscreen ? 'flex-1 flex flex-col justify-center space-y-6' : 'space-y-5'}>
+          {/* RPS Score + Win Streak */}
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white dark:bg-[#131313] border border-zinc-200 dark:border-[#242424]">
-            <span className="text-xs sm:text-sm font-semibold text-zinc-700 dark:text-zinc-300">
-              {isEn ? 'Choose your move to challenge CPU' : 'اختر حركتك لمواجهة الحاسوب فوراً'}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs sm:text-sm font-semibold text-zinc-700 dark:text-zinc-300">
+                {rpsPhase === 'shaking'
+                  ? getBeatLabel()
+                  : isEn
+                  ? 'Pick Rock, Paper, or Scissors to duel'
+                  : 'اختر حركتك وشاهد اليدين تتنافسان'}
+              </span>
+              {rpsStreak >= 2 && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-bold font-mono-num">
+                  <Flame className="w-3 h-3" />
+                  {rpsStreak}x
+                </span>
+              )}
+            </div>
             <span className="text-xs text-zinc-500 dark:text-zinc-400 font-mono-num">
               {isEn
                 ? `W ${rpsStats.wins} · D ${rpsStats.draws} · L ${rpsStats.losses}`
@@ -307,64 +886,223 @@ export function GamesModule({ lang = 'ar', soundEnabled = true, onWinGame }: Gam
             </span>
           </div>
 
-          {/* Choice Buttons */}
-          <div className="grid grid-cols-3 gap-3 max-w-md mx-auto">
-            {RPS_META.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handlePlayRps(item.id)}
-                className="min-h-[96px] p-4 rounded-xl bg-white hover:bg-zinc-100 dark:bg-[#141414] dark:hover:bg-[#1e1e1e] border border-zinc-200 dark:border-[#282828] hover:border-zinc-950 dark:hover:border-white/70 active:scale-[0.97] transition-all flex flex-col items-center justify-center gap-2 cursor-pointer"
-              >
-                <span className="text-3xl leading-none" aria-hidden="true">
-                  {item.glyph}
+          {/* Animated Hands Duel Arena */}
+          <div
+            dir="ltr"
+            className={`rounded-2xl bg-white dark:bg-[#111111] border border-zinc-200 dark:border-[#262626] bg-dotted-grid overflow-hidden ${
+              isFullscreen ? 'p-6 sm:p-10' : 'p-5 sm:p-7'
+            }`}
+          >
+            <div className="grid grid-cols-3 items-center gap-2 sm:gap-4 max-w-2xl mx-auto">
+              {/* Player Hand (Left) */}
+              <div className="flex flex-col items-center gap-2.5">
+                <span className="text-xs font-bold text-zinc-500 dark:text-zinc-400">
+                  {isEn ? 'You' : 'أنت'}
                 </span>
-                <span className="text-xs sm:text-sm font-bold text-zinc-950 dark:text-white">
-                  {isEn ? item.en : item.ar}
+                <div
+                  key={`p-${rpsRoundKey}-${rpsPhase}`}
+                  className={`p-3 rounded-2xl border transition-colors ${
+                    rpsPhase === 'revealed' && rpsLastRound?.outcome === 'win'
+                      ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : rpsPhase === 'revealed' && rpsLastRound?.outcome === 'lose'
+                      ? 'border-zinc-200 dark:border-[#262626] opacity-70 text-zinc-600 dark:text-zinc-400'
+                      : 'border-zinc-200 dark:border-[#262626] bg-zinc-50/70 dark:bg-[#171717] text-zinc-950 dark:text-white'
+                  }`}
+                >
+                  <div
+                    className={
+                      rpsPhase === 'shaking'
+                        ? 'animate-rps-shake-left'
+                        : rpsPhase === 'revealed'
+                        ? 'animate-rps-reveal'
+                        : ''
+                    }
+                  >
+                    <RpsHandIllustration
+                      move={
+                        rpsPhase === 'revealed' && rpsLastRound
+                          ? rpsLastRound.player
+                          : 'rock'
+                      }
+                      animated={rpsPhase === 'revealed'}
+                      sizeClass={
+                        isFullscreen
+                          ? 'w-28 h-28 sm:w-36 sm:h-36'
+                          : 'w-24 h-24 sm:w-28 sm:h-28'
+                      }
+                    />
+                  </div>
+                </div>
+                <span className="text-xs font-bold text-zinc-950 dark:text-white min-h-[18px]">
+                  {rpsPhase === 'revealed' && rpsLastRound
+                    ? getRpsLabel(rpsLastRound.player)
+                    : rpsPhase === 'shaking'
+                    ? '...'
+                    : isEn
+                    ? 'Ready'
+                    : 'مستعد'}
                 </span>
-              </button>
-            ))}
-          </div>
-
-          {/* Last Round Result */}
-          {rpsLastRound ? (
-            <div className="p-4 rounded-xl bg-white dark:bg-[#121212] border border-zinc-200 dark:border-[#262626] flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-start">
-              <div className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-300">
-                {isEn ? 'You picked: ' : 'اختيارك: '}
-                <strong className="text-zinc-950 dark:text-white">
-                  {getRpsLabel(rpsLastRound.player)}
-                </strong>{' '}
-                · {isEn ? 'CPU picked: ' : 'اختيار الحاسوب: '}
-                <strong className="text-zinc-950 dark:text-white">
-                  {getRpsLabel(rpsLastRound.computer)}
-                </strong>
               </div>
 
-              <div className="text-sm font-bold shrink-0">
-                {rpsLastRound.outcome === 'win' ? (
-                  <span className="text-emerald-600 dark:text-emerald-400">
-                    {isEn ? `You Won! +${GAME_WIN_REWARD} U` : `فزت! +${GAME_WIN_REWARD} U`}
-                  </span>
-                ) : rpsLastRound.outcome === 'lose' ? (
-                  <span className="text-red-600 dark:text-red-400">
-                    {isEn ? 'You Lost' : 'خسرت الجولة'}
-                  </span>
+              {/* Center Versus / Outcome Callout */}
+              <div className="flex flex-col items-center justify-center text-center gap-2 px-1">
+                {rpsPhase === 'shaking' ? (
+                  <div className="space-y-1.5">
+                    <span className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-zinc-950 text-white dark:bg-white dark:text-black font-mono-num text-xl font-extrabold animate-pulse">
+                      {rpsBeat}
+                    </span>
+                    <p className="text-xs sm:text-sm font-extrabold text-zinc-950 dark:text-white">
+                      {getBeatLabel()}
+                    </p>
+                  </div>
+                ) : rpsPhase === 'revealed' && rpsLastRound ? (
+                  <div className="space-y-1.5">
+                    {rpsLastRound.outcome === 'win' ? (
+                      <>
+                        <div className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                          <Trophy className="w-5 h-5" />
+                        </div>
+                        <p className="text-sm sm:text-base font-extrabold text-emerald-600 dark:text-emerald-400">
+                          {isEn ? 'You Won!' : 'فزت!'}
+                        </p>
+                        <p className="text-xs font-mono-num font-bold text-emerald-700 dark:text-emerald-300">
+                          +{gameReward} U
+                        </p>
+                      </>
+                    ) : rpsLastRound.outcome === 'lose' ? (
+                      <>
+                        <div className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-red-500/15 text-red-600 dark:text-red-400 font-extrabold text-sm">
+                          CPU
+                        </div>
+                        <p className="text-sm sm:text-base font-extrabold text-red-600 dark:text-red-400">
+                          {isEn ? 'You Lost' : 'خسرت'}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <div className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-zinc-200 dark:bg-[#222222] text-zinc-700 dark:text-zinc-200">
+                          <Sparkles className="w-5 h-5" />
+                        </div>
+                        <p className="text-sm sm:text-base font-extrabold text-zinc-700 dark:text-zinc-200">
+                          {isEn ? 'Draw' : 'تعادل'}
+                        </p>
+                      </>
+                    )}
+                  </div>
                 ) : (
-                  <span className="text-zinc-600 dark:text-zinc-300">
-                    {isEn ? 'Draw' : 'تعادل'}
-                  </span>
+                  <div className="space-y-1">
+                    <span className="text-lg sm:text-2xl font-mono-num font-extrabold text-zinc-400 dark:text-zinc-500">
+                      VS
+                    </span>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {isEn ? 'Choose below' : 'اختر بالأسفل'}
+                    </p>
+                  </div>
                 )}
               </div>
+
+              {/* CPU Hand (Right, Mirrored) */}
+              <div className="flex flex-col items-center gap-2.5">
+                <span className="text-xs font-bold text-zinc-500 dark:text-zinc-400">
+                  {isEn ? 'CPU' : 'الحاسوب'}
+                </span>
+                <div
+                  key={`c-${rpsRoundKey}-${rpsPhase}`}
+                  className={`p-3 rounded-2xl border transition-colors ${
+                    rpsPhase === 'revealed' && rpsLastRound?.outcome === 'lose'
+                      ? 'border-red-500/60 bg-red-500/10 text-red-700 dark:text-red-300'
+                      : rpsPhase === 'revealed' && rpsLastRound?.outcome === 'win'
+                      ? 'border-zinc-200 dark:border-[#262626] opacity-70 text-zinc-600 dark:text-zinc-400'
+                      : 'border-zinc-200 dark:border-[#262626] bg-zinc-50/70 dark:bg-[#171717] text-zinc-950 dark:text-white'
+                  }`}
+                >
+                  <div
+                    className={
+                      rpsPhase === 'shaking'
+                        ? 'animate-rps-shake-right'
+                        : rpsPhase === 'revealed'
+                        ? 'animate-rps-reveal-mirror'
+                        : '-scale-x-100'
+                    }
+                  >
+                    <RpsHandIllustration
+                      move={
+                        rpsPhase === 'revealed' && rpsLastRound
+                          ? rpsLastRound.computer
+                          : 'rock'
+                      }
+                      animated={rpsPhase === 'revealed'}
+                      sizeClass={
+                        isFullscreen
+                          ? 'w-28 h-28 sm:w-36 sm:h-36'
+                          : 'w-24 h-24 sm:w-28 sm:h-28'
+                      }
+                    />
+                  </div>
+                </div>
+                <span className="text-xs font-bold text-zinc-950 dark:text-white min-h-[18px]">
+                  {rpsPhase === 'revealed' && rpsLastRound
+                    ? getRpsLabel(rpsLastRound.computer)
+                    : rpsPhase === 'shaking'
+                    ? '...'
+                    : isEn
+                    ? 'Ready'
+                    : 'مستعد'}
+                </span>
+              </div>
             </div>
-          ) : (
-            <p className="text-center text-xs text-zinc-500">
-              {isEn
-                ? 'Tap Rock, Paper, or Scissors to start'
-                : 'اضغط على حجرة أو ورقة أو مقص لبدء اللعب'}
-            </p>
-          )}
+          </div>
+
+          {/* Choice Buttons with Animated Hand Icons */}
+          <div className={`grid grid-cols-3 gap-3 mx-auto w-full ${isFullscreen ? 'max-w-xl' : 'max-w-lg'}`}>
+            {RPS_META.map((item) => {
+              const isSelected =
+                rpsPhase === 'revealed' && rpsLastRound?.player === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={rpsPhase === 'shaking'}
+                  onClick={() => handlePlayRps(item.id)}
+                  className={`group p-3.5 rounded-xl border transition-all flex flex-col items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed active:scale-[0.97] ${
+                    isFullscreen ? 'min-h-[124px] sm:min-h-[136px]' : 'min-h-[112px]'
+                  } ${
+                    isSelected
+                      ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                      : 'bg-white hover:bg-zinc-100 dark:bg-[#141414] dark:hover:bg-[#1e1e1e] border-zinc-200 dark:border-[#282828] hover:border-zinc-950 dark:hover:border-white/70 text-zinc-950 dark:text-white'
+                  }`}
+                >
+                  <div className="transition-transform duration-200 group-hover:-translate-y-1 group-hover:scale-105">
+                    <RpsHandIllustration
+                      move={item.id}
+                      sizeClass={
+                        isFullscreen
+                          ? 'w-14 h-14 sm:w-16 sm:h-16'
+                          : 'w-12 h-12 sm:w-14 sm:h-14'
+                      }
+                    />
+                  </div>
+                  <span className="text-xs sm:text-sm font-bold">
+                    {isEn ? item.en : item.ar}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
+
+      {activeGame === 'stickman' && (
+        <StickmanFightGame
+          lang={lang}
+          soundEnabled={soundEnabled}
+          gameReward={gameReward}
+          isFullscreen={isFullscreen}
+          onExitFullscreen={exitFullscreenMode}
+          onWinGame={onWinGame}
+        />
+      )}
+      </div>
     </section>
   );
 }

@@ -4,6 +4,7 @@ import { AboutProjectFooter } from './AboutProjectCard';
 import { AppDownloadNotice } from './AppDownloadNotice';
 import { BrandMark } from './BrandMark';
 import { Coin3D } from './Coin3D';
+import { UserAvatar } from './UserAvatar';
 import { formatU } from '../storage';
 import { AppLanguage, AppTheme, UserAccount } from '../types';
 
@@ -318,6 +319,12 @@ export function AuthGate({
                       onClick={() => onQuickSwitch(u.id)}
                       className="min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626] hover:border-zinc-950 dark:hover:border-white/50 text-xs text-zinc-800 dark:text-zinc-200 flex items-center gap-2 transition-colors cursor-pointer"
                     >
+                      <UserAvatar
+                        avatar={u.avatar}
+                        face={u.cosmetics?.equippedFace}
+                        name={u.name}
+                        size="xs"
+                      />
                       <span className="font-semibold">{u.name}</span>
                       <span className="text-zinc-400 dark:text-zinc-500">·</span>
                       <span dir="ltr" className="font-mono-num text-zinc-500 dark:text-zinc-400">

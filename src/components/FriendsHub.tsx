@@ -30,6 +30,7 @@ import {
   MemberProfile,
 } from '../types';
 import { ProfileBadgeList } from './ProfileBadges';
+import { UserAvatar } from './UserAvatar';
 
 interface FriendsHubProps {
   currentMemberUid: string;
@@ -673,9 +674,12 @@ export function FriendsHub({
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-11 h-11 rounded-xl border border-zinc-300 dark:border-[#333333] bg-white dark:bg-[#090909] flex items-center justify-center font-mono-num text-sm font-bold shrink-0">
-                        {member.face || '·‿·'}
-                      </div>
+                      <UserAvatar
+                        avatar={member.avatar}
+                        face={member.face}
+                        name={member.name}
+                        size="md"
+                      />
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
@@ -766,9 +770,12 @@ export function FriendsHub({
               {/* Member Profile Header */}
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-14 h-14 rounded-2xl border border-zinc-300 dark:border-[#363636] bg-white dark:bg-[#121212] flex items-center justify-center font-mono-num text-lg font-bold shrink-0">
-                    {selectedMember.face || '·‿·'}
-                  </div>
+                  <UserAvatar
+                    avatar={selectedMember.avatar}
+                    face={selectedMember.face}
+                    name={selectedMember.name}
+                    size="lg"
+                  />
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3

@@ -21,7 +21,7 @@ export const PRAYER_REWARD = 25;
 export const TASK_REWARD = 25;
 export const TASKS_MILESTONE_STEP = 10;
 export const TASKS_MILESTONE_REWARD = 0.3;
-export const GAME_WIN_REWARD = 50;
+export const GAME_WIN_REWARD = 5;
 export const OATH_PENALTY = 90;
 export const TASBIH_STEP = 10;
 export const TASBIH_REWARD = 10;
@@ -231,6 +231,10 @@ export function getPrayerRewardForBalance(balance: number): number {
 
 export function getTaskRewardForBalance(balance: number): number {
   return TASK_REWARD * getTierMultiplierForBalance(balance);
+}
+
+export function getGameRewardForBalance(balance: number): number {
+  return GAME_WIN_REWARD * getTierMultiplierForBalance(balance);
 }
 
 export type SoundEffectKind =

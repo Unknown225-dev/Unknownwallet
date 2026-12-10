@@ -46,6 +46,7 @@ service cloud.firestore {
           'name',
           'username',
           'email',
+          'avatar',
           'balance',
           'tasbihTotal',
           'completedTasksTotal',
@@ -69,6 +70,7 @@ service cloud.firestore {
         && data.username.size() <= 64
         && data.username.matches('^[a-zA-Z0-9_.\\-]+$')
         && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 32000))
         && data.balance is number
         && data.balance >= 0
         && data.balance <= 1000000000
@@ -211,6 +213,7 @@ service cloud.firestore {
           'name',
           'username',
           'face',
+          'avatar',
           'titleId',
           'badges',
           'frame',
@@ -234,6 +237,7 @@ service cloud.firestore {
         && data.face is string
         && data.face.size() >= 1
         && data.face.size() <= 16
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 32000))
         && (!('titleId' in data) || (data.titleId is string && data.titleId.size() <= 64))
         && (!('badges' in data) || (data.badges is list && data.badges.size() <= 6 && (data.badges.size() == 0 || data.badges[0] is string)))
         && (!('frame' in data) || (data.frame is string && data.frame in ['none', 'dashed_white']))
@@ -465,6 +469,7 @@ service cloud.firestore {
           'name',
           'username',
           'email',
+          'avatar',
           'balance',
           'tasbihTotal',
           'completedTasksTotal',
@@ -546,6 +551,7 @@ service cloud.firestore {
           'name',
           'username',
           'face',
+          'avatar',
           'titleId',
           'badges',
           'frame',

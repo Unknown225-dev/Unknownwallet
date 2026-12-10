@@ -46,6 +46,7 @@ import { StoreCommunityHub } from './components/StoreCommunityHub';
 import { TasbihModule } from './components/TasbihModule';
 import { TasksModule } from './components/TasksModule';
 import { TransferModal, TransferPayload } from './components/TransferModal';
+import { UserAvatar } from './components/UserAvatar';
 import {
   addGroupMemberFirestore,
   addTransactionToFirestore,
@@ -96,7 +97,7 @@ import {
   DEFAULT_COMMUNITY_STATE,
   DEFAULT_PREFERENCES,
   formatU,
-  GAME_WIN_REWARD,
+  getGameRewardForBalance,
   getPrayerRewardForBalance,
   getTaskRewardForBalance,
   getTierMultiplierForBalance,
@@ -1526,23 +1527,24 @@ export default function App() {
   // Mini-Games Win Handler
   const handleWinGame = (gameName: string) => {
     if (!activeUser) return;
+    const reward = getGameRewardForBalance(activeUser.balance);
     const newTx = makeTransaction({
       title: isEn ? `Won in ${gameName}` : `فوز في ${gameName}`,
       type: 'game',
-      amount: GAME_WIN_REWARD,
+      amount: reward,
     });
     const nextUser: UserAccount = {
       ...activeUser,
       balance: activeUser.isAdmin
         ? activeUser.balance
-        : roundU(activeUser.balance + GAME_WIN_REWARD),
+        : roundU(activeUser.balance + reward),
       transactions: [newTx, ...activeUser.transactions],
     };
     updateActiveUser(() => nextUser);
     syncGoogleUser(nextUser, [newTx]);
     playSoundEffect('reward', userPrefs.soundEnabled);
     pushToast(
-      isEn ? `Victory! Added +${GAME_WIN_REWARD} U` : `مبارك الفوز! أُضيف +${GAME_WIN_REWARD} U`,
+      isEn ? `Victory! Added +${reward} U` : `مبارك الفوز! أُضيف +${reward} U`,
       'positive'
     );
   };
@@ -3284,6 +3286,24 @@ export default function App() {
     pushToast(isEn ? 'Display name updated' : 'تم تحديث الاسم بنجاح', 'positive');
   };
 
+  const handleUpdateAvatar = (avatar: string | undefined) => {
+    if (!activeUser) return;
+    const nextUser: UserAccount = { ...activeUser, avatar };
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser);
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    pushToast(
+      avatar
+        ? isEn
+          ? 'Profile picture updated'
+          : 'تم تحديث صورة البروفايل'
+        : isEn
+        ? 'Profile picture removed'
+        : 'تمت إزالة صورة البروفايل',
+      'positive'
+    );
+  };
+
   const handleUpdatePassword = (
     currentPassword: string,
     newPassword: string
@@ -3435,6 +3455,7 @@ export default function App() {
   const tierMultiplier = getTierMultiplierForBalance(activeUser.balance);
   const currentPrayerReward = getPrayerRewardForBalance(activeUser.balance);
   const currentTaskReward = getTaskRewardForBalance(activeUser.balance);
+  const currentGameReward = getGameRewardForBalance(activeUser.balance);
   const completedPrayersCount = Object.values(activeUser.prayers).filter(Boolean).length;
   const pendingTasksCount = activeUser.tasks.filter((t) => !t.completed).length;
   const pendingIncomingConditionalCount = store.conditionalTransfers.filter(
@@ -3478,6 +3499,7 @@ export default function App() {
         name: localU.name,
         username: localU.username,
         face: cosm.equippedFace,
+        avatar: localU.avatar || existingRemote?.avatar,
         titleId: cosm.equippedTitleId,
         badges: cosm.equippedBadges,
         frame: cosm.equippedFrame,
@@ -3493,6 +3515,7 @@ export default function App() {
         name: activeUser.name,
         username: activeUser.username,
         face: activeCosmetics.equippedFace,
+        avatar: activeUser.avatar,
         titleId: activeCosmetics.equippedTitleId,
         badges: activeCosmetics.equippedBadges,
         frame: activeCosmetics.equippedFrame,
@@ -3739,27 +3762,35 @@ export default function App() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
             <div className="lg:col-span-8 space-y-6">
               <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
-                  <span>{isEn ? 'Welcome,' : 'مرحباً،'}</span>
-                  <strong
-                    className={`text-zinc-950 dark:text-white ${
-                      activeCosmetics.pixelNameEnabled ? 'font-pixel tracking-wider text-base' : ''
-                    }`}
-                  >
-                    {activeUser.name}
-                  </strong>
-                  <ProfileBadgeList
-                    badgeIds={activeCosmetics.equippedBadges}
-                    accent={activeCosmetics.equippedAccent}
-                    lang={currentLang}
+                <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
+                  <UserAvatar
+                    avatar={activeUser.avatar}
+                    face={activeCosmetics.equippedFace}
+                    name={activeUser.name}
+                    size="md"
                   />
-                  <span>·</span>
-                  <span dir="ltr" className="font-mono-num">
-                    @{activeUser.username}
-                  </span>
-                  <span dir="ltr" className="font-mono-num text-zinc-700 dark:text-zinc-300">
-                    {activeCosmetics.equippedFace}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span>{isEn ? 'Welcome,' : 'مرحباً،'}</span>
+                    <strong
+                      className={`text-zinc-950 dark:text-white ${
+                        activeCosmetics.pixelNameEnabled ? 'font-pixel tracking-wider text-base' : ''
+                      }`}
+                    >
+                      {activeUser.name}
+                    </strong>
+                    <ProfileBadgeList
+                      badgeIds={activeCosmetics.equippedBadges}
+                      accent={activeCosmetics.equippedAccent}
+                      lang={currentLang}
+                    />
+                    <span>·</span>
+                    <span dir="ltr" className="font-mono-num">
+                      @{activeUser.username}
+                    </span>
+                    <span dir="ltr" className="font-mono-num text-zinc-700 dark:text-zinc-300">
+                      {activeCosmetics.equippedFace}
+                    </span>
+                  </div>
                 </div>
 
                 {equippedTitleText && (
@@ -3998,6 +4029,8 @@ export default function App() {
                 <GamesModule
                   lang={currentLang}
                   soundEnabled={userPrefs.soundEnabled}
+                  gameReward={currentGameReward}
+                  tierMultiplier={tierMultiplier}
                   onWinGame={handleWinGame}
                 />
 
@@ -4119,6 +4152,8 @@ export default function App() {
           <GamesModule
             lang={currentLang}
             soundEnabled={userPrefs.soundEnabled}
+            gameReward={currentGameReward}
+            tierMultiplier={tierMultiplier}
             onWinGame={handleWinGame}
           />
         )}
@@ -4138,7 +4173,9 @@ export default function App() {
         {activeTab === 'settings' && (
           <SettingsModule
             user={activeUser}
+            googlePhotoUrl={auth.currentUser?.photoURL || null}
             onUpdateProfile={handleUpdateProfile}
+            onUpdateAvatar={handleUpdateAvatar}
             onUpdatePassword={handleUpdatePassword}
             onUpdatePreferences={handleUpdatePreferences}
             onExportData={handleExportData}

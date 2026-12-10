@@ -1,24 +1,36 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   Check,
   Download,
   Globe,
   KeyRound,
   Moon,
+  RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Trash2,
+  Upload,
   User,
 } from 'lucide-react';
 import { AboutProjectSection } from './AboutProjectCard';
+import {
+  AVATAR_PRESETS,
+  compressImageFileToAvatar,
+  getPresetLabel,
+  UserAvatar,
+} from './UserAvatar';
 import { formatTimestampLocalized } from '../i18n';
 import { DEFAULT_PREFERENCES } from '../storage';
 import { AppLanguage, AppTheme, UserAccount, UserPreferences } from '../types';
 
 interface SettingsModuleProps {
   user: UserAccount;
+  googlePhotoUrl?: string | null;
   onUpdateProfile: (name: string) => void;
+  onUpdateAvatar: (avatar: string | undefined) => void;
   onUpdatePassword: (currentPassword: string, newPassword: string) => string | null;
   onUpdatePreferences: (prefs: UserPreferences) => void;
   onExportData: () => void;
@@ -28,7 +40,9 @@ interface SettingsModuleProps {
 
 export function SettingsModule({
   user,
+  googlePhotoUrl,
   onUpdateProfile,
+  onUpdateAvatar,
   onUpdatePassword,
   onUpdatePreferences,
   onExportData,
@@ -43,8 +57,11 @@ export function SettingsModule({
   const isGoogleUser = user.authProvider === 'google';
   const isAdminUser = Boolean(user.isAdmin);
 
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [nameInput, setNameInput] = useState(user.name);
   const [nameSaved, setNameSaved] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -57,6 +74,33 @@ export function SettingsModule({
   useEffect(() => {
     setNameInput(user.name);
   }, [user.id, user.name]);
+
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAvatarError(null);
+    setAvatarBusy(true);
+    try {
+      const compressed = await compressImageFileToAvatar(file);
+      onUpdateAvatar(compressed);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'INVALID_TYPE') {
+        setAvatarError(
+          isEn ? 'Please select a valid image file.' : 'يرجى اختيار ملف صورة صالح (JPG / PNG / WebP).'
+        );
+      } else {
+        setAvatarError(
+          isEn
+            ? 'Could not process this image. Please try another photo.'
+            : 'تعذر معالجة هذه الصورة. يرجى اختيار صورة أخرى.'
+        );
+      }
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
 
   const handleSaveName = (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,13 +153,13 @@ export function SettingsModule({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Profile & Password Column */}
         <div className="lg:col-span-6 space-y-6">
-          {/* Profile Settings */}
+          {/* Account Customization & Profile Picture */}
           <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
             <div className="flex items-center gap-2.5">
               <User className="w-5 h-5 text-zinc-950 dark:text-white" />
               <div>
                 <h2 className="text-lg font-bold text-zinc-950 dark:text-white">
-                  {isEn ? 'Account Settings' : 'إعدادات الحساب'}
+                  {isEn ? 'Account Customization & Profile' : 'تخصيص الحساب وصورة البروفايل'}
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
                   <span dir="ltr" className="font-mono-num">
@@ -124,6 +168,125 @@ export function SettingsModule({
                   · {isEn ? 'Joined ' : 'مسجل منذ '}
                   {formatTimestampLocalized(user.createdAt, lang)}
                 </p>
+              </div>
+            </div>
+
+            {/* Profile Picture Controls */}
+            <div className="p-4 rounded-xl bg-white dark:bg-[#131313] border border-zinc-200 dark:border-[#242424] space-y-4">
+              <div className="flex flex-wrap items-center gap-4">
+                <UserAvatar
+                  avatar={user.avatar}
+                  face={user.cosmetics?.equippedFace}
+                  name={user.name}
+                  size="xl"
+                />
+                <div className="flex-1 min-w-[200px] space-y-2">
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-bold text-zinc-950 dark:text-white inline-flex items-center gap-1.5">
+                      <Camera className="w-4 h-4" />
+                      <span>{isEn ? 'Profile Picture' : 'صورة البروفايل'}</span>
+                    </p>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      {isEn
+                        ? 'Upload a photo from your device or choose a ready-made avatar'
+                        : 'ارفع صورة من جهازك أو اختر أفاتار جاهز يظهر للأصدقاء والجروبات'}
+                    </p>
+                  </div>
+
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleAvatarFileChange}
+                    className="hidden"
+                  />
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={avatarBusy}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold hover:opacity-90 disabled:opacity-60 transition-opacity inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>
+                        {avatarBusy
+                          ? isEn
+                            ? 'Processing...'
+                            : 'جاري المعالجة...'
+                          : isEn
+                          ? 'Upload Photo'
+                          : 'رفع صورة'}
+                      </span>
+                    </button>
+
+                    {isGoogleUser && googlePhotoUrl && user.avatar !== googlePhotoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAvatarError(null);
+                          onUpdateAvatar(googlePhotoUrl);
+                        }}
+                        className="min-h-[38px] px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-[#1b1b1b] border border-zinc-300 dark:border-[#303030] hover:border-zinc-950 dark:hover:border-white/60 text-xs font-bold text-zinc-900 dark:text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>{isEn ? 'Use Google Photo' : 'صورة جوجل'}</span>
+                      </button>
+                    )}
+
+                    {user.avatar && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAvatarError(null);
+                          onUpdateAvatar(undefined);
+                        }}
+                        className="min-h-[38px] px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-[#1b1b1b] border border-zinc-300 dark:border-[#303030] hover:border-zinc-500 text-xs font-semibold text-zinc-700 dark:text-zinc-300 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{isEn ? 'Remove' : 'إزالة'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {avatarError && (
+                <p className="text-xs font-semibold text-red-600 dark:text-red-400" role="alert">
+                  {avatarError}
+                </p>
+              )}
+
+              {/* Ready-Made Avatars */}
+              <div className="pt-3 border-t border-zinc-200 dark:border-[#222222] space-y-2">
+                <p className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">
+                  {isEn ? 'Quick Avatar Icons:' : 'أفاتارات سريعة:'}
+                </p>
+                <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+                  {AVATAR_PRESETS.map((preset) => {
+                    const selected = user.avatar === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        title={getPresetLabel(preset, lang)}
+                        aria-label={getPresetLabel(preset, lang)}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setAvatarError(null);
+                          onUpdateAvatar(preset.id);
+                        }}
+                        className={`p-1 rounded-xl border transition-all flex flex-col items-center gap-1 cursor-pointer ${
+                          selected
+                            ? 'border-zinc-950 dark:border-white ring-2 ring-zinc-950/20 dark:ring-white/25 bg-zinc-100 dark:bg-[#1e1e1e]'
+                            : 'border-zinc-200 dark:border-[#262626] hover:border-zinc-500 bg-zinc-50 dark:bg-[#161616]'
+                        }`}
+                      >
+                        <UserAvatar avatar={preset.id} name={getPresetLabel(preset, lang)} size="sm" />
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 

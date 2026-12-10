@@ -30,6 +30,7 @@ import {
   GroupTaskRecord,
   MemberProfile,
 } from '../types';
+import { UserAvatar } from './UserAvatar';
 
 interface GroupsHubProps {
   currentMemberUid: string;
@@ -148,6 +149,14 @@ export function GroupsHub({
     () => allMembers.filter((m) => m.uid !== currentMemberUid),
     [allMembers, currentMemberUid]
   );
+
+  const memberAvatarMap = useMemo(() => {
+    const map = new Map<string, string | undefined>();
+    for (const m of allMembers) {
+      map.set(m.uid, m.avatar);
+    }
+    return map;
+  }, [allMembers]);
 
   const filteredCreateMembers = useMemo(() => {
     const q = createMemberSearch.trim().toLowerCase().replace(/^@/, '');
@@ -1255,9 +1264,12 @@ export function GroupsHub({
                           className="rounded-xl border border-zinc-200 dark:border-[#282828] bg-zinc-50/70 dark:bg-[#121212] p-3.5 flex flex-wrap items-center justify-between gap-3"
                         >
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-10 h-10 rounded-xl border border-zinc-300 dark:border-[#333333] bg-white dark:bg-[#0a0a0a] flex items-center justify-center font-mono-num text-sm font-bold shrink-0">
-                              {member.face || '·‿·'}
-                            </div>
+                            <UserAvatar
+                              avatar={memberAvatarMap.get(member.uid)}
+                              face={member.face}
+                              name={member.name}
+                              size="sm"
+                            />
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-sm font-bold text-zinc-950 dark:text-white truncate">
