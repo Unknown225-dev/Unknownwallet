@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { initializeApp } from 'firebase/app';
@@ -129,8 +129,14 @@ async function testConnection() {
 void testConnection();
 
 export const APK_AUTH_CALLBACK_PREFIX = 'com.unknown.wallet://auth-callback';
-const DEFAULT_APK_AUTH_BRIDGE_URL =
-  'https://ais-pre-vgp7flgocqg647ym7akune-1029798070126.europe-west2.run.app';
+
+interface ApkGoogleAuthPlugin {
+  startServer(): Promise<{ port: number }>;
+  consumeResult(): Promise<{ idToken: string | null; error: string | null }>;
+  stopServer(): Promise<void>;
+}
+
+const ApkGoogleAuth = registerPlugin<ApkGoogleAuthPlugin>('ApkGoogleAuth');
 
 export function isNativeApp(): boolean {
   try {
@@ -189,15 +195,22 @@ export async function signInWithGooglePopup(): Promise<FirebaseUser> {
   return result.user;
 }
 
-export async function signInWithGoogleNativeOrWeb(): Promise<FirebaseUser> {
+export async function signInWithGoogleNativeOrWeb(
+  lang: 'ar' | 'en' = 'ar'
+): Promise<FirebaseUser> {
   if (!isNativeApp()) {
     return signInWithGooglePopup();
   }
 
-  const baseBridgeUrl = String(
-    import.meta.env.VITE_APK_AUTH_BRIDGE_URL || DEFAULT_APK_AUTH_BRIDGE_URL
-  ).replace(/\/+$/, '');
-  const bridgeUrl = `${baseBridgeUrl}/?apkAuth=1`;
+  const { port } = await ApkGoogleAuth.startServer();
+  const bridgeParams = new URLSearchParams({
+    apiKey: firebaseConfig.apiKey,
+    authDomain: firebaseConfig.authDomain,
+    projectId: firebaseConfig.projectId,
+    appId: firebaseConfig.appId,
+    lang,
+  });
+  const localBridgeUrl = `http://localhost:${port}/apk-auth.html?${bridgeParams.toString()}`;
 
   return new Promise<FirebaseUser>((resolve, reject) => {
     let settled = false;
@@ -218,6 +231,7 @@ export async function signInWithGoogleNativeOrWeb(): Promise<FirebaseUser> {
         void finishedHandle.remove().catch(() => undefined);
         finishedHandle = null;
       }
+      void ApkGoogleAuth.stopServer().catch(() => undefined);
     };
 
     const fail = (err: unknown) => {
@@ -227,13 +241,12 @@ export async function signInWithGoogleNativeOrWeb(): Promise<FirebaseUser> {
       reject(err);
     };
 
-    const finishWithUrl = async (url: string) => {
-      if (settled || !url.startsWith(APK_AUTH_CALLBACK_PREFIX)) return;
+    const completeWithToken = async (idToken: string | null, errorCode: string | null) => {
+      if (settled) return;
       settled = true;
       cleanup();
       void Browser.close().catch(() => undefined);
 
-      const { idToken, errorCode } = extractAuthResultFromDeepLink(url);
       if (errorCode) {
         const authErr = new Error(errorCode) as Error & { code?: string };
         authErr.code = errorCode;
@@ -257,21 +270,31 @@ export async function signInWithGoogleNativeOrWeb(): Promise<FirebaseUser> {
     void (async () => {
       try {
         urlHandle = await CapApp.addListener('appUrlOpen', ({ url }) => {
-          void finishWithUrl(url);
+          if (settled || !url.startsWith(APK_AUTH_CALLBACK_PREFIX)) return;
+          const { idToken, errorCode } = extractAuthResultFromDeepLink(url);
+          void completeWithToken(idToken, errorCode);
         });
         finishedHandle = await Browser.addListener('browserFinished', () => {
           if (settled) return;
-          closeGraceTimer = window.setTimeout(() => {
-            if (!settled) {
-              const cancelErr = new Error('Browser closed') as Error & { code?: string };
-              cancelErr.code = 'auth/popup-closed-by-user';
-              fail(cancelErr);
+          closeGraceTimer = window.setTimeout(async () => {
+            if (settled) return;
+            try {
+              const polled = await ApkGoogleAuth.consumeResult();
+              if (polled?.idToken || polled?.error) {
+                await completeWithToken(polled.idToken, polled.error);
+                return;
+              }
+            } catch {
+              // Ignore consume errors and fall through to cancel
             }
-          }, 550);
+            const cancelErr = new Error('Browser closed') as Error & { code?: string };
+            cancelErr.code = 'auth/popup-closed-by-user';
+            fail(cancelErr);
+          }, 350);
         });
 
         await Browser.open({
-          url: bridgeUrl,
+          url: localBridgeUrl,
           presentationStyle: 'popover',
         });
       } catch (err) {

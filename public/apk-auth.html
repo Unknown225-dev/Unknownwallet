@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>unknown · Google Sign-In</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: #000;
+        color: #fff;
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      }
+      .card {
+        width: 100%;
+        max-width: 400px;
+        background: #0e0e0e;
+        border: 1px solid #262626;
+        border-radius: 20px;
+        padding: 28px 24px;
+        text-align: center;
+      }
+      .brand {
+        font-size: 20px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        margin-bottom: 12px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 19px;
+        font-weight: 800;
+      }
+      p {
+        margin: 0 0 22px;
+        font-size: 13px;
+        line-height: 1.6;
+        color: #a1a1aa;
+      }
+      .btn {
+        width: 100%;
+        min-height: 48px;
+        border: 0;
+        border-radius: 12px;
+        background: #fff;
+        color: #000;
+        font-size: 14px;
+        font-weight: 800;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        text-decoration: none;
+        padding: 12px 16px;
+      }
+      .btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .err {
+        display: none;
+        margin-bottom: 16px;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: rgba(127, 29, 29, 0.35);
+        border: 1px solid rgba(185, 28, 28, 0.6);
+        color: #fca5a5;
+        font-size: 12px;
+        font-weight: 600;
+        text-align: start;
+      }
+      .ok {
+        display: none;
+        margin-bottom: 14px;
+        color: #34d399;
+        font-size: 13px;
+        font-weight: 700;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="brand">unknown ·‿·</div>
+      <h1 id="title">تسجيل الدخول بحساب جوجل</h1>
+      <p id="subtitle">اضغط على الزر بالأسفل لاختيار حساب جوجل والعودة تلقائياً إلى التطبيق.</p>
+      <div id="err" class="err"></div>
+      <div id="ok" class="ok">تم تسجيل الدخول بنجاح! جاري العودة إلى التطبيق...</div>
+
+      <button id="loginBtn" type="button" class="btn" disabled>
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#EA4335" d="M12 5.04c1.64 0 3.11.56 4.27 1.66l3.2-3.2C17.53 1.71 14.99.6 12 .6 7.36.6 3.35 3.26 1.4 7.13l3.73 2.9C6.02 7.38 8.76 5.04 12 5.04z"/>
+          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.74-2.4 3.59l3.71 2.88c2.17-2 3.71-4.94 3.71-8.71z"/>
+          <path fill="#FBBC05" d="M5.13 14.03a7.17 7.17 0 0 1-.38-2.03c0-.71.13-1.39.38-2.03L1.4 7.07A11.39 11.39 0 0 0 .2 12c0 1.84.44 3.58 1.2 4.93l3.73-2.9z"/>
+          <path fill="#34A853" d="M12 23.4c3.24 0 5.96-1.07 7.95-2.91l-3.71-2.88c-1.08.72-2.45 1.15-4.24 1.15-3.24 0-5.98-2.19-6.96-5.13l-3.73 2.9C3.35 20.74 7.36 23.4 12 23.4z"/>
+        </svg>
+        <span id="btnText">جاري التجهيز...</span>
+      </button>
+
+      <a id="returnLink" href="#" class="btn" style="display: none; margin-top: 8px;">
+        العودة إلى تطبيق unknown
+      </a>
+    </div>
+
+    <script type="module">
+      import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js';
+      import {
+        getAuth,
+        getRedirectResult,
+        GoogleAuthProvider,
+        signInWithPopup,
+        signInWithRedirect,
+      } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js';
+
+      const params = new URLSearchParams(window.location.search);
+      const isEn = params.get('lang') === 'en';
+      if (isEn) {
+        document.documentElement.lang = 'en';
+        document.documentElement.dir = 'ltr';
+        document.getElementById('title').textContent = 'Sign in with Google';
+        document.getElementById('subtitle').textContent =
+          'Tap below to choose your Google account and return automatically to unknown.';
+        document.getElementById('ok').textContent = 'Signed in! Returning to app...';
+        document.getElementById('returnLink').textContent = 'Open unknown App';
+      }
+
+      const loginBtn = document.getElementById('loginBtn');
+      const btnText = document.getElementById('btnText');
+      const errBox = document.getElementById('err');
+      const okBox = document.getElementById('ok');
+      const returnLink = document.getElementById('returnLink');
+
+      const showError = (msg) => {
+        errBox.textContent = msg;
+        errBox.style.display = 'block';
+      };
+
+      const finishAuth = async (idToken) => {
+        if (!idToken) {
+          showError(
+            isEn
+              ? 'Could not retrieve Google token. Please try again.'
+              : 'تعذر استلام رمز جوجل. حاول مرة أخرى.'
+          );
+          loginBtn.disabled = false;
+          btnText.textContent = isEn ? 'Continue with Google' : 'متابعة بحساب جوجل';
+          return;
+        }
+
+        try {
+          await fetch('/callback?idToken=' + encodeURIComponent(idToken));
+        } catch {
+          // Deep link below still delivers idToken
+        }
+
+        const deepLink = 'com.unknown.wallet://auth-callback#idToken=' + encodeURIComponent(idToken);
+        okBox.style.display = 'block';
+        loginBtn.style.display = 'none';
+        returnLink.href = deepLink;
+        returnLink.style.display = 'inline-flex';
+        window.location.href = deepLink;
+      };
+
+      const apiKey = params.get('apiKey') || '';
+      const authDomain = params.get('authDomain') || '';
+      const projectId = params.get('projectId') || '';
+      const appId = params.get('appId') || '';
+
+      if (!apiKey || !authDomain || !projectId || !appId) {
+        showError(isEn ? 'Missing Firebase configuration.' : 'إعدادات Firebase غير مكتملة.');
+        btnText.textContent = isEn ? 'Unavailable' : 'غير متاح';
+      } else {
+        const app = initializeApp({ apiKey, authDomain, projectId, appId });
+        const auth = getAuth(app);
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+
+        getRedirectResult(auth)
+          .then((res) => {
+            if (res) {
+              const cred = GoogleAuthProvider.credentialFromResult(res);
+              if (cred?.idToken) {
+                void finishAuth(cred.idToken);
+                return;
+              }
+            }
+            loginBtn.disabled = false;
+            btnText.textContent = isEn ? 'Continue with Google' : 'متابعة بحساب جوجل';
+          })
+          .catch(() => {
+            loginBtn.disabled = false;
+            btnText.textContent = isEn ? 'Continue with Google' : 'متابعة بحساب جوجل';
+          });
+
+        loginBtn.addEventListener('click', () => {
+          errBox.style.display = 'none';
+          loginBtn.disabled = true;
+          btnText.textContent = isEn ? 'Signing in...' : 'جاري تسجيل الدخول...';
+
+          signInWithPopup(auth, provider)
+            .then((result) => {
+              const cred = GoogleAuthProvider.credentialFromResult(result);
+              void finishAuth(cred?.idToken || '');
+            })
+            .catch((err) => {
+              const code = err?.code || '';
+              if (
+                code === 'auth/popup-blocked' ||
+                code === 'auth/operation-not-supported-in-this-environment'
+              ) {
+                signInWithRedirect(auth, provider).catch((rErr) => {
+                  loginBtn.disabled = false;
+                  btnText.textContent = isEn ? 'Continue with Google' : 'متابعة بحساب جوجل';
+                  showError(rErr?.message || 'Sign-in failed');
+                });
+                return;
+              }
+              loginBtn.disabled = false;
+              btnText.textContent = isEn ? 'Continue with Google' : 'متابعة بحساب جوجل';
+              if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+                showError(isEn ? 'Sign-in was cancelled.' : 'تم إلغاء تسجيل الدخول.');
+              } else {
+                showError(
+                  (isEn ? 'Google sign-in failed: ' : 'تعذر تسجيل الدخول: ') +
+                    (code || err?.message || '')
+                );
+              }
+            });
+        });
+      }
+    </script>
+  </body>
+</html>

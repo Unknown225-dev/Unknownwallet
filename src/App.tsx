@@ -731,7 +731,7 @@ export default function App() {
   const handleGoogleSignIn = async (): Promise<string | null> => {
     googleAuthBusyRef.current = true;
     try {
-      const fbUser = await signInWithGoogleNativeOrWeb();
+      const fbUser = await signInWithGoogleNativeOrWeb(currentLang);
       setAdminSession(null);
       const account = await hydrateGoogleAccount(fbUser);
       setActiveTab('overview');
