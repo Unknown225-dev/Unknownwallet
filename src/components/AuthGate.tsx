@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Globe, Moon, Sun, UserCheck, UserPlus } from 'lucide-react';
 import { AboutProjectFooter } from './AboutProjectCard';
+import { AppDownloadNotice } from './AppDownloadNotice';
 import { BrandMark } from './BrandMark';
 import { Coin3D } from './Coin3D';
 import { formatU } from '../storage';
@@ -97,6 +98,11 @@ export function AuthGate({
           </button>
         </div>
       </header>
+
+      {/* Android App Recommendation Notice (Web Only) */}
+      <div className="w-full max-w-6xl mx-auto px-4 sm:px-8">
+        <AppDownloadNotice lang={lang} />
+      </div>
 
       {/* Main Split Content */}
       <main className="w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 lg:py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">

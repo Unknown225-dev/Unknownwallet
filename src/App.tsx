@@ -29,6 +29,7 @@ import { AboutProjectFooter } from './components/AboutProjectCard';
 import { ActivityFeed } from './components/ActivityFeed';
 import { AdminPanel } from './components/AdminPanel';
 import { ApkAuthBridge } from './components/ApkAuthBridge';
+import { AppDownloadNotice } from './components/AppDownloadNotice';
 import { AuthGate } from './components/AuthGate';
 import { BalanceStatusBar } from './components/BalanceStatusBar';
 import { BrandMark } from './components/BrandMark';
@@ -3642,6 +3643,8 @@ export default function App() {
 
       {/* Main Dashboard Container */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
+        <AppDownloadNotice lang={currentLang} />
+
         {/* Pending Incoming Friend Requests / Coin Challenges Notification Banner */}
         {pendingFriendAlertsCount > 0 && activeTab !== 'friends' && (
           <div className="bg-zinc-950 text-white dark:bg-white dark:text-black rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
