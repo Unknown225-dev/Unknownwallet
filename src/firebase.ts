@@ -195,6 +195,9 @@ export async function signInWithGooglePopup(): Promise<FirebaseUser> {
   return result.user;
 }
 
+const APK_AUTH_BRIDGE_BASE_URL =
+  import.meta.env.VITE_APK_AUTH_BRIDGE_URL || 'https://unknownwallet.ai.studio/';
+
 export async function signInWithGoogleNativeOrWeb(
   lang: 'ar' | 'en' = 'ar'
 ): Promise<FirebaseUser> {
@@ -202,15 +205,23 @@ export async function signInWithGoogleNativeOrWeb(
     return signInWithGooglePopup();
   }
 
-  const { port } = await ApkGoogleAuth.startServer();
-  const bridgeParams = new URLSearchParams({
-    apiKey: firebaseConfig.apiKey,
-    authDomain: firebaseConfig.authDomain,
-    projectId: firebaseConfig.projectId,
-    appId: firebaseConfig.appId,
-    lang,
-  });
-  const localBridgeUrl = `http://localhost:${port}/apk-auth.html?${bridgeParams.toString()}`;
+  let callbackPort: number | null = null;
+  try {
+    const server = await ApkGoogleAuth.startServer();
+    if (server?.port) {
+      callbackPort = server.port;
+    }
+  } catch {
+    // Deep link callback still completes auth without local loopback server
+  }
+
+  const bridgeUrl = new URL(APK_AUTH_BRIDGE_BASE_URL);
+  bridgeUrl.searchParams.set('apkAuth', '1');
+  bridgeUrl.searchParams.set('lang', lang);
+  if (callbackPort) {
+    bridgeUrl.searchParams.set('callbackPort', String(callbackPort));
+  }
+  const authLaunchUrl = bridgeUrl.toString();
 
   return new Promise<FirebaseUser>((resolve, reject) => {
     let settled = false;
@@ -231,7 +242,9 @@ export async function signInWithGoogleNativeOrWeb(
         void finishedHandle.remove().catch(() => undefined);
         finishedHandle = null;
       }
-      void ApkGoogleAuth.stopServer().catch(() => undefined);
+      if (callbackPort !== null) {
+        void ApkGoogleAuth.stopServer().catch(() => undefined);
+      }
     };
 
     const fail = (err: unknown) => {
@@ -278,14 +291,16 @@ export async function signInWithGoogleNativeOrWeb(
           if (settled) return;
           closeGraceTimer = window.setTimeout(async () => {
             if (settled) return;
-            try {
-              const polled = await ApkGoogleAuth.consumeResult();
-              if (polled?.idToken || polled?.error) {
-                await completeWithToken(polled.idToken, polled.error);
-                return;
+            if (callbackPort !== null) {
+              try {
+                const polled = await ApkGoogleAuth.consumeResult();
+                if (polled?.idToken || polled?.error) {
+                  await completeWithToken(polled.idToken, polled.error);
+                  return;
+                }
+              } catch {
+                // Ignore consume errors and fall through to cancel
               }
-            } catch {
-              // Ignore consume errors and fall through to cancel
             }
             const cancelErr = new Error('Browser closed') as Error & { code?: string };
             cancelErr.code = 'auth/popup-closed-by-user';
@@ -294,7 +309,7 @@ export async function signInWithGoogleNativeOrWeb(
         });
 
         await Browser.open({
-          url: localBridgeUrl,
+          url: authLaunchUrl,
           presentationStyle: 'popover',
         });
       } catch (err) {

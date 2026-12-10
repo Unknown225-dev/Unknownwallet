@@ -197,6 +197,7 @@ public class ApkGoogleAuthPlugin extends Plugin {
             "HTTP/1.1 " + status + "\\r\\n" +
             "Content-Type: " + contentType + "\\r\\n" +
             "Content-Length: " + body.length + "\\r\\n" +
+            "Access-Control-Allow-Origin: *\\r\\n" +
             "Cache-Control: no-store\\r\\n" +
             "Connection: close\\r\\n\\r\\n";
         out.write(headers.getBytes(StandardCharsets.US_ASCII));

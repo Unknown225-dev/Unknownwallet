@@ -9,12 +9,23 @@ import { AppLanguage } from '../types';
 import { BrandMark } from './BrandMark';
 
 export function ApkAuthBridge({ lang }: { lang: AppLanguage }) {
-  const isEn = lang === 'en';
+  const searchParams =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const queryLang = searchParams?.get('lang');
+  const resolvedLang: AppLanguage =
+    queryLang === 'en' || queryLang === 'ar' ? queryLang : lang;
+  const callbackPort = searchParams?.get('callbackPort') || '';
+  const isEn = resolvedLang === 'en';
   const [loading, setLoading] = useState(false);
   const [callbackUrl, setCallbackUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const forwardTokenToApk = (idToken: string) => {
+    if (callbackPort && /^\d+$/.test(callbackPort)) {
+      void fetch(
+        `http://localhost:${callbackPort}/callback?idToken=${encodeURIComponent(idToken)}`
+      ).catch(() => undefined);
+    }
     const url = `${APK_AUTH_CALLBACK_PREFIX}#idToken=${encodeURIComponent(idToken)}`;
     setCallbackUrl(url);
     window.location.href = url;
