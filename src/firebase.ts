@@ -389,6 +389,10 @@ export async function loadOrCreateGoogleWallet(
 
   if (!snap.exists()) {
     const initialBalance = existingLocal?.balance ?? STARTING_BALANCE;
+    const initialUollarBalance = Math.max(
+      0,
+      Math.min(1000000000, Math.round(Number(existingLocal?.uollarBalance ?? 0) * 100) / 100)
+    );
     const initialTasbih = existingLocal?.tasbihTotal ?? 0;
     const initialPrayers =
       existingLocal && existingLocal.lastPrayerDate === today
@@ -416,6 +420,7 @@ export async function loadOrCreateGoogleWallet(
         ...(fbUser.email ? { email: fbUser.email.slice(0, 160) } : {}),
         ...(initialAvatar ? { avatar: initialAvatar.slice(0, 32000) } : {}),
         balance: initialBalance,
+        uollarBalance: initialUollarBalance,
         tasbihTotal: initialTasbih,
         completedTasksTotal: Math.max(0, Math.floor(Number(existingLocal?.completedTasksTotal ?? 0))),
         lastPrayerDate: today,
@@ -452,6 +457,7 @@ export async function loadOrCreateGoogleWallet(
       email: fbUser.email || undefined,
       avatar: initialAvatar || undefined,
       balance: initialBalance,
+      uollarBalance: initialUollarBalance,
       tasbihTotal: initialTasbih,
       completedTasksTotal: existingLocal?.completedTasksTotal ?? 0,
       lastPrayerDate: today,
@@ -524,6 +530,10 @@ export async function loadOrCreateGoogleWallet(
         ? data.avatar || undefined
         : existingLocal?.avatar,
     balance: Number(data.balance ?? STARTING_BALANCE),
+    uollarBalance: Math.max(
+      0,
+      Math.round(Number(data.uollarBalance ?? existingLocal?.uollarBalance ?? 0) * 100) / 100
+    ),
     tasbihTotal: Number(data.tasbihTotal ?? 0),
     completedTasksTotal:
       typeof data.completedTasksTotal === 'number'
@@ -550,6 +560,10 @@ export async function syncWalletToFirestore(
       username: account.username.slice(0, 64),
       avatar: typeof account.avatar === 'string' ? account.avatar.slice(0, 32000) : '',
       balance: Math.max(0, Math.min(1000000000, Number(account.balance))),
+      uollarBalance: Math.max(
+        0,
+        Math.min(1000000000, Math.round(Number(account.uollarBalance ?? 0) * 100) / 100)
+      ),
       tasbihTotal: Math.max(0, Math.floor(Number(account.tasbihTotal))),
       completedTasksTotal: Math.max(0, Math.floor(Number(account.completedTasksTotal ?? 0))),
       lastPrayerDate: account.lastPrayerDate,

@@ -4,8 +4,8 @@ import { isNativeApp } from '../firebase';
 import { AppLanguage } from '../types';
 
 export const APK_RELEASE_URL =
-  'https://github.com/Unknown225-dev/Unknownwallet/releases/tag/build-7-1';
-const DISMISS_STORAGE_KEY = 'unknown_wallet_apk_notice_dismissed_build_7_1';
+  'https://github.com/Unknown225-dev/Unknownwallet/releases/latest';
+const DISMISS_STORAGE_KEY = 'unknown_wallet_apk_notice_dismissed_latest';
 
 function readDismissedState(): boolean {
   if (typeof window === 'undefined') return false;

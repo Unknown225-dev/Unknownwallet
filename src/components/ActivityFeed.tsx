@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   CheckCircle2,
   Film,
@@ -38,6 +39,8 @@ function getTypeIcon(type: TransactionType) {
       return <Film className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />;
     case 'store_purchase':
       return <ShoppingBag className="w-4 h-4 text-zinc-700 dark:text-zinc-200" />;
+    case 'convert_uollar':
+      return <ArrowLeftRight className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />;
     case 'transfer_in':
     case 'welcome':
       return <ArrowDownLeft className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />;
@@ -130,7 +133,8 @@ export function ActivityFeed({
         <div className="divide-y divide-zinc-200 dark:divide-[#1f1f1f] border border-zinc-200 dark:border-[#222222] rounded-xl bg-white dark:bg-[#121212] overflow-hidden">
           {visibleRows.map((tx) => {
             const isPositive = tx.amount >= 0;
-            const formattedAmount = `${isPositive ? '+' : '-'}${formatU(Math.abs(tx.amount))} U`;
+            const unitLabel = tx.type === 'store_purchase' ? 'uollar' : 'U';
+            const formattedAmount = `${isPositive ? '+' : '-'}${formatU(Math.abs(tx.amount))} ${unitLabel}`;
             return (
               <div
                 key={tx.id}

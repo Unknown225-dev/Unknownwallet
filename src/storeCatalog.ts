@@ -20,7 +20,8 @@ export type StoreItemKind =
   | 'perk_role'
   | 'perk_shoutout'
   | 'perk_topic'
-  | 'perk_backstage';
+  | 'perk_backstage'
+  | 'game';
 
 export interface StoreCatalogItem {
   id: string;
@@ -49,10 +50,11 @@ export interface StoreCatalogItem {
 // Using a rolling 48h window anchored safely ahead so the event is live for demonstration and testing
 export const SEASONAL_EVENT_DEADLINE_MS = Date.UTC(2026, 11, 10, 23, 59, 59);
 
-export const MYSTERY_DROP_PRICE = 65;
+export const MYSTERY_DROP_PRICE = 0.65;
+export const KILLERMAN_GAME_ID = 'game_killerman';
 
 export const STORE_CATALOG: StoreCatalogItem[] = [
-  // === TIER 1: رخيصة (25 - 50 U) - تجربة اليوم الأول ===
+  // === TIER 1: رخيصة (0.25 - 0.5 uollar) - تجربة اليوم الأول ===
   {
     id: 'consumable_highlight_tx',
     name: 'بطاقة تمييز تحويل',
@@ -60,7 +62,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'community',
     kind: 'consumable_highlight_tx',
     tier: 'starter',
-    price: 25,
+    price: 0.25,
     consumable: true,
   },
   {
@@ -70,7 +72,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'face',
     tier: 'starter',
-    price: 30,
+    price: 0.3,
     consumable: false,
     faceValue: '•ᴗ•',
   },
@@ -81,7 +83,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'title',
     tier: 'starter',
-    price: 35,
+    price: 0.35,
     consumable: false,
     titleText: 'مستكشف unknown',
   },
@@ -92,7 +94,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'face',
     tier: 'starter',
-    price: 40,
+    price: 0.4,
     consumable: false,
     faceValue: '°◡°',
   },
@@ -103,7 +105,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'community',
     kind: 'consumable_pinned_note',
     tier: 'starter',
-    price: 45,
+    price: 0.45,
     consumable: true,
     requiresInput: true,
     inputLabel: 'نص الرسالة المثبتة (حد أقصى 120 حرف)',
@@ -116,7 +118,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'community',
     kind: 'vote_boost',
     tier: 'starter',
-    price: 45,
+    price: 0.45,
     consumable: false,
   },
   {
@@ -126,14 +128,24 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'community',
     kind: 'consumable_suggestion',
     tier: 'starter',
-    price: 50,
+    price: 0.5,
     consumable: true,
     requiresInput: true,
     inputLabel: 'اكتب فكرتك أو التحدي المقترح',
     inputPlaceholder: 'مثال: تحدي 100 تسبيحة يومياً أو لعبة شطرنج سريعة',
   },
 
-  // === TIER 2: متوسطة (150 - 400 U) - تفاعل أسبوع ===
+  // === TIER 2: متوسطة (1.5 - 4 uollar) - تفاعل أسبوع ===
+  {
+    id: KILLERMAN_GAME_ID,
+    name: 'لعبة Killerman (3D FPS)',
+    subtitle: 'لعبة تصويب ثلاثية الأبعاد منظور أول بأسلوب Counter-Strike — تُضاف فوراً إلى صندوق الألعاب',
+    category: 'perks',
+    kind: 'game',
+    tier: 'mid',
+    price: 1.5,
+    consumable: false,
+  },
   {
     id: 'face_star',
     name: 'وجه اللوجو ★‿★',
@@ -141,7 +153,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'face',
     tier: 'mid',
-    price: 160,
+    price: 1.6,
     consumable: false,
     faceValue: '★‿★',
   },
@@ -152,7 +164,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'badge',
     tier: 'mid',
-    price: 180,
+    price: 1.8,
     consumable: false,
     badgeCode: 'Early',
     badgeSymbol: '::',
@@ -164,7 +176,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'title',
     tier: 'mid',
-    price: 185,
+    price: 1.85,
     consumable: false,
     titleText: 'صانع تحديات',
   },
@@ -175,7 +187,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'face',
     tier: 'mid',
-    price: 190,
+    price: 1.9,
     consumable: false,
     faceValue: '◉‿◉',
   },
@@ -186,7 +198,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'badge',
     tier: 'mid',
-    price: 220,
+    price: 2.2,
     consumable: false,
     badgeCode: 'Helper',
     badgeSymbol: '++',
@@ -198,7 +210,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'frame',
     tier: 'mid',
-    price: 220,
+    price: 2.2,
     consumable: false,
   },
   {
@@ -208,7 +220,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'rare',
     kind: 'badge',
     tier: 'mid',
-    price: 240,
+    price: 2.4,
     consumable: false,
     badgeCode: 'Winter26',
     badgeSymbol: '❄',
@@ -222,7 +234,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'font',
     tier: 'mid',
-    price: 260,
+    price: 2.6,
     consumable: false,
   },
   {
@@ -232,7 +244,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'title',
     tier: 'mid',
-    price: 280,
+    price: 2.8,
     consumable: false,
     titleText: 'عضو موثوق',
   },
@@ -243,7 +255,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'perks',
     kind: 'perk_role',
     tier: 'mid',
-    price: 300,
+    price: 3,
     consumable: true,
     requiresInput: true,
     inputLabel: 'معرّفك في ديسكورد أو تيليجرام',
@@ -256,7 +268,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'accent',
     tier: 'mid',
-    price: 320,
+    price: 3.2,
     consumable: false,
   },
   {
@@ -266,7 +278,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'perks',
     kind: 'perk_shoutout',
     tier: 'mid',
-    price: 350,
+    price: 3.5,
     consumable: true,
     requiresInput: true,
     inputLabel: 'الرسالة أو الرابط المراد ذكره مع اسمك',
@@ -279,7 +291,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'perks',
     kind: 'perk_topic',
     tier: 'mid',
-    price: 380,
+    price: 3.8,
     consumable: true,
     requiresInput: true,
     inputLabel: 'عنوان الموضوع أو التحدي المقترح',
@@ -292,13 +304,13 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'rare',
     kind: 'face',
     tier: 'mid',
-    price: 400,
+    price: 4,
     consumable: false,
     faceValue: '^‿^',
     maxStock: 10,
   },
 
-  // === TIER 3: نادرة (1000+ U) - أهداف بعيدة ===
+  // === TIER 3: نادرة (10+ uollar) - أهداف بعيدة ===
   {
     id: 'perk_backstage',
     name: 'فتح خزنة الكواليس والقوالب',
@@ -306,7 +318,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'perks',
     kind: 'perk_backstage',
     tier: 'rare',
-    price: 1000,
+    price: 10,
     consumable: false,
   },
   {
@@ -316,7 +328,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'badge',
     tier: 'rare',
-    price: 1100,
+    price: 11,
     consumable: false,
     badgeCode: 'OG',
     badgeSymbol: '◆',
@@ -328,7 +340,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'rare',
     kind: 'badge',
     tier: 'rare',
-    price: 1200,
+    price: 12,
     consumable: false,
     badgeCode: '15/15',
     badgeSymbol: '◈',
@@ -341,7 +353,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     category: 'profile',
     kind: 'title',
     tier: 'rare',
-    price: 1250,
+    price: 12.5,
     consumable: false,
     titleText: 'أسطورة ·‿·',
   },
@@ -462,10 +474,10 @@ export function getStoreItemById(id: string): StoreCatalogItem | undefined {
 export function getTierLabelArabic(tier: PriceTier): string {
   switch (tier) {
     case 'starter':
-      return 'رخيص · بداية سريعة (25-50 U)';
+      return 'رخيص · بداية سريعة (0.25-0.5 uollar)';
     case 'mid':
-      return 'متوسط · تميّز وتفاعل (150-400 U)';
+      return 'متوسط · تميّز وتفاعل (1.5-4 uollar)';
     case 'rare':
-      return 'نادر · هدف طويل المدى (1000+ U)';
+      return 'نادر · هدف طويل المدى (10+ uollar)';
   }
 }

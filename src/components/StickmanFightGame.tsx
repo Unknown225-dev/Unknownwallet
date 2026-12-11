@@ -567,6 +567,17 @@ export function StickmanFightGame({
     let rafId = 0;
     let lastTs = performance.now();
     let hudSyncAccum = 0;
+    let isDarkCached = document.documentElement.classList.contains('dark');
+    const themeObserver = new MutationObserver(() => {
+      isDarkCached = document.documentElement.classList.contains('dark');
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+    let cachedCanvas: HTMLCanvasElement | null = canvasRef.current;
+    let cachedCtx: CanvasRenderingContext2D | null =
+      cachedCanvas?.getContext('2d', { alpha: false }) ?? null;
 
     const finishRound = (result: 'player' | 'cpu' | 'draw') => {
       if (phaseRef.current !== 'PLAYING') return;
@@ -851,25 +862,39 @@ export function StickmanFightGame({
         }
       }
 
-      g.effects = g.effects.filter((ef) => {
+      // In-place particle & floating effect updates (zero per-frame array allocations)
+      let writeEf = 0;
+      for (let i = 0; i < g.effects.length; i += 1) {
+        const ef = g.effects[i];
         ef.life -= dt;
         ef.y += ef.vy * dt;
-        return ef.life > 0;
-      });
-      g.particles = g.particles.filter((pt) => {
+        if (ef.life > 0) {
+          g.effects[writeEf++] = ef;
+        }
+      }
+      g.effects.length = writeEf;
+
+      let writePt = 0;
+      for (let i = 0; i < g.particles.length; i += 1) {
+        const pt = g.particles[i];
         pt.life -= dt;
         pt.x += pt.vx * dt;
         pt.y += pt.vy * dt;
         pt.vy += 400 * dt;
-        return pt.life > 0;
-      });
+        if (pt.life > 0) {
+          g.particles[writePt++] = pt;
+        }
+      }
+      g.particles.length = writePt;
 
-      const canvas = canvasRef.current;
-      const ctx = canvas?.getContext('2d');
-      if (canvas && ctx) {
-        const isDark = document.documentElement.classList.contains('dark');
+      if (canvasRef.current !== cachedCanvas) {
+        cachedCanvas = canvasRef.current;
+        cachedCtx = cachedCanvas?.getContext('2d', { alpha: false }) ?? null;
+      }
+      const ctx = cachedCtx;
+      if (cachedCanvas && ctx) {
+        const isDark = isDarkCached;
         ctx.save();
-        ctx.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
 
         if (g.shakeTimer > 0) {
           const mag = 5 * (g.shakeTimer / 0.22);
@@ -932,14 +957,16 @@ export function StickmanFightGame({
         ctx.globalAlpha = 1;
 
         // Draw Floating Damage / Block Callouts
-        ctx.font = 'bold 16px "IBM Plex Mono", monospace';
-        ctx.textAlign = 'center';
-        for (const ef of g.effects) {
-          ctx.globalAlpha = Math.max(0, ef.life / ef.maxLife);
-          ctx.fillStyle = ef.color;
-          ctx.fillText(ef.text, ef.x, ef.y);
+        if (g.effects.length > 0) {
+          ctx.font = 'bold 16px "IBM Plex Mono", monospace';
+          ctx.textAlign = 'center';
+          for (const ef of g.effects) {
+            ctx.globalAlpha = Math.max(0, ef.life / ef.maxLife);
+            ctx.fillStyle = ef.color;
+            ctx.fillText(ef.text, ef.x, ef.y);
+          }
+          ctx.globalAlpha = 1;
         }
-        ctx.globalAlpha = 1;
 
         ctx.restore();
       }
@@ -948,7 +975,10 @@ export function StickmanFightGame({
     };
 
     rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      themeObserver.disconnect();
+    };
   }, [triggerAttack]);
 
   const holdButtonProps = (field: 'left' | 'right' | 'block') => ({
@@ -972,15 +1002,15 @@ export function StickmanFightGame({
       className={
         isFullscreen
           ? 'w-full h-full flex-1 flex flex-col min-h-0'
-          : 'space-y-2'
+          : 'w-full min-w-0 space-y-2'
       }
     >
       {/* Unified Arena Container (HUD + Canvas + In-Game Touch Controls all inside!) */}
       <div
-        className={`relative overflow-hidden bg-[#fafafa] dark:bg-[#0f0f10] select-none ${
+        className={`relative w-full overflow-hidden bg-[#fafafa] dark:bg-[#0f0f10] select-none ${
           isFullscreen
-            ? 'w-full h-full flex-1 rounded-none border-0'
-            : 'rounded-2xl border border-zinc-200 dark:border-[#262626] min-h-[300px] sm:min-h-[370px] aspect-[16/10]'
+            ? 'h-full flex-1 rounded-none border-0'
+            : 'h-[245px] sm:h-[340px] rounded-2xl border border-zinc-200 dark:border-[#262626]'
         }`}
       >
         {/* Canvas Layer */}
@@ -994,11 +1024,11 @@ export function StickmanFightGame({
         {/* In-Arena Top HUD */}
         <div
           dir="ltr"
-          className="absolute top-0 inset-x-0 px-3 py-2 sm:px-5 sm:py-3 pointer-events-none flex items-start justify-between gap-2 sm:gap-4"
+          className="absolute top-0 inset-x-0 z-20 px-2 py-1.5 sm:px-5 sm:py-3 pointer-events-none flex items-start justify-between gap-1.5 sm:gap-4"
         >
           {/* Player Health & Energy */}
-          <div className="flex-1 max-w-[230px] bg-white/80 dark:bg-black/60 backdrop-blur-sm border border-zinc-200/80 dark:border-white/10 rounded-xl px-2.5 py-1.5 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-bold">
+          <div className="flex-1 min-w-0 max-w-[230px] bg-white/92 dark:bg-zinc-900/90 border border-zinc-200/80 dark:border-white/15 rounded-xl px-2 py-1 sm:px-2.5 sm:py-1.5 space-y-1">
+            <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-bold">
               <span className="text-emerald-600 dark:text-emerald-400">
                 {isEn ? 'You' : 'أنت'}
               </span>
@@ -1006,14 +1036,14 @@ export function StickmanFightGame({
                 {hud.playerHp}/100
               </span>
             </div>
-            <div className="h-2 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+            <div className="h-1.5 sm:h-2 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
               <div
                 className="h-full bg-emerald-500 transition-all duration-100"
                 style={{ width: `${hud.playerHp}%` }}
               />
             </div>
             <div className="flex items-center gap-1.5">
-              <div className="flex-1 h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+              <div className="flex-1 h-1 sm:h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
                 <div
                   className={`h-full transition-all duration-100 ${
                     hud.playerEnergy >= 100 ? 'bg-amber-400' : 'bg-sky-500'
@@ -1021,20 +1051,20 @@ export function StickmanFightGame({
                   style={{ width: `${hud.playerEnergy}%` }}
                 />
               </div>
-              <span className="text-[10px] font-mono-num font-bold text-zinc-600 dark:text-zinc-300">
+              <span className="text-[9px] sm:text-[10px] font-mono-num font-bold text-zinc-600 dark:text-zinc-300">
                 {hud.playerEnergy}%
               </span>
             </div>
           </div>
 
           {/* Center Timer + Exit Fullscreen (when fullscreen) */}
-          <div className="flex flex-col items-center gap-1.5 shrink-0">
-            <div className="bg-white/85 dark:bg-black/65 backdrop-blur-sm border border-zinc-200/80 dark:border-white/10 rounded-xl px-3 py-1 text-center">
-              <div className="text-base sm:text-lg font-mono-num font-extrabold text-zinc-950 dark:text-white leading-tight">
+          <div className="flex flex-col items-center gap-1 shrink-0">
+            <div className="bg-white/92 dark:bg-zinc-900/90 border border-zinc-200/80 dark:border-white/15 rounded-xl px-2 sm:px-3 py-0.5 sm:py-1 text-center">
+              <div className="text-sm sm:text-lg font-mono-num font-extrabold text-zinc-950 dark:text-white leading-tight">
                 {hud.timeLeft}
               </div>
-              <div className="text-[10px] text-zinc-500 dark:text-zinc-400 font-mono-num leading-none pb-0.5">
-                {isEn ? `W ${stats.wins} · L ${stats.losses}` : `${stats.wins} فوز · ${stats.losses} خسارة`}
+              <div className="text-[9px] sm:text-[10px] text-zinc-500 dark:text-zinc-400 font-mono-num leading-none pb-0.5">
+                {isEn ? `W ${stats.wins} · L ${stats.losses}` : `${stats.wins} ف · ${stats.losses} خ`}
               </div>
             </div>
 
@@ -1042,7 +1072,7 @@ export function StickmanFightGame({
               <button
                 type="button"
                 onClick={onExitFullscreen}
-                className="pointer-events-auto min-h-[32px] px-2.5 py-1 rounded-lg bg-zinc-950/85 text-white dark:bg-white/90 dark:text-black text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm hover:opacity-90 cursor-pointer"
+                className="pointer-events-auto min-h-[30px] px-2.5 py-1 rounded-lg bg-zinc-950/90 text-white dark:bg-white/95 dark:text-black text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm hover:opacity-90 cursor-pointer"
                 aria-label={isEn ? 'Exit fullscreen' : 'خروج من ملء الشاشة'}
               >
                 <Minimize2 className="w-3.5 h-3.5" />
@@ -1052,8 +1082,8 @@ export function StickmanFightGame({
           </div>
 
           {/* CPU Health */}
-          <div className="flex-1 max-w-[230px] bg-white/80 dark:bg-black/60 backdrop-blur-sm border border-zinc-200/80 dark:border-white/10 rounded-xl px-2.5 py-1.5 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-bold">
+          <div className="flex-1 min-w-0 max-w-[230px] bg-white/92 dark:bg-zinc-900/90 border border-zinc-200/80 dark:border-white/15 rounded-xl px-2 py-1 sm:px-2.5 sm:py-1.5 space-y-1">
+            <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-bold">
               <span className="font-mono-num text-zinc-800 dark:text-zinc-200">
                 {hud.cpuHp}/100
               </span>
@@ -1061,13 +1091,13 @@ export function StickmanFightGame({
                 {isEn ? 'CPU' : 'الحاسوب'}
               </span>
             </div>
-            <div className="h-2 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden flex justify-end">
+            <div className="h-1.5 sm:h-2 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden flex justify-end">
               <div
                 className="h-full bg-red-500 transition-all duration-100"
                 style={{ width: `${hud.cpuHp}%` }}
               />
             </div>
-            <div className="text-right text-[10px] font-mono-num text-zinc-600 dark:text-zinc-300">
+            <div className="text-right text-[9px] sm:text-[10px] font-mono-num text-zinc-600 dark:text-zinc-300 truncate">
               {hud.playerCombo >= 2
                 ? isEn
                   ? `${hud.playerCombo}x Combo`
@@ -1083,17 +1113,21 @@ export function StickmanFightGame({
         {phase === 'PLAYING' && (
           <div
             dir="ltr"
-            className="absolute bottom-0 inset-x-0 p-2.5 sm:p-4 flex items-end justify-between gap-2 pointer-events-none touch-none select-none"
+            className={`absolute bottom-0 inset-x-0 z-20 flex items-end justify-between gap-1.5 pointer-events-none touch-none select-none ${
+              isFullscreen ? 'px-3.5 pt-3 pb-4 sm:px-5 sm:pb-5' : 'p-2 sm:p-3.5'
+            }`}
           >
             {/* Movement Pad (Bottom Left inside arena) */}
-            <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+            <div className="flex items-center gap-1 sm:gap-2 pointer-events-auto shrink-0">
               <button
                 type="button"
                 {...holdButtonProps('left')}
-                className="w-11 h-11 sm:w-13 sm:h-12 rounded-xl bg-zinc-900/70 dark:bg-white/15 backdrop-blur-sm border border-white/25 text-white active:scale-95 active:bg-zinc-900/90 dark:active:bg-white/30 flex items-center justify-center cursor-pointer touch-none"
+                className={`${
+                  isFullscreen ? 'w-11 h-11 sm:w-12 sm:h-12' : 'w-8 h-9 sm:w-11 sm:h-11'
+                } rounded-xl bg-zinc-900/85 dark:bg-zinc-800/85 border border-white/25 text-white active:scale-95 active:bg-zinc-900 dark:active:bg-zinc-700 flex items-center justify-center cursor-pointer touch-none`}
                 aria-label={isEn ? 'Move Left' : 'تحرك لليسار'}
               >
-                <ArrowLeft className="w-5 h-5" />
+                <ArrowLeft className={isFullscreen ? 'w-5 h-5' : 'w-4 h-4 sm:w-5 sm:h-5'} />
               </button>
               <button
                 type="button"
@@ -1101,30 +1135,41 @@ export function StickmanFightGame({
                   e.preventDefault();
                   triggerJump();
                 }}
-                className="w-11 h-11 sm:w-13 sm:h-12 rounded-xl bg-zinc-900/70 dark:bg-white/15 backdrop-blur-sm border border-white/25 text-white active:scale-95 active:bg-zinc-900/90 dark:active:bg-white/30 flex items-center justify-center cursor-pointer touch-none"
+                className={`${
+                  isFullscreen ? 'w-11 h-11 sm:w-12 sm:h-12' : 'w-8 h-9 sm:w-11 sm:h-11'
+                } rounded-xl bg-zinc-900/85 dark:bg-zinc-800/85 border border-white/25 text-white active:scale-95 active:bg-zinc-900 dark:active:bg-zinc-700 flex items-center justify-center cursor-pointer touch-none`}
                 aria-label={isEn ? 'Jump' : 'قفز'}
               >
-                <ArrowUp className="w-5 h-5" />
+                <ArrowUp className={isFullscreen ? 'w-5 h-5' : 'w-4 h-4 sm:w-5 sm:h-5'} />
               </button>
               <button
                 type="button"
                 {...holdButtonProps('right')}
-                className="w-11 h-11 sm:w-13 sm:h-12 rounded-xl bg-zinc-900/70 dark:bg-white/15 backdrop-blur-sm border border-white/25 text-white active:scale-95 active:bg-zinc-900/90 dark:active:bg-white/30 flex items-center justify-center cursor-pointer touch-none"
+                className={`${
+                  isFullscreen ? 'w-11 h-11 sm:w-12 sm:h-12' : 'w-8 h-9 sm:w-11 sm:h-11'
+                } rounded-xl bg-zinc-900/85 dark:bg-zinc-800/85 border border-white/25 text-white active:scale-95 active:bg-zinc-900 dark:active:bg-zinc-700 flex items-center justify-center cursor-pointer touch-none`}
                 aria-label={isEn ? 'Move Right' : 'تحرك لليمين'}
               >
-                <ArrowRight className="w-5 h-5" />
+                <ArrowRight className={isFullscreen ? 'w-5 h-5' : 'w-4 h-4 sm:w-5 sm:h-5'} />
               </button>
             </div>
 
             {/* Combat Actions (Bottom Right inside arena) */}
-            <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+            <div className="flex items-center gap-1 sm:gap-2 pointer-events-auto shrink-0">
               <button
                 type="button"
                 {...holdButtonProps('block')}
-                className="min-h-[44px] sm:min-h-[48px] px-2.5 sm:px-3.5 rounded-xl bg-zinc-900/70 dark:bg-white/15 backdrop-blur-sm border border-sky-400/50 text-white text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 active:scale-95 cursor-pointer touch-none"
+                className={`${
+                  isFullscreen
+                    ? 'min-h-[44px] sm:min-h-[48px] px-3 sm:px-3.5 text-xs'
+                    : 'min-h-[36px] sm:min-h-[44px] px-2 sm:px-3 text-[10px] sm:text-xs'
+                } rounded-xl bg-zinc-900/85 dark:bg-zinc-800/85 border border-sky-400/50 text-white font-bold inline-flex items-center gap-1 active:scale-95 cursor-pointer touch-none`}
+                aria-label={isEn ? 'Block' : 'دفاع'}
               >
-                <Shield className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-400" />
-                <span>{isEn ? 'Block' : 'دفاع'}</span>
+                <Shield className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span className={isFullscreen ? 'inline' : 'hidden sm:inline'}>
+                  {isEn ? 'Block' : 'دفاع'}
+                </span>
               </button>
               <button
                 type="button"
@@ -1132,7 +1177,11 @@ export function StickmanFightGame({
                   e.preventDefault();
                   triggerAttack('player', 'punch');
                 }}
-                className="min-h-[44px] sm:min-h-[48px] px-3 sm:px-4 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white border border-emerald-300/40 text-[11px] sm:text-xs font-bold active:scale-95 transition-transform cursor-pointer touch-none"
+                className={`${
+                  isFullscreen
+                    ? 'min-h-[44px] sm:min-h-[48px] px-3.5 sm:px-4 text-xs'
+                    : 'min-h-[36px] sm:min-h-[44px] px-2 sm:px-3.5 text-[10px] sm:text-xs'
+                } rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white border border-emerald-300/40 font-bold active:scale-95 transition-transform cursor-pointer touch-none`}
               >
                 {isEn ? 'Punch' : 'لكمة'}
               </button>
@@ -1142,7 +1191,11 @@ export function StickmanFightGame({
                   e.preventDefault();
                   triggerAttack('player', 'kick');
                 }}
-                className="min-h-[44px] sm:min-h-[48px] px-3 sm:px-4 rounded-xl bg-zinc-950/85 dark:bg-white/90 text-white dark:text-black border border-white/25 text-[11px] sm:text-xs font-bold active:scale-95 transition-transform cursor-pointer touch-none"
+                className={`${
+                  isFullscreen
+                    ? 'min-h-[44px] sm:min-h-[48px] px-3.5 sm:px-4 text-xs'
+                    : 'min-h-[36px] sm:min-h-[44px] px-2 sm:px-3.5 text-[10px] sm:text-xs'
+                } rounded-xl bg-zinc-950/85 dark:bg-white/90 text-white dark:text-black border border-white/25 font-bold active:scale-95 transition-transform cursor-pointer touch-none`}
               >
                 {isEn ? 'Kick' : 'ركلة'}
               </button>
@@ -1153,14 +1206,21 @@ export function StickmanFightGame({
                   e.preventDefault();
                   triggerAttack('player', 'special');
                 }}
-                className={`min-h-[44px] sm:min-h-[48px] px-2.5 sm:px-3.5 rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 transition-all touch-none ${
+                className={`${
+                  isFullscreen
+                    ? 'min-h-[44px] sm:min-h-[48px] px-3 sm:px-3.5 text-xs'
+                    : 'min-h-[36px] sm:min-h-[44px] px-2 sm:px-3 text-[10px] sm:text-xs'
+                } rounded-xl font-bold inline-flex items-center gap-1 transition-all touch-none ${
                   hud.playerEnergy >= 100
                     ? 'bg-amber-400 text-black border border-amber-200 active:scale-95 cursor-pointer'
                     : 'bg-zinc-800/45 text-zinc-400 border border-white/10 cursor-not-allowed'
                 }`}
+                aria-label={isEn ? 'Special' : 'ضربة خاصة'}
               >
-                <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                <span>{isEn ? 'Special' : 'خاصة'}</span>
+                <Zap className="w-3.5 h-3.5 shrink-0" />
+                <span className={isFullscreen ? 'inline' : 'hidden sm:inline'}>
+                  {isEn ? 'Special' : 'خاصة'}
+                </span>
               </button>
             </div>
           </div>
@@ -1168,7 +1228,7 @@ export function StickmanFightGame({
 
         {/* Title Overlay */}
         {phase === 'TITLE_MENU' && (
-          <div className="absolute inset-0 bg-white/85 dark:bg-black/80 backdrop-blur-[2px] flex flex-col items-center justify-center text-center p-4 gap-3.5">
+          <div className="absolute inset-0 z-30 bg-white/92 dark:bg-black/88 flex flex-col items-center justify-center text-center p-4 gap-3.5">
             <div className="w-11 h-11 rounded-2xl bg-zinc-950 text-white dark:bg-white dark:text-black flex items-center justify-center">
               <Swords className="w-5 h-5" />
             </div>
@@ -1194,7 +1254,7 @@ export function StickmanFightGame({
 
         {/* Game Over Overlay */}
         {phase === 'GAME_OVER' && (
-          <div className="absolute inset-0 bg-white/88 dark:bg-black/82 backdrop-blur-[2px] flex flex-col items-center justify-center text-center p-4 gap-3">
+          <div className="absolute inset-0 z-30 bg-white/92 dark:bg-black/88 flex flex-col items-center justify-center text-center p-4 gap-3">
             <div
               className={`w-11 h-11 rounded-2xl flex items-center justify-center ${
                 winner === 'player'

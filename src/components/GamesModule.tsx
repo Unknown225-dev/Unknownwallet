@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Flame, Maximize2, Minimize2, RotateCcw, Sparkles, Trophy } from 'lucide-react';
-import { GAME_WIN_REWARD, playSoundEffect } from '../storage';
+import {
+  Crosshair,
+  Flame,
+  Lock,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  ShoppingBag,
+  Sparkles,
+  Trophy,
+} from 'lucide-react';
+import { formatU, GAME_WIN_REWARD, playSoundEffect } from '../storage';
+import { getStoreItemById, KILLERMAN_GAME_ID } from '../storeCatalog';
 import { AppLanguage } from '../types';
+import { KillermanGame } from './KillermanGame';
 import { StickmanFightGame } from './StickmanFightGame';
 
 interface GamesModuleProps {
@@ -9,6 +21,8 @@ interface GamesModuleProps {
   soundEnabled?: boolean;
   gameReward?: number;
   tierMultiplier?: number;
+  ownedItems?: string[];
+  onOpenStore?: () => void;
   onWinGame: (gameName: string) => void;
 }
 
@@ -352,10 +366,15 @@ export function GamesModule({
   soundEnabled = true,
   gameReward = GAME_WIN_REWARD,
   tierMultiplier = 1,
+  ownedItems = [],
+  onOpenStore,
   onWinGame,
 }: GamesModuleProps) {
   const isEn = lang === 'en';
-  const [activeGame, setActiveGame] = useState<'xo' | 'rps' | 'stickman'>('rps');
+  const [activeGame, setActiveGame] = useState<'xo' | 'rps' | 'stickman' | 'killerman'>('rps');
+  const hasKillerman = ownedItems.includes(KILLERMAN_GAME_ID);
+  const killermanItem = getStoreItemById(KILLERMAN_GAME_ID);
+  const killermanPrice = killermanItem?.price ?? 1.5;
 
   const [board, setBoard] = useState<CellValue[]>(Array(9).fill(null));
   const [isComputerTurn, setIsComputerTurn] = useState(false);
@@ -373,8 +392,10 @@ export function GamesModule({
   const [rpsStats, setRpsStats] = useState({ wins: 0, draws: 0, losses: 0 });
   const [rpsStreak, setRpsStreak] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isPortraitViewport, setIsPortraitViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
+  const [hostSize, setHostSize] = useState<{ w: number; h: number }>(() =>
+    typeof window !== 'undefined'
+      ? { w: window.innerWidth, h: window.innerHeight }
+      : { w: 390, h: 844 }
   );
   const containerRef = useRef<HTMLElement | null>(null);
   const nativeFsActiveRef = useRef(false);
@@ -442,7 +463,7 @@ export function GamesModule({
           .requestFullscreen()
           .then(() => {
             nativeFsActiveRef.current = true;
-            if (activeGame === 'stickman') {
+            if (activeGame === 'stickman' || (activeGame === 'killerman' && hasKillerman)) {
               lockLandscapeOrientation();
             }
           })
@@ -456,25 +477,45 @@ export function GamesModule({
   };
 
   useEffect(() => {
-    const updateViewportOrientation = () => {
-      setIsPortraitViewport(window.innerHeight > window.innerWidth);
+    const updateViewportDimensions = () => {
+      const el = containerRef.current;
+      if (isFullscreen && el && el.clientWidth > 0 && el.clientHeight > 0) {
+        setHostSize({ w: el.clientWidth, h: el.clientHeight });
+      } else {
+        setHostSize({ w: window.innerWidth, h: window.innerHeight });
+      }
     };
-    updateViewportOrientation();
-    window.addEventListener('resize', updateViewportOrientation);
-    window.addEventListener('orientationchange', updateViewportOrientation);
+
+    updateViewportDimensions();
+    window.addEventListener('resize', updateViewportDimensions);
+    window.addEventListener('orientationchange', updateViewportDimensions);
+    document.addEventListener('fullscreenchange', updateViewportDimensions);
+
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', updateViewportDimensions);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current && isFullscreen) {
+      ro = new ResizeObserver(updateViewportDimensions);
+      ro.observe(containerRef.current);
+    }
+
     return () => {
-      window.removeEventListener('resize', updateViewportOrientation);
-      window.removeEventListener('orientationchange', updateViewportOrientation);
+      window.removeEventListener('resize', updateViewportDimensions);
+      window.removeEventListener('orientationchange', updateViewportDimensions);
+      document.removeEventListener('fullscreenchange', updateViewportDimensions);
+      vv?.removeEventListener('resize', updateViewportDimensions);
+      ro?.disconnect();
     };
-  }, []);
+  }, [isFullscreen]);
 
   useEffect(() => {
-    if (isFullscreen && activeGame === 'stickman') {
+    if (isFullscreen && (activeGame === 'stickman' || (activeGame === 'killerman' && hasKillerman))) {
       lockLandscapeOrientation();
     } else {
       unlockOrientation();
     }
-  }, [isFullscreen, activeGame, lockLandscapeOrientation, unlockOrientation]);
+  }, [isFullscreen, activeGame, hasKillerman, lockLandscapeOrientation, unlockOrientation]);
 
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -639,32 +680,39 @@ export function GamesModule({
     return rpsBeat === 1 ? 'طوبة...' : rpsBeat === 2 ? 'ورقة...' : 'مقص!';
   };
 
-  const isStickmanFullscreen = isFullscreen && activeGame === 'stickman';
-  const isStickmanLandscapeRotated = isStickmanFullscreen && isPortraitViewport;
+  const isActionFullscreen =
+    isFullscreen && (activeGame === 'stickman' || (activeGame === 'killerman' && hasKillerman));
+  const isPortraitViewport = hostSize.h > hostSize.w;
+  const isActionLandscapeRotated = isActionFullscreen && isPortraitViewport;
 
   return (
     <section
       ref={containerRef}
       className={
-        isStickmanLandscapeRotated
-          ? 'fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rotate-90 w-[100dvh] h-[100dvw] z-50 bg-[#fafafa] dark:bg-[#0f0f10] overflow-hidden flex flex-col'
-          : isStickmanFullscreen
-          ? 'fixed inset-0 w-screen h-[100dvh] z-50 bg-[#fafafa] dark:bg-[#0f0f10] overflow-hidden flex flex-col'
+        isActionFullscreen
+          ? 'fixed inset-0 w-screen h-[100dvh] z-50 bg-[#fafafa] dark:bg-[#0f0f10] overflow-hidden flex items-center justify-center'
           : isFullscreen
           ? 'fixed inset-0 z-50 bg-zinc-50 dark:bg-[#0b0b0b] p-4 sm:p-8 overflow-y-auto flex flex-col justify-between gap-6 transition-colors'
-          : 'bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors'
+          : 'w-full min-w-0 overflow-hidden bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-5 transition-colors'
       }
     >
       <div
+        style={
+          isActionLandscapeRotated
+            ? { width: `${hostSize.h}px`, height: `${hostSize.w}px` }
+            : undefined
+        }
         className={
-          isStickmanFullscreen
-            ? 'w-full h-full flex-1 flex flex-col min-h-0'
+          isActionLandscapeRotated
+            ? 'shrink-0 rotate-90 flex flex-col overflow-hidden min-h-0'
+            : isActionFullscreen
+            ? 'w-full h-full flex-1 flex flex-col min-h-0 overflow-hidden'
             : isFullscreen
             ? 'w-full max-w-4xl mx-auto flex-1 flex flex-col justify-between gap-6'
-            : 'space-y-5'
+            : 'w-full min-w-0 space-y-5'
         }
       >
-        {!isStickmanFullscreen && (
+        {!isActionFullscreen && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -701,9 +749,9 @@ export function GamesModule({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 max-w-full">
             {/* Game Switcher */}
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-zinc-200/80 dark:bg-[#171717] rounded-xl border border-zinc-200 dark:border-[#262626]">
+            <div className="max-w-full flex flex-wrap items-center gap-1 p-1 bg-zinc-200/80 dark:bg-[#171717] rounded-xl border border-zinc-200 dark:border-[#262626]">
               <button
                 type="button"
                 onClick={() => setActiveGame('rps')}
@@ -736,6 +784,18 @@ export function GamesModule({
                 }`}
               >
                 {isEn ? 'Fight Stickman' : 'قتال ستيك مان'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveGame('killerman')}
+                className={`min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
+                  activeGame === 'killerman'
+                    ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
+                    : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+                }`}
+              >
+                {!hasKillerman && <Lock className="w-3 h-3 shrink-0" />}
+                <span>Killerman 3D</span>
               </button>
             </div>
 
@@ -1101,6 +1161,53 @@ export function GamesModule({
           onExitFullscreen={exitFullscreenMode}
           onWinGame={onWinGame}
         />
+      )}
+
+      {activeGame === 'killerman' && (
+        hasKillerman ? (
+          <KillermanGame
+            lang={lang}
+            soundEnabled={soundEnabled}
+            gameReward={gameReward}
+            isFullscreen={isFullscreen}
+            isLandscapeRotated={isActionLandscapeRotated}
+            onExitFullscreen={exitFullscreenMode}
+            onWinGame={onWinGame}
+          />
+        ) : (
+          <div className="rounded-xl border border-dashed border-zinc-300 dark:border-[#2e2e2e] bg-white dark:bg-[#131313] p-6 sm:p-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-zinc-950 text-white dark:bg-white dark:text-black mx-auto flex items-center justify-center">
+              <Crosshair className="w-6 h-6" />
+            </div>
+            <div className="space-y-1.5 max-w-md mx-auto">
+              <h3 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white">
+                {isEn ? 'Killerman 3D FPS — Locked' : 'لعبة Killerman 3D — مقفولة'}
+              </h3>
+              <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                {isEn
+                  ? `A 3D first-person tactical shooter inspired by Counter-Strike. Buy it from the Store for ${formatU(killermanPrice)} uollar to unlock it permanently in your Games Box.`
+                  : `لعبة تصويب ثلاثية الأبعاد منظور أول بأسلوب Counter-Strike. اشترِها من المتجر مقابل ${formatU(killermanPrice)} uollar لتُضاف وتُفتح لك داخل صندوق الألعاب.`}
+              </p>
+            </div>
+            {onOpenStore && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (isFullscreen) exitFullscreenMode();
+                  onOpenStore();
+                }}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black font-bold text-xs sm:text-sm hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors inline-flex items-center gap-2 cursor-pointer"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>
+                  {isEn
+                    ? `Buy in Store (${formatU(killermanPrice)} uollar)`
+                    : `شراء من المتجر (${formatU(killermanPrice)} uollar)`}
+                </span>
+              </button>
+            )}
+          </div>
+        )
       )}
       </div>
     </section>

@@ -40,6 +40,7 @@ export type TransactionType =
   | 'conditional_out'
   | 'conditional_in'
   | 'store_purchase'
+  | 'convert_uollar'
   | 'welcome';
 
 export interface TransactionRecord {
@@ -157,6 +158,8 @@ export interface UserPreferences {
   showStatusBar: boolean;
   language: AppLanguage;
   theme: AppTheme;
+  passcodeEnabled?: boolean;
+  passcodeHash?: string;
 }
 
 export interface UserAccount {
@@ -169,6 +172,7 @@ export interface UserAccount {
   email?: string;
   avatar?: string;
   balance: number;
+  uollarBalance?: number;
   tasbihTotal: number;
   completedTasksTotal?: number;
   lastPrayerDate: string;
@@ -354,6 +358,11 @@ export type PendingOathAction =
       label: string;
       reward: number;
       fromUsername: string;
+    }
+  | {
+      kind: 'efb_donation';
+      label: string;
+      reward: number;
     };
 
 export type ActiveTab =

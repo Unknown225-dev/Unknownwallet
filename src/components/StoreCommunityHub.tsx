@@ -1,16 +1,24 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeftRight,
   ArrowUp,
   Award,
+  BookOpen,
   Box,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
+  Crosshair,
   Download,
+  ExternalLink,
   Flame,
+  Loader2,
   Lock,
   MessageSquarePlus,
   Pin,
+  Search,
   Send,
   ShoppingBag,
   Sparkles,
@@ -20,6 +28,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  EGYPTIAN_PROVERBS_BOX_PRICE,
+  EGYPTIAN_PROVERBS_WIKI_URL,
+  EgyptianProverbEntry,
+  fetchRandomEgyptianProverb,
+  loadSavedProverbs,
+  saveDiscoveredProverb,
+} from '../egyptianProverbs';
+import {
   formatTimestampLocalized,
   getBackstageAssetLocalized,
   getCommunityPollLocalized,
@@ -27,7 +43,7 @@ import {
   getTierLabelLocalized,
   getTitleTextLocalized,
 } from '../i18n';
-import { formatU } from '../storage';
+import { formatU, roundU } from '../storage';
 import {
   BACKSTAGE_PACK_ASSETS,
   COMMUNITY_POLLS,
@@ -58,6 +74,9 @@ interface StoreCommunityHubProps {
   lang?: AppLanguage;
   onPurchaseItem: (item: StoreCatalogItem, inputText?: string) => string | null;
   onOpenMysteryDrop: () => { error?: string; rewardName?: string; refundAmount?: number };
+  onOpenProverbsBox: (proverbTitle: string) => string | null;
+  onOpenGames?: () => void;
+  onOpenConvertUollar?: () => void;
   onUpdateCosmetics: (next: Partial<UserCosmetics>) => void;
   onCastPollVote: (pollId: string, optionId: string) => void;
   onToggleUpvotePost: (postId: string) => void;
@@ -71,11 +90,15 @@ export function StoreCommunityHub({
   lang = 'ar',
   onPurchaseItem,
   onOpenMysteryDrop,
+  onOpenProverbsBox,
+  onOpenGames,
+  onOpenConvertUollar,
   onUpdateCosmetics,
   onCastPollVote,
   onToggleUpvotePost,
 }: StoreCommunityHubProps) {
   const isEn = lang === 'en';
+  const uollarBalance = roundU(user.uollarBalance ?? 0);
   const [section, setSection] = useState<HubSection>(initialSection);
   const [shopFilter, setShopFilter] = useState<ShopFilter>('all');
   const [promptItem, setPromptItem] = useState<StoreCatalogItem | null>(null);
@@ -83,6 +106,19 @@ export function StoreCommunityHub({
   const [promptError, setPromptError] = useState<string | null>(null);
   const [mysteryResult, setMysteryResult] = useState<string | null>(null);
   const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
+  const [proverbQuery, setProverbQuery] = useState('');
+  const [proverbLoading, setProverbLoading] = useState(false);
+  const [proverbError, setProverbError] = useState<string | null>(null);
+  const [activeProverb, setActiveProverb] = useState<EgyptianProverbEntry | null>(null);
+  const [savedProverbs, setSavedProverbs] = useState<EgyptianProverbEntry[]>(() =>
+    loadSavedProverbs(user.id)
+  );
+  const [showProverbHistory, setShowProverbHistory] = useState(false);
+  const [showProverbStory, setShowProverbStory] = useState(false);
+
+  useEffect(() => {
+    setSavedProverbs(loadSavedProverbs(user.id));
+  }, [user.id]);
 
   const nowMs = Date.now();
 
@@ -158,8 +194,8 @@ export function StoreCommunityHub({
     if (res.refundAmount) {
       setMysteryResult(
         isEn
-          ? `You received ${res.rewardName} + ${res.refundAmount} U refund since you already own the full pool!`
-          : `حصلت على ${res.rewardName} + تعويض +${res.refundAmount} U لأنك تمتلك كل العناصر!`
+          ? `You received ${res.rewardName} + ${formatU(res.refundAmount)} uollar refund since you already own the full pool!`
+          : `حصلت على ${res.rewardName} + تعويض +${formatU(res.refundAmount)} uollar لأنك تمتلك كل العناصر!`
       );
     } else if (res.rewardName) {
       setMysteryResult(
@@ -167,6 +203,45 @@ export function StoreCommunityHub({
           ? `Congrats! Mystery Drop unlocked: ${res.rewardName}`
           : `مبروك! حصلت من صندوق الغموض على: ${res.rewardName}`
       );
+    }
+  };
+
+  const handleOpenProverbsClick = async () => {
+    if (proverbLoading) return;
+    if (!user.isAdmin && uollarBalance < EGYPTIAN_PROVERBS_BOX_PRICE) {
+      setProverbError(
+        isEn
+          ? `You need ${formatU(EGYPTIAN_PROVERBS_BOX_PRICE)} uollar to open the Egyptian Proverbs Box.`
+          : `تحتاج ${formatU(EGYPTIAN_PROVERBS_BOX_PRICE)} uollar لفتح box أمثال مصريه.`
+      );
+      return;
+    }
+
+    setProverbLoading(true);
+    setProverbError(null);
+    setShowProverbStory(false);
+
+    try {
+      const entry = await fetchRandomEgyptianProverb({
+        query: proverbQuery.trim() || undefined,
+        excludeTitles: savedProverbs.map((item) => item.title),
+      });
+      const err = onOpenProverbsBox(entry.proverb);
+      if (err) {
+        setProverbError(err);
+        return;
+      }
+      setActiveProverb(entry);
+      const updated = saveDiscoveredProverb(user.id, entry);
+      setSavedProverbs(updated);
+    } catch {
+      setProverbError(
+        isEn
+          ? 'Could not fetch an Egyptian proverb right now. Please try again.'
+          : 'تعذر جلب مثل مصري حالياً، حاول مرة أخرى.'
+      );
+    } finally {
+      setProverbLoading(false);
     }
   };
 
@@ -223,13 +298,23 @@ export function StoreCommunityHub({
                 : 'تخصيص الهوية، حضور المجتمع، إصدارات محدودة، وحرق متوازن للعملة دون شراء قوة لعب'}
             </p>
           </div>
-          <div className={isEn ? 'text-right' : 'text-left'}>
+          <div className={`space-y-1.5 ${isEn ? 'text-right' : 'text-left'}`}>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              {isEn ? 'Available to Spend' : 'الرصيد المتاح للشراء'}
+              {isEn ? 'Store Balance (uollar)' : 'الرصيد المتاح للمشتريات (uollar)'}
             </p>
-            <p className="font-mono-num text-xl font-bold text-zinc-950 dark:text-white">
-              {user.isAdmin ? '∞ U' : `${formatU(user.balance)} U`}
+            <p dir="ltr" className="font-mono-num text-xl font-bold text-emerald-600 dark:text-emerald-400">
+              {user.isAdmin ? '∞ uollar' : `${formatU(uollarBalance)} uollar`}
             </p>
+            {onOpenConvertUollar && (
+              <button
+                type="button"
+                onClick={onOpenConvertUollar}
+                className="min-h-[34px] px-3 py-1 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black hover:bg-zinc-800 dark:hover:bg-zinc-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Convert U → uollar' : 'تحويل U إلى uollar'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -271,8 +356,8 @@ export function StoreCommunityHub({
                 <Box className="w-4 h-4 text-zinc-950 dark:text-white" />
                 <span>
                   {isEn
-                    ? 'Random Mystery Drop · Virtual U Only · Zero Real Money'
-                    : 'صندوق الغموض العشوائي · عملة U افتراضية فقط · بدون دفع حقيقي'}
+                    ? 'Random Mystery Drop · Virtual uollar Only · Zero Real Money'
+                    : 'صندوق الغموض العشوائي · عملة uollar افتراضية فقط · بدون دفع حقيقي'}
                 </span>
               </div>
               <h3 className="text-lg sm:text-xl font-bold text-zinc-950 dark:text-white">
@@ -284,16 +369,16 @@ export function StoreCommunityHub({
                 {isEn ? (
                   <>
                     Spend{' '}
-                    <span className="font-mono-num text-zinc-950 dark:text-white font-bold">
-                      {MYSTERY_DROP_PRICE} U
+                    <span dir="ltr" className="font-mono-num text-zinc-950 dark:text-white font-bold">
+                      {formatU(MYSTERY_DROP_PRICE)} uollar
                     </span>{' '}
                     to draw a random unowned cosmetic item from the mystery pool.
                   </>
                 ) : (
                   <>
                     ادفع{' '}
-                    <span className="font-mono-num text-zinc-950 dark:text-white font-bold">
-                      {MYSTERY_DROP_PRICE} U
+                    <span dir="ltr" className="font-mono-num text-zinc-950 dark:text-white font-bold">
+                      {formatU(MYSTERY_DROP_PRICE)} uollar
                     </span>{' '}
                     لتفتح لك القرعة عنصراً عشوائياً من مجموعة الألقاب والشارات والوجوه غير المملوكة لديك.
                   </>
@@ -309,16 +394,275 @@ export function StoreCommunityHub({
             <button
               type="button"
               onClick={handleMysteryClick}
-              disabled={user.balance < MYSTERY_DROP_PRICE}
+              disabled={!user.isAdmin && uollarBalance < MYSTERY_DROP_PRICE}
               className="min-h-[48px] px-6 py-3 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black font-bold text-sm hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Sparkles className="w-4 h-4" />
               <span>
                 {isEn
-                  ? `Open Mystery Drop (${MYSTERY_DROP_PRICE} U)`
-                  : `افتح صندوق الغموض (${MYSTERY_DROP_PRICE} U)`}
+                  ? `Open Mystery Drop (${formatU(MYSTERY_DROP_PRICE)} uollar)`
+                  : `افتح صندوق الغموض (${formatU(MYSTERY_DROP_PRICE)} uollar)`}
               </span>
             </button>
+          </section>
+
+          {/* Egyptian Proverbs Box (Linked to arz.wikipedia.org) */}
+          <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#2b2b2b] rounded-2xl p-5 sm:p-6 space-y-4 transition-colors">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1.5 max-w-2xl">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  <BookOpen className="w-4 h-4 text-zinc-950 dark:text-white shrink-0" />
+                  <span>
+                    {isEn
+                      ? 'Egyptian Proverbs Box · Linked to Wikipedia Masri'
+                      : 'box أمثال مصريه · مربوط بويكيبيديا مصرى'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <a
+                    href={EGYPTIAN_PROVERBS_WIKI_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-zinc-800 dark:text-zinc-200 hover:underline"
+                  >
+                    <span>
+                      {isEn ? 'Egyptian Proverbs List' : 'لستة الأمثال المصرية'}
+                    </span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+                <h3 className="text-lg sm:text-xl font-bold text-zinc-950 dark:text-white">
+                  {isEn
+                    ? 'box أمثال مصريه — Egyptian Proverbs Box'
+                    : 'box أمثال مصريه — اكتشف مثل مصري ومعناه'}
+                </h3>
+                <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                  {isEn ? (
+                    <>
+                      Spend{' '}
+                      <span dir="ltr" className="font-mono-num text-zinc-950 dark:text-white font-bold">
+                        {formatU(EGYPTIAN_PROVERBS_BOX_PRICE)} uollar
+                      </span>{' '}
+                      to search the linked Egyptian Arabic Wikipedia proverbs list and reveal an authentic Egyptian proverb along with its meaning.
+                    </>
+                  ) : (
+                    <>
+                      ادفع{' '}
+                      <span dir="ltr" className="font-mono-num text-zinc-950 dark:text-white font-bold">
+                        {formatU(EGYPTIAN_PROVERBS_BOX_PRICE)} uollar
+                      </span>{' '}
+                      ليبحث الصندوق داخل صفحة لستة الأمثال المصرية على ويكيبيديا مصرى ويطلعلك مثل مصري أصيل ومعناه.
+                    </>
+                  )}
+                </p>
+              </div>
+
+              <span dir="ltr" className="font-mono-num text-sm font-bold text-zinc-950 dark:text-white shrink-0">
+                {formatU(EGYPTIAN_PROVERBS_BOX_PRICE)} uollar
+              </span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-zinc-400 absolute top-1/2 -translate-y-1/2 start-3.5 pointer-events-none" />
+                <input
+                  type="text"
+                  value={proverbQuery}
+                  onChange={(e) => {
+                    setProverbQuery(e.target.value);
+                    if (proverbError) setProverbError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleOpenProverbsClick();
+                    }
+                  }}
+                  maxLength={40}
+                  placeholder={
+                    isEn
+                      ? 'Optional keyword (e.g., باب, حمار, عيش)...'
+                      : 'كلمة مفتاحية للبحث (اختياري) مثل: باب، حمار، عيش...'
+                  }
+                  className="w-full min-h-[46px] ps-10 pe-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-sm text-zinc-950 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:border-zinc-950 dark:focus:border-white"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleOpenProverbsClick()}
+                disabled={
+                  proverbLoading ||
+                  (!user.isAdmin && uollarBalance < EGYPTIAN_PROVERBS_BOX_PRICE)
+                }
+                className="min-h-[46px] px-5 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black font-bold text-sm hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {proverbLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>
+                      {isEn
+                        ? 'Searching Wikipedia...'
+                        : 'جاري البحث في ويكيبيديا...'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Box className="w-4 h-4" />
+                    <span>
+                      {isEn
+                        ? `Open Proverbs Box (${formatU(EGYPTIAN_PROVERBS_BOX_PRICE)} uollar)`
+                        : `افتح box أمثال مصريه (${formatU(EGYPTIAN_PROVERBS_BOX_PRICE)} uollar)`}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {proverbError && (
+              <p className="text-xs sm:text-sm font-semibold text-red-600 dark:text-red-400" role="alert">
+                {proverbError}
+              </p>
+            )}
+
+            {activeProverb && (
+              <div className="rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#2a2a2a] p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  <span>
+                    {activeProverb.source === 'wikipedia'
+                      ? isEn
+                        ? 'Fetched live from Wikipedia Masri'
+                        : 'تم الجلب مباشرة من ويكيبيديا مصرى'
+                      : isEn
+                      ? 'From Wikipedia Egyptian Proverbs archive'
+                      : 'من أرشيف أمثال ويكيبيديا مصرى'}
+                    {activeProverb.category ? ` · ${activeProverb.category}` : ''}
+                  </span>
+                  <a
+                    href={activeProverb.wikiUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-zinc-800 dark:text-zinc-200 hover:underline"
+                  >
+                    <span>
+                      {isEn ? 'Read on Wikipedia' : 'اقرأ على ويكيبيديا'}
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+
+                <p className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white leading-relaxed">
+                  «{activeProverb.proverb}»
+                </p>
+
+                <div className="pt-2.5 border-t border-zinc-200 dark:border-[#222222] space-y-2">
+                  <p className="text-xs sm:text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed">
+                    <span className="font-bold text-zinc-950 dark:text-white">
+                      {isEn ? 'Meaning: ' : 'معنى المثل: '}
+                    </span>
+                    {activeProverb.meaning}
+                  </p>
+
+                  {activeProverb.story && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setShowProverbStory((prev) => !prev)}
+                        className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>
+                          {showProverbStory
+                            ? isEn
+                              ? 'Hide origin story'
+                              : 'إخفاء قصة المثل'
+                            : isEn
+                            ? 'Show origin story'
+                            : 'عرض قصة المثل'}
+                        </span>
+                        {showProverbStory ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      {showProverbStory && (
+                        <p className="mt-1.5 text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                          {activeProverb.story}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyCode(
+                        'active-proverb',
+                        `${activeProverb.proverb}\n${isEn ? 'Meaning' : 'المعنى'}: ${activeProverb.meaning}`
+                      )
+                    }
+                    className="min-h-[38px] px-3 rounded-lg bg-zinc-100 dark:bg-[#1d1d1d] border border-zinc-200 dark:border-[#2e2e2e] text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:border-zinc-400 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {copiedCodeId === 'active-proverb' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>{isEn ? 'Copied' : 'تم النسخ'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>{isEn ? 'Copy Proverb & Meaning' : 'نسخ المثل والمعنى'}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {savedProverbs.length > 0 && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowProverbHistory((prev) => !prev)}
+                  className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>
+                    {isEn
+                      ? `Unlocked proverbs collection (${savedProverbs.length})`
+                      : `الأمثال التي فتحتها (${savedProverbs.length})`}
+                  </span>
+                  {showProverbHistory ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+
+                {showProverbHistory && (
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {savedProverbs.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveProverb(item);
+                          setShowProverbStory(false);
+                        }}
+                        className="text-start p-3 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626] hover:border-zinc-500 dark:hover:border-zinc-400 transition-colors space-y-1 cursor-pointer"
+                      >
+                        <p className="text-xs sm:text-sm font-bold text-zinc-950 dark:text-white truncate">
+                          «{item.proverb}»
+                        </p>
+                        <p className="text-xs text-zinc-600 dark:text-zinc-400 line-clamp-2 leading-relaxed">
+                          {item.meaning}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Price Ladder & Category Filters */}
@@ -330,9 +674,9 @@ export function StoreCommunityHub({
                   ? `All Items (${STORE_CATALOG.length})`
                   : `كل العناصر (${STORE_CATALOG.length})`,
               },
-              { id: 'starter', label: isEn ? 'Starter (25-50 U)' : 'رخيصة (25-50 U)' },
-              { id: 'mid', label: isEn ? 'Mid Tier (150-400 U)' : 'متوسطة (150-400 U)' },
-              { id: 'rare', label: isEn ? 'Rare (1000+ U)' : 'نادرة (1000+ U)' },
+              { id: 'starter', label: isEn ? 'Starter (0.25-0.5 uollar)' : 'رخيصة (0.25-0.5 uollar)' },
+              { id: 'mid', label: isEn ? 'Mid Tier (1.5-4 uollar)' : 'متوسطة (1.5-4 uollar)' },
+              { id: 'rare', label: isEn ? 'Rare (10+ uollar)' : 'نادرة (10+ uollar)' },
               { id: 'limited', label: isEn ? 'Limited & Seasonal' : 'محدودة وموسمية' },
             ].map((f) => (
               <button
@@ -366,7 +710,7 @@ export function StoreCommunityHub({
                 typeof item.seasonalEndsAtMs === 'number' &&
                 nowMs > item.seasonalEndsAtMs &&
                 !isOwnedPermanent;
-              const canAfford = user.balance >= item.price;
+              const canAfford = Boolean(user.isAdmin) || uollarBalance >= item.price;
 
               const remainingHours =
                 typeof item.seasonalEndsAtMs === 'number' && item.seasonalEndsAtMs > nowMs
@@ -390,8 +734,8 @@ export function StoreCommunityHub({
                           ? 'Permanent'
                           : 'دائم'}
                       </span>
-                      <span className="font-mono-num text-sm font-bold text-zinc-950 dark:text-white shrink-0">
-                        {item.price.toLocaleString('en-US')} U
+                      <span dir="ltr" className="font-mono-num text-sm font-bold text-zinc-950 dark:text-white shrink-0">
+                        {formatU(item.price)} uollar
                       </span>
                     </div>
 
@@ -448,6 +792,11 @@ export function StoreCommunityHub({
                             Abc
                           </span>
                         )}
+                        {item.kind === 'game' && (
+                          <span className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-zinc-950 text-white dark:bg-white dark:text-black">
+                            <Crosshair className="w-4 h-4" />
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -461,12 +810,24 @@ export function StoreCommunityHub({
                     {isOwnedPermanent ? (
                       <button
                         type="button"
-                        onClick={() => setSection('locker')}
+                        onClick={() => {
+                          if (item.kind === 'game' && onOpenGames) {
+                            onOpenGames();
+                          } else {
+                            setSection('locker');
+                          }
+                        }}
                         className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-50 dark:bg-[#161616] border border-emerald-400 dark:border-emerald-700/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:border-emerald-600 dark:hover:border-emerald-500 transition-colors"
                       >
                         <Check className="w-4 h-4" />
                         <span>
-                          {isEn ? 'Owned · Equip in Locker' : 'مملوك · خصّص من الخزانة'}
+                          {item.kind === 'game'
+                            ? isEn
+                              ? 'Owned · Play in Games Box'
+                              : 'مملوك · العب في صندوق الألعاب'
+                            : isEn
+                            ? 'Owned · Equip in Locker'
+                            : 'مملوك · خصّص من الخزانة'}
                         </span>
                       </button>
                     ) : isSoldOut ? (
@@ -496,15 +857,15 @@ export function StoreCommunityHub({
                       >
                         {!canAfford
                           ? isEn
-                            ? `Need ${formatU(item.price - user.balance)} more U`
-                            : `تحتاج ${formatU(item.price - user.balance)} U إضافية`
+                            ? `Need ${formatU(roundU(item.price - uollarBalance))} more uollar`
+                            : `تحتاج ${formatU(roundU(item.price - uollarBalance))} uollar إضافية`
                           : item.requiresInput
                           ? isEn
-                            ? `Redeem & Submit (${item.price} U)`
-                            : `استبدال وإرسال (${item.price} U)`
+                            ? `Redeem & Submit (${formatU(item.price)} uollar)`
+                            : `استبدال وإرسال (${formatU(item.price)} uollar)`
                           : isEn
-                          ? `Buy Now (${item.price} U)`
-                          : `شراء الآن (${item.price} U)`}
+                          ? `Buy Now (${formatU(item.price)} uollar)`
+                          : `شراء الآن (${formatU(item.price)} uollar)`}
                       </button>
                     )}
                   </div>
@@ -861,7 +1222,7 @@ export function StoreCommunityHub({
                   }}
                   className="min-h-[38px] px-3 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors cursor-pointer"
                 >
-                  {isEn ? 'Pin a Note (45 U)' : 'تثبيت رسالة (45 U)'}
+                  {isEn ? 'Pin a Note (0.45 uollar)' : 'تثبيت رسالة (0.45 uollar)'}
                 </button>
               </div>
 
@@ -872,8 +1233,8 @@ export function StoreCommunityHub({
                   </p>
                   <p className="text-xs text-zinc-500">
                     {isEn
-                      ? 'Pin a short message at the top of the wallet for 24 hours (burns 45 U)'
-                      : 'ثبّت رسالتك القصيرة لتظهر أعلى المحفظة للجميع لمدة 24 ساعة وتستهلك 45 U'}
+                      ? 'Pin a short message at the top of the wallet for 24 hours (0.45 uollar)'
+                      : 'ثبّت رسالتك القصيرة لتظهر أعلى المحفظة للجميع لمدة 24 ساعة مقابل 0.45 uollar'}
                   </p>
                 </div>
               ) : (
@@ -1103,7 +1464,7 @@ export function StoreCommunityHub({
                   }}
                   className="min-h-[38px] px-3 rounded-xl bg-white dark:bg-[#181818] border border-zinc-300 dark:border-[#343434] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs font-bold transition-colors cursor-pointer"
                 >
-                  {isEn ? 'Suggest Idea (50 U)' : 'اقترح فكرة (50 U)'}
+                  {isEn ? 'Suggest Idea (0.5 uollar)' : 'اقترح فكرة (0.5 uollar)'}
                 </button>
               </div>
 
@@ -1114,8 +1475,8 @@ export function StoreCommunityHub({
                   </p>
                   <p className="text-xs text-zinc-500">
                     {isEn
-                      ? 'Use a Priority Idea Ticket (50 U) to propose a challenge or feature for community upvotes'
-                      : 'استخدم تذكرة اقتراح (50 U) لإرسال فكرة أو تحدٍ ليتم تصويت المجتمع عليها'}
+                      ? 'Use a Priority Idea Ticket (0.5 uollar) to propose a challenge or feature for community upvotes'
+                      : 'استخدم تذكرة اقتراح (0.5 uollar) لإرسال فكرة أو تحدٍ ليتم تصويت المجتمع عليها'}
                   </p>
                 </div>
               ) : (
@@ -1251,10 +1612,10 @@ export function StoreCommunityHub({
                     const item = getStoreItemById('perk_backstage');
                     if (item) handleBuyClick(item);
                   }}
-                  disabled={user.balance < 1000}
+                  disabled={!user.isAdmin && uollarBalance < 10}
                   className="min-h-[44px] px-5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:bg-zinc-200 dark:disabled:bg-[#1a1a1a] disabled:text-zinc-500 text-xs sm:text-sm font-bold cursor-pointer disabled:cursor-not-allowed"
                 >
-                  {isEn ? 'Unlock Vault (1,000 U)' : 'فتح الخزنة (1,000 U)'}
+                  {isEn ? 'Unlock Vault (10 uollar)' : 'فتح الخزنة (10 uollar)'}
                 </button>
               )}
             </div>
@@ -1298,8 +1659,8 @@ export function StoreCommunityHub({
                 </p>
                 <p className="text-xs text-zinc-500">
                   {isEn
-                    ? 'Unlock for 1,000 U to immediately access downloadable templates and design files.'
-                    : 'عند فتح الخزنة مقابل 1,000 U ستظهر لك روابط التنزيل المباشرة للملفات والقوالب فوراً.'}
+                    ? 'Unlock for 10 uollar to immediately access downloadable templates and design files.'
+                    : 'عند فتح الخزنة مقابل 10 uollar ستظهر لك روابط التنزيل المباشرة للملفات والقوالب فوراً.'}
                 </p>
               </div>
             )}
@@ -1320,8 +1681,8 @@ export function StoreCommunityHub({
                 <h3 className="text-base font-bold text-zinc-950 dark:text-white">
                   {promptItem.name}
                 </h3>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 font-mono-num">
-                  {isEn ? `Cost: ${promptItem.price} U` : `التكلفة: ${promptItem.price} U`}
+                <p dir="ltr" className="text-xs text-zinc-500 dark:text-zinc-400 font-mono-num">
+                  {isEn ? `Cost: ${formatU(promptItem.price)} uollar` : `التكلفة: ${formatU(promptItem.price)} uollar`}
                 </p>
               </div>
               <button
@@ -1364,8 +1725,8 @@ export function StoreCommunityHub({
                   className="flex-1 min-h-[44px] px-4 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black font-bold text-xs sm:text-sm hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors cursor-pointer"
                 >
                   {isEn
-                    ? `Confirm & Spend ${promptItem.price} U`
-                    : `تأكيد واستهلاك ${promptItem.price} U`}
+                    ? `Confirm & Spend ${formatU(promptItem.price)} uollar`
+                    : `تأكيد واستهلاك ${formatU(promptItem.price)} uollar`}
                 </button>
                 <button
                   type="button"

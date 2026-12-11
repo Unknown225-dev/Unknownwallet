@@ -50,6 +50,7 @@ export function getTransactionLabel(type: TransactionType, lang: AppLanguage): s
       conditional_out: 'Conditional Sent',
       conditional_in: 'Conditional Claimed',
       store_purchase: 'Store Purchase',
+      convert_uollar: 'Convert to uollar',
       welcome: 'Welcome Bonus',
     };
     return map[type];
@@ -65,6 +66,7 @@ export function getTransactionLabel(type: TransactionType, lang: AppLanguage): s
     conditional_out: 'تحويل مشروط صادر',
     conditional_in: 'استلام تحويل مشروط',
     store_purchase: 'شراء من المتجر',
+    convert_uollar: 'تحويل إلى uollar',
     welcome: 'رصيد ترحيبي',
   };
   return map[type];
@@ -150,20 +152,20 @@ export function getTierLabelLocalized(tier: PriceTier, lang: AppLanguage): strin
   if (lang === 'en') {
     switch (tier) {
       case 'starter':
-        return 'Starter · Quick Pick (25-50 U)';
+        return 'Starter · Quick Pick (0.25-0.5 uollar)';
       case 'mid':
-        return 'Mid · Identity & Voice (150-400 U)';
+        return 'Mid · Identity & Voice (1.5-4 uollar)';
       case 'rare':
-        return 'Rare · Long-Term Goal (1000+ U)';
+        return 'Rare · Long-Term Goal (10+ uollar)';
     }
   }
   switch (tier) {
     case 'starter':
-      return 'رخيص · بداية سريعة (25-50 U)';
+      return 'رخيص · بداية سريعة (0.25-0.5 uollar)';
     case 'mid':
-      return 'متوسط · تميّز وتفاعل (150-400 U)';
+      return 'متوسط · تميّز وتفاعل (1.5-4 uollar)';
     case 'rare':
-      return 'نادر · هدف طويل المدى (1000+ U)';
+      return 'نادر · هدف طويل المدى (10+ uollar)';
   }
 }
 
@@ -210,6 +212,10 @@ const STORE_EN_COPY: Record<
     subtitle: 'Submit a new challenge or feature idea for priority community voting',
     inputLabel: 'Write your idea or challenge',
     inputPlaceholder: 'e.g., Daily 100 tasbih streak or quick chess',
+  },
+  game_killerman: {
+    name: 'Killerman (3D FPS Game)',
+    subtitle: 'Counter-Strike-style 3D first-person shooter — permanently unlocks inside your Mini-Games box',
   },
   face_star: {
     name: 'Logo Face ★‿★',

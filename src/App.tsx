@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { deleteDoc, doc } from 'firebase/firestore';
 import {
+  ArrowLeftRight,
   BookOpen,
   CheckSquare,
   Gamepad2,
   History,
   LayoutGrid,
+  Lock,
   LogOut,
   MoonStar,
   Pin,
@@ -35,10 +37,13 @@ import { BalanceStatusBar } from './components/BalanceStatusBar';
 import { BrandMark } from './components/BrandMark';
 import { Coin3D } from './components/Coin3D';
 import { ConditionalTransfersPanel } from './components/ConditionalTransfersPanel';
+import { ConvertUollarModal } from './components/ConvertUollarModal';
+import { EgyptianFoodBankCard } from './components/EgyptianFoodBankCard';
 import { FriendsHub } from './components/FriendsHub';
 import { GamesModule } from './components/GamesModule';
 import { GroupsHub } from './components/GroupsHub';
 import { OathModal } from './components/OathModal';
+import { PasscodeLockScreen } from './components/PasscodeLockScreen';
 import { PrayersModule } from './components/PrayersModule';
 import { ProfileBadgeList } from './components/ProfileBadges';
 import { SettingsModule } from './components/SettingsModule';
@@ -96,6 +101,7 @@ import {
   createEmptyPrayers,
   DEFAULT_COMMUNITY_STATE,
   DEFAULT_PREFERENCES,
+  EFB_DONATION_REWARD,
   formatU,
   getGameRewardForBalance,
   getPrayerRewardForBalance,
@@ -119,8 +125,11 @@ import {
   TASKS_MILESTONE_STEP,
   toMemberUid,
   UiPrefs,
+  UOLLAR_EXCHANGE_RATE,
+  verifyWalletPasscode,
 } from './storage';
 import { getStoreItemLocalized, getTitleTextLocalized } from './i18n';
+import { EGYPTIAN_PROVERBS_BOX_PRICE } from './egyptianProverbs';
 import {
   getStoreItemById,
   MYSTERY_DROP_POOL_IDS,
@@ -205,6 +214,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [pendingOath, setPendingOath] = useState<PendingOathAction | null>(null);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
+  const [isConvertOpen, setIsConvertOpen] = useState(false);
+  const [unlockedWalletIds, setUnlockedWalletIds] = useState<Record<string, boolean>>({});
   const [dismissedPinnedId, setDismissedPinnedId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
 
@@ -798,6 +809,7 @@ export default function App() {
       void signOutFirebase().catch(console.error);
     }
     setAdminSession(null);
+    setUnlockedWalletIds({});
     setStore((prev) => ({ ...prev, activeUserId: null }));
     setActiveTab('overview');
     setPendingOath(null);
@@ -1099,6 +1111,17 @@ export default function App() {
     });
   };
 
+  const handleRequestClaimEfbDonation = () => {
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    setPendingOath({
+      kind: 'efb_donation',
+      label: isEn
+        ? 'Donated to Egyptian Food Bank (General Donation)'
+        : 'التبرع لبنك الطعام المصري (التبرع العام)',
+      reward: EFB_DONATION_REWARD,
+    });
+  };
+
   // Mandatory Oath Handlers
   const handleConfirmOath = () => {
     if (!pendingOath || !activeUser) return;
@@ -1355,7 +1378,7 @@ export default function App() {
         setAdminSession(nextUser);
       }
       syncGoogleUser(nextUser, [newTx]);
-    } else {
+    } else if (current.kind === 'task') {
       const targetTask = activeUser.tasks.find((t) => t.id === current.taskId);
       if (!targetTask || targetTask.completed) return;
 
@@ -1407,10 +1430,33 @@ export default function App() {
       }
     }
 
+    if (current.kind === 'efb_donation') {
+      const cleanReward = roundU(current.reward);
+      const newTx = makeTransaction({
+        title: isEn
+          ? 'Egyptian Food Bank Donation (+10,000 U)'
+          : 'تبرع لبنك الطعام المصري (+10,000 U)',
+        type: 'task',
+        amount: cleanReward,
+      });
+      const nextUser: UserAccount = {
+        ...activeUser,
+        balance: activeUser.isAdmin
+          ? activeUser.balance
+          : roundU(activeUser.balance + cleanReward),
+        transactions: [newTx, ...activeUser.transactions],
+      };
+      updateActiveUser(() => nextUser);
+      syncGoogleUser(nextUser, [newTx]);
+      customToastMessage = isEn
+        ? `May Allah accept your donation! +${formatU(cleanReward)} U added to your wallet`
+        : `تقبل الله تبرعك! تمت إضافة +${formatU(cleanReward)} U إلى محفظتك`;
+    }
+
     const oathSound =
       current.kind === 'conditional_transfer'
         ? 'transfer'
-        : current.kind === 'task' && customToastMessage
+        : current.kind === 'efb_donation' || (current.kind === 'task' && customToastMessage)
         ? 'reward'
         : 'task';
     playSoundEffect(oathSound, userPrefs.soundEnabled);
@@ -1960,8 +2006,11 @@ export default function App() {
       return isEn ? 'This seasonal event has ended.' : 'انتهى وقت هذا العنصر الموسمي.';
     }
 
-    if (activeUser.balance < item.price) {
-      return isEn ? 'Insufficient balance.' : 'الرصيد المتاح غير كافٍ.';
+    const curUollarBalance = roundU(activeUser.uollarBalance ?? 0);
+    if (!activeUser.isAdmin && curUollarBalance < item.price) {
+      return isEn
+        ? 'Insufficient uollar balance. Convert U points to uollar first.'
+        : 'رصيد uollar المتاح غير كافٍ. حوّل نقاط U إلى uollar أولاً.';
     }
 
     let nextCosmetics: UserCosmetics = { ...curCosmetics };
@@ -2066,9 +2115,9 @@ export default function App() {
 
     const nextUser: UserAccount = {
       ...activeUser,
-      balance: activeUser.isAdmin
-        ? activeUser.balance
-        : roundU(activeUser.balance - item.price),
+      uollarBalance: activeUser.isAdmin
+        ? curUollarBalance
+        : roundU(curUollarBalance - item.price),
       cosmetics: nextCosmetics,
       transactions: [tx, ...activeUser.transactions],
     };
@@ -2122,8 +2171,8 @@ export default function App() {
     playSoundEffect('purchase', userPrefs.soundEnabled);
     pushToast(
       isEn
-        ? `Purchased & activated "${localizedItem.name}" (-${item.price} U)`
-        : `تم شراء وتفعيل "${localizedItem.name}" (-${item.price} U)`,
+        ? `Purchased & activated "${localizedItem.name}" (-${formatU(item.price)} uollar)`
+        : `تم شراء وتفعيل "${localizedItem.name}" (-${formatU(item.price)} uollar)`,
       'positive'
     );
     return null;
@@ -2135,11 +2184,12 @@ export default function App() {
     refundAmount?: number;
   } => {
     if (!activeUser) return { error: isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.' };
-    if (activeUser.balance < MYSTERY_DROP_PRICE) {
+    const curUollarBalance = roundU(activeUser.uollarBalance ?? 0);
+    if (!activeUser.isAdmin && curUollarBalance < MYSTERY_DROP_PRICE) {
       return {
         error: isEn
-          ? `You need ${MYSTERY_DROP_PRICE} U to open a Mystery Drop.`
-          : `تحتاج ${MYSTERY_DROP_PRICE} U لفتح صندوق الغموض.`,
+          ? `You need ${formatU(MYSTERY_DROP_PRICE)} uollar to open a Mystery Drop.`
+          : `تحتاج ${formatU(MYSTERY_DROP_PRICE)} uollar لفتح صندوق الغموض.`,
       };
     }
 
@@ -2168,9 +2218,9 @@ export default function App() {
       });
       const nextUser: UserAccount = {
         ...activeUser,
-        balance: activeUser.isAdmin
-          ? activeUser.balance
-          : roundU(activeUser.balance - MYSTERY_DROP_PRICE),
+        uollarBalance: activeUser.isAdmin
+          ? curUollarBalance
+          : roundU(curUollarBalance - MYSTERY_DROP_PRICE),
         cosmetics: nextCosmetics,
         transactions: [tx, ...activeUser.transactions],
       };
@@ -2187,19 +2237,19 @@ export default function App() {
       return { rewardName: wonItem.name };
     }
 
-    const refund = 25;
-    const netCost = MYSTERY_DROP_PRICE - refund;
+    const refund = 0.25;
+    const netCost = roundU(MYSTERY_DROP_PRICE - refund);
     const passName = isEn ? 'Transfer Highlight Pass' : 'بطاقة تمييز تحويل';
     const tx = makeTransaction({
       title: isEn
-        ? 'Mystery Drop: Transfer Highlight Pass + 25 U refund'
-        : 'صندوق الغموض: بطاقة تمييز تحويل + استرداد 25 U',
+        ? 'Mystery Drop: Transfer Highlight Pass + 0.25 uollar refund'
+        : 'صندوق الغموض: بطاقة تمييز تحويل + استرداد 0.25 uollar',
       type: 'store_purchase',
       amount: -netCost,
     });
     const nextUser: UserAccount = {
       ...activeUser,
-      balance: activeUser.isAdmin ? activeUser.balance : roundU(activeUser.balance - netCost),
+      uollarBalance: activeUser.isAdmin ? curUollarBalance : roundU(curUollarBalance - netCost),
       cosmetics: {
         ...curCosmetics,
         highlightTransferPasses: curCosmetics.highlightTransferPasses + 1,
@@ -2210,6 +2260,85 @@ export default function App() {
     syncGoogleUser(nextUser, [tx]);
     playSoundEffect('reward', userPrefs.soundEnabled);
     return { rewardName: passName, refundAmount: refund };
+  };
+
+  const handleOpenProverbsBox = (proverbTitle: string): string | null => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const curUollarBalance = roundU(activeUser.uollarBalance ?? 0);
+    if (!activeUser.isAdmin && curUollarBalance < EGYPTIAN_PROVERBS_BOX_PRICE) {
+      return isEn
+        ? `You need ${formatU(EGYPTIAN_PROVERBS_BOX_PRICE)} uollar to open the Egyptian Proverbs Box.`
+        : `تحتاج ${formatU(EGYPTIAN_PROVERBS_BOX_PRICE)} uollar لفتح box أمثال مصريه.`;
+    }
+
+    const tx = makeTransaction({
+      title: isEn
+        ? `Egyptian Proverbs Box: ${proverbTitle}`
+        : `box أمثال مصريه: ${proverbTitle}`,
+      type: 'store_purchase',
+      amount: -EGYPTIAN_PROVERBS_BOX_PRICE,
+    });
+
+    const nextUser: UserAccount = {
+      ...activeUser,
+      uollarBalance: activeUser.isAdmin
+        ? curUollarBalance
+        : roundU(curUollarBalance - EGYPTIAN_PROVERBS_BOX_PRICE),
+      transactions: [tx, ...activeUser.transactions],
+    };
+
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser, [tx]);
+    playSoundEffect('reward', userPrefs.soundEnabled);
+    pushToast(
+      isEn
+        ? `Egyptian Proverb unlocked (-${formatU(EGYPTIAN_PROVERBS_BOX_PRICE)} uollar)`
+        : `تم فتح مثل مصري ومعناه (-${formatU(EGYPTIAN_PROVERBS_BOX_PRICE)} uollar)`,
+      'positive'
+    );
+    return null;
+  };
+
+  const handleConvertToUollar = (uAmount: number): string | null => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const safeU = roundU(uAmount);
+    const uollarGain = roundU(safeU / UOLLAR_EXCHANGE_RATE);
+    if (!Number.isFinite(safeU) || safeU < 1 || uollarGain < 0.01) {
+      return isEn
+        ? 'Minimum conversion is 1 U (0.01 uollar).'
+        : 'أقل مبلغ للتحويل هو 1 U (0.01 uollar).';
+    }
+    if (!activeUser.isAdmin && safeU > activeUser.balance) {
+      return isEn
+        ? 'Insufficient U balance for this conversion.'
+        : 'رصيد نقاط U المتاح غير كافٍ لإتمام التحويل.';
+    }
+
+    const tx = makeTransaction({
+      title: isEn
+        ? `Converted ${formatU(safeU)} U to ${formatU(uollarGain)} uollar`
+        : `تحويل ${formatU(safeU)} U إلى ${formatU(uollarGain)} uollar`,
+      type: 'convert_uollar',
+      amount: -safeU,
+    });
+
+    const nextUser: UserAccount = {
+      ...activeUser,
+      balance: activeUser.isAdmin ? activeUser.balance : roundU(activeUser.balance - safeU),
+      uollarBalance: roundU((activeUser.uollarBalance ?? 0) + uollarGain),
+      transactions: [tx, ...activeUser.transactions],
+    };
+
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser, [tx]);
+    playSoundEffect('reward', userPrefs.soundEnabled);
+    pushToast(
+      isEn
+        ? `Converted ${formatU(safeU)} U → +${formatU(uollarGain)} uollar`
+        : `تم تحويل ${formatU(safeU)} U إلى +${formatU(uollarGain)} uollar`,
+      'positive'
+    );
+    return null;
   };
 
   const handleUpdateCosmetics = (patch: Partial<UserCosmetics>) => {
@@ -3336,6 +3465,9 @@ export default function App() {
       theme: prefs.theme === 'light' ? 'light' : 'dark',
     });
     if (!activeUser) return;
+    if (prefs.passcodeEnabled && prefs.passcodeHash) {
+      setUnlockedWalletIds((prev) => ({ ...prev, [activeUser.id]: true }));
+    }
     const nextUser: UserAccount = { ...activeUser, preferences: prefs };
     updateActiveUser(() => nextUser);
     syncGoogleUser(nextUser);
@@ -3441,6 +3573,53 @@ export default function App() {
           onSignup={handleSignup}
           onGoogleSignIn={handleGoogleSignIn}
           onQuickSwitch={handleQuickSwitch}
+        />
+        <ToastStack toasts={toasts} />
+      </>
+    );
+  }
+
+  const isPasscodeActive = Boolean(
+    activeUser.preferences?.passcodeEnabled && activeUser.preferences?.passcodeHash
+  );
+
+  if (isPasscodeActive && !unlockedWalletIds[activeUser.id]) {
+    return (
+      <>
+        <PasscodeLockScreen
+          user={activeUser}
+          lang={currentLang}
+          theme={currentTheme}
+          onToggleLanguage={() =>
+            setUiPrefs((prev) => ({
+              ...prev,
+              language: prev.language === 'en' ? 'ar' : 'en',
+            }))
+          }
+          onToggleTheme={() =>
+            setUiPrefs((prev) => ({
+              ...prev,
+              theme: prev.theme === 'dark' ? 'light' : 'dark',
+            }))
+          }
+          onUnlock={(candidate) => {
+            const ok = verifyWalletPasscode(
+              candidate,
+              activeUser.preferences?.passcodeHash
+            );
+            if (ok) {
+              playSoundEffect('notify', userPrefs.soundEnabled);
+              setUnlockedWalletIds((prev) => ({ ...prev, [activeUser.id]: true }));
+              pushToast(
+                isEn ? 'Wallet unlocked' : 'تم فتح المحفظة بنجاح',
+                'positive'
+              );
+              return true;
+            }
+            playSoundEffect('penalty', userPrefs.soundEnabled);
+            return false;
+          }}
+          onLogout={handleLogout}
         />
         <ToastStack toasts={toasts} />
       </>
@@ -3651,7 +3830,21 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {isPasscodeActive && (
+              <button
+                type="button"
+                onClick={() => {
+                  playSoundEffect('tap', userPrefs.soundEnabled);
+                  setUnlockedWalletIds((prev) => ({ ...prev, [activeUser.id]: false }));
+                }}
+                aria-label={isEn ? 'Lock Wallet' : 'قفل المحفظة'}
+                className="min-h-[40px] px-3 py-2 rounded-xl bg-zinc-100 dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] hover:border-zinc-950 dark:hover:border-white/60 text-xs font-bold text-zinc-950 dark:text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{isEn ? 'Lock' : 'قفل'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleLogout}
@@ -3814,6 +4007,19 @@ export default function App() {
                   </span>
                 </div>
 
+                <div className="inline-flex flex-wrap items-center gap-2.5 px-3 py-2 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626]">
+                  <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                    {isEn ? 'uollar Balance' : 'رصيد uollar'}
+                  </span>
+                  <span dir="ltr" className="font-mono-num text-sm sm:text-base font-bold text-emerald-600 dark:text-emerald-400">
+                    {formatU(activeUser.uollarBalance ?? 0)} uollar
+                  </span>
+                  <span className="text-zinc-300 dark:text-zinc-700">|</span>
+                  <span dir="ltr" className="font-mono-num text-[11px] text-zinc-500 dark:text-zinc-400">
+                    100 U = 1 uollar
+                  </span>
+                </div>
+
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
                   {isEn
                     ? `unknown wallet · ${completedPrayersCount}/5 prayers today · ${pendingTasksCount} open tasks`
@@ -3848,6 +4054,18 @@ export default function App() {
                 >
                   <Send className="w-4 h-4" />
                   <span>{isEn ? 'Send U' : 'إرسال U'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSoundEffect('tap', userPrefs.soundEnabled);
+                    setIsConvertOpen(true);
+                  }}
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 text-white dark:bg-emerald-500 dark:text-zinc-950 text-xs sm:text-sm font-bold hover:bg-emerald-700 dark:hover:bg-emerald-400 transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                >
+                  <ArrowLeftRight className="w-4 h-4" />
+                  <span>{isEn ? 'Convert to uollar' : 'تحويل لـ uollar'}</span>
                 </button>
 
                 <button
@@ -3992,7 +4210,13 @@ export default function App() {
             />
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-7 space-y-6">
+              <div className="lg:col-span-7 space-y-6 min-w-0">
+                <EgyptianFoodBankCard
+                  transactions={activeUser.transactions}
+                  lang={currentLang}
+                  onClaimReward={handleRequestClaimEfbDonation}
+                />
+
                 <PrayersModule
                   prayers={activeUser.prayers}
                   lastPrayerDate={activeUser.lastPrayerDate}
@@ -4019,7 +4243,7 @@ export default function App() {
                 />
               </div>
 
-              <div className="lg:col-span-5 space-y-6">
+              <div className="lg:col-span-5 space-y-6 min-w-0">
                 <TasbihModule
                   tasbihTotal={activeUser.tasbihTotal}
                   lang={currentLang}
@@ -4031,6 +4255,8 @@ export default function App() {
                   soundEnabled={userPrefs.soundEnabled}
                   gameReward={currentGameReward}
                   tierMultiplier={tierMultiplier}
+                  ownedItems={activeCosmetics.ownedItems}
+                  onOpenStore={() => setActiveTab('store')}
                   onWinGame={handleWinGame}
                 />
 
@@ -4104,6 +4330,9 @@ export default function App() {
             lang={currentLang}
             onPurchaseItem={handlePurchaseStoreItem}
             onOpenMysteryDrop={handleOpenMysteryDrop}
+            onOpenProverbsBox={handleOpenProverbsBox}
+            onOpenGames={() => setActiveTab('games')}
+            onOpenConvertUollar={() => setIsConvertOpen(true)}
             onUpdateCosmetics={handleUpdateCosmetics}
             onCastPollVote={handleCastPollVote}
             onToggleUpvotePost={handleToggleUpvotePost}
@@ -4124,6 +4353,11 @@ export default function App() {
 
         {activeTab === 'tasks' && (
           <div className="space-y-6">
+            <EgyptianFoodBankCard
+              transactions={activeUser.transactions}
+              lang={currentLang}
+              onClaimReward={handleRequestClaimEfbDonation}
+            />
             <ConditionalTransfersPanel
               currentUserId={activeUser.id}
               currentUsername={activeUser.username}
@@ -4154,6 +4388,8 @@ export default function App() {
             soundEnabled={userPrefs.soundEnabled}
             gameReward={currentGameReward}
             tierMultiplier={tierMultiplier}
+            ownedItems={activeCosmetics.ownedItems}
+            onOpenStore={() => setActiveTab('store')}
             onWinGame={handleWinGame}
           />
         )}
@@ -4178,6 +4414,10 @@ export default function App() {
             onUpdateAvatar={handleUpdateAvatar}
             onUpdatePassword={handleUpdatePassword}
             onUpdatePreferences={handleUpdatePreferences}
+            onLockWallet={() => {
+              playSoundEffect('tap', userPrefs.soundEnabled);
+              setUnlockedWalletIds((prev) => ({ ...prev, [activeUser.id]: false }));
+            }}
             onExportData={handleExportData}
             onClearHistory={handleClearHistory}
             onDeleteAccount={handleDeleteAccount}
@@ -4261,6 +4501,18 @@ export default function App() {
         lang={currentLang}
         onClose={() => setIsTransferOpen(false)}
         onSubmitTransfer={handleSubmitTransfer}
+      />
+
+      {/* U Points -> uollar Conversion Modal */}
+      <ConvertUollarModal
+        isOpen={isConvertOpen}
+        currentBalance={activeUser.balance}
+        currentUollarBalance={activeUser.uollarBalance ?? 0}
+        isInfinite={isAdmin}
+        soundEnabled={userPrefs.soundEnabled}
+        lang={currentLang}
+        onClose={() => setIsConvertOpen(false)}
+        onConvert={handleConvertToUollar}
       />
 
       <ToastStack toasts={toasts} />

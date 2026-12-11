@@ -3,8 +3,11 @@ import {
   Camera,
   Check,
   Download,
+  Eye,
+  EyeOff,
   Globe,
   KeyRound,
+  Lock,
   Moon,
   RotateCcw,
   ShieldCheck,
@@ -23,7 +26,12 @@ import {
   UserAvatar,
 } from './UserAvatar';
 import { formatTimestampLocalized } from '../i18n';
-import { DEFAULT_PREFERENCES } from '../storage';
+import {
+  DEFAULT_PASSCODE_EXAMPLE,
+  DEFAULT_PREFERENCES,
+  hashWalletPasscode,
+  verifyWalletPasscode,
+} from '../storage';
 import { AppLanguage, AppTheme, UserAccount, UserPreferences } from '../types';
 
 interface SettingsModuleProps {
@@ -33,6 +41,7 @@ interface SettingsModuleProps {
   onUpdateAvatar: (avatar: string | undefined) => void;
   onUpdatePassword: (currentPassword: string, newPassword: string) => string | null;
   onUpdatePreferences: (prefs: UserPreferences) => void;
+  onLockWallet?: () => void;
   onExportData: () => void;
   onClearHistory: () => void;
   onDeleteAccount: () => void;
@@ -45,6 +54,7 @@ export function SettingsModule({
   onUpdateAvatar,
   onUpdatePassword,
   onUpdatePreferences,
+  onLockWallet,
   onExportData,
   onClearHistory,
   onDeleteAccount,
@@ -56,6 +66,9 @@ export function SettingsModule({
 
   const isGoogleUser = user.authProvider === 'google';
   const isAdminUser = Boolean(user.isAdmin);
+  const passcodeEnabled = Boolean(prefs.passcodeEnabled && prefs.passcodeHash);
+  const isUsingDefaultPasscode =
+    passcodeEnabled && verifyWalletPasscode(DEFAULT_PASSCODE_EXAMPLE, prefs.passcodeHash);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [nameInput, setNameInput] = useState(user.name);
@@ -68,11 +81,19 @@ export function SettingsModule({
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSaved, setPasswordSaved] = useState(false);
 
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [showPasscodeInput, setShowPasscodeInput] = useState(false);
+  const [passcodeError, setPasscodeError] = useState<string | null>(null);
+  const [passcodeSaved, setPasscodeSaved] = useState(false);
+
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
 
   useEffect(() => {
     setNameInput(user.name);
+    setPasscodeInput('');
+    setPasscodeError(null);
+    setPasscodeSaved(false);
   }, [user.id, user.name]);
 
   const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -130,6 +151,48 @@ export function SettingsModule({
       ...prefs,
       [key]: !prefs[key],
     });
+  };
+
+  const handleTogglePasscodeLock = () => {
+    setPasscodeError(null);
+    setPasscodeSaved(false);
+    if (passcodeEnabled) {
+      onUpdatePreferences({
+        ...prefs,
+        passcodeEnabled: false,
+      });
+      return;
+    }
+    const nextHash = prefs.passcodeHash || hashWalletPasscode(DEFAULT_PASSCODE_EXAMPLE);
+    onUpdatePreferences({
+      ...prefs,
+      passcodeEnabled: true,
+      passcodeHash: nextHash,
+    });
+  };
+
+  const handleSavePasscode = (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasscodeError(null);
+    setPasscodeSaved(false);
+    const clean = passcodeInput.trim();
+    if (clean.length < 4 || clean.length > 16) {
+      setPasscodeError(
+        isEn
+          ? 'Passcode must be between 4 and 16 characters.'
+          : 'يجب أن يكون رمز الحماية من 4 إلى 16 رقماً أو حرفاً.'
+      );
+      return;
+    }
+    const nextHash = hashWalletPasscode(clean);
+    onUpdatePreferences({
+      ...prefs,
+      passcodeEnabled: true,
+      passcodeHash: nextHash,
+    });
+    setPasscodeInput('');
+    setPasscodeSaved(true);
+    window.setTimeout(() => setPasscodeSaved(false), 2600);
   };
 
   const setLanguage = (nextLang: AppLanguage) => {
@@ -463,6 +526,151 @@ export function SettingsModule({
               </form>
             </section>
           )}
+
+          {/* Wallet Passcode Security Lock */}
+          <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-4 transition-colors">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Lock className="w-5 h-5 text-zinc-950 dark:text-white shrink-0" />
+                <div>
+                  <h2 className="text-lg font-bold text-zinc-950 dark:text-white">
+                    {isEn ? 'Wallet Passcode Lock' : 'قفل المحفظة (Passcode)'}
+                  </h2>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {isEn
+                      ? `Require a security passcode to enter the wallet (example: ${DEFAULT_PASSCODE_EXAMPLE})`
+                      : `طلب رمز أمان عند دخول المحفظة لمزيد من الحماية (مثال: ${DEFAULT_PASSCODE_EXAMPLE})`}
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`px-2 py-1 rounded-md text-[11px] font-bold shrink-0 ${
+                  passcodeEnabled
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                    : 'bg-zinc-200 dark:bg-[#1a1a1a] text-zinc-600 dark:text-zinc-400 border border-zinc-300 dark:border-[#2b2b2b]'
+                }`}
+              >
+                {passcodeEnabled
+                  ? isEn
+                    ? 'Enabled'
+                    : 'مفعّل'
+                  : isEn
+                  ? 'Off'
+                  : 'غير مفعّل'}
+              </span>
+            </div>
+
+            <div className="border border-zinc-200 dark:border-[#222222] rounded-xl bg-white dark:bg-[#121212] overflow-hidden">
+              <PreferenceRow
+                title={isEn ? 'Enable Passcode on Entry' : 'تفعيل القفل عند دخول المحفظة'}
+                description={
+                  isEn
+                    ? `Defaults to ${DEFAULT_PASSCODE_EXAMPLE} when first enabled — customize anytime below`
+                    : `يبدأ برمز المثال ${DEFAULT_PASSCODE_EXAMPLE} عند التفعيل لأول مرة ويمكنك تغييره لأي رمز تريده`
+                }
+                enabled={passcodeEnabled}
+                onToggle={handleTogglePasscodeLock}
+              />
+            </div>
+
+            {isUsingDefaultPasscode && (
+              <p className="text-xs text-zinc-600 dark:text-zinc-300 bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626] rounded-xl px-3.5 py-2.5 leading-relaxed">
+                {isEn
+                  ? `Active passcode is currently the example default (${DEFAULT_PASSCODE_EXAMPLE}). Enter your own passcode below to customize it.`
+                  : `القفل يعمل حالياً بالرمز الافتراضي (مثال: ${DEFAULT_PASSCODE_EXAMPLE}). يمكنك إدخال الرمز الذي تريده أدناه وحفظه.`}
+              </p>
+            )}
+
+            <form onSubmit={handleSavePasscode} className="space-y-3">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="settings-wallet-passcode"
+                  className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+                >
+                  {passcodeEnabled
+                    ? isEn
+                      ? `Change Passcode (e.g. ${DEFAULT_PASSCODE_EXAMPLE})`
+                      : `تغيير رمز المحفظة (مثال: ${DEFAULT_PASSCODE_EXAMPLE})`
+                    : isEn
+                    ? `Choose Custom Passcode (e.g. ${DEFAULT_PASSCODE_EXAMPLE})`
+                    : `اختيار رمز محفظة مخصص (مثال: ${DEFAULT_PASSCODE_EXAMPLE})`}
+                </label>
+                <div className="relative">
+                  <input
+                    id="settings-wallet-passcode"
+                    type={showPasscodeInput ? 'text' : 'password'}
+                    dir="ltr"
+                    minLength={4}
+                    maxLength={16}
+                    value={passcodeInput}
+                    onChange={(e) => {
+                      setPasscodeError(null);
+                      setPasscodeInput(e.target.value);
+                    }}
+                    placeholder={DEFAULT_PASSCODE_EXAMPLE}
+                    className="w-full min-h-[44px] ps-3.5 pe-11 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm font-mono-num text-left focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPasscodeInput((prev) => !prev)}
+                    aria-label={
+                      showPasscodeInput
+                        ? isEn
+                          ? 'Hide passcode'
+                          : 'إخفاء الرمز'
+                        : isEn
+                        ? 'Show passcode'
+                        : 'إظهار الرمز'
+                    }
+                    className="absolute inset-y-0 end-2 my-auto h-8 w-8 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                  >
+                    {showPasscodeInput ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {passcodeError && (
+                <p className="text-xs font-semibold text-red-600 dark:text-red-400" role="alert">
+                  {passcodeError}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="submit"
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black hover:opacity-90 text-xs sm:text-sm font-bold transition-opacity inline-flex items-center gap-2 cursor-pointer"
+                >
+                  {passcodeSaved && (
+                    <Check className="w-4 h-4 text-emerald-500 dark:text-emerald-600" />
+                  )}
+                  <span>
+                    {passcodeSaved
+                      ? isEn
+                        ? 'Passcode Saved'
+                        : 'تم حفظ الرمز وتفعيل القفل'
+                      : isEn
+                      ? 'Save Passcode'
+                      : 'حفظ الرمز وتفعيل القفل'}
+                  </span>
+                </button>
+
+                {passcodeEnabled && onLockWallet && (
+                  <button
+                    type="button"
+                    onClick={onLockWallet}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#2d2d2d] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>{isEn ? 'Lock Wallet Now' : 'قفل المحفظة الآن'}</span>
+                  </button>
+                )}
+              </div>
+            </form>
+          </section>
         </div>
 
         {/* Preferences & Data Management Column */}

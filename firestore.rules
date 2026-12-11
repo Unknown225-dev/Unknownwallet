@@ -48,6 +48,7 @@ service cloud.firestore {
           'email',
           'avatar',
           'balance',
+          'uollarBalance',
           'tasbihTotal',
           'completedTasksTotal',
           'lastPrayerDate',
@@ -74,6 +75,7 @@ service cloud.firestore {
         && data.balance is number
         && data.balance >= 0
         && data.balance <= 1000000000
+        && (!('uollarBalance' in data) || (data.uollarBalance is number && data.uollarBalance >= 0 && data.uollarBalance <= 1000000000))
         && data.tasbihTotal is int
         && data.tasbihTotal >= 0
         && (!('completedTasksTotal' in data) || (data.completedTasksTotal is int && data.completedTasksTotal >= 0))
@@ -104,7 +106,7 @@ service cloud.firestore {
         && data.type is string
         && data.type.size() >= 1
         && data.type.size() <= 32
-        && data.type in ['prayer', 'game', 'task', 'tasbih', 'penalty', 'transfer_out', 'transfer_in', 'conditional_out', 'conditional_in', 'store_purchase', 'welcome']
+        && data.type in ['prayer', 'game', 'task', 'tasbih', 'penalty', 'transfer_out', 'transfer_in', 'conditional_out', 'conditional_in', 'store_purchase', 'convert_uollar', 'welcome']
         && data.amount is number
         && data.amount >= -1000000000
         && data.amount <= 1000000000
@@ -471,6 +473,7 @@ service cloud.firestore {
           'email',
           'avatar',
           'balance',
+          'uollarBalance',
           'tasbihTotal',
           'completedTasksTotal',
           'lastPrayerDate',

@@ -39,7 +39,13 @@ export function OathModal({
               id="oath-modal-title"
               className="text-xl font-bold text-zinc-950 dark:text-white leading-snug"
             >
-              {isEn ? 'Did you truly complete this task?' : 'هل أتممت المهمة بالفعل؟'}
+              {action.kind === 'efb_donation'
+                ? isEn
+                  ? 'Did you donate to the Egyptian Food Bank?'
+                  : 'هل تبرعت لبنك الطعام المصري بالفعل؟'
+                : isEn
+                ? 'Did you truly complete this task?'
+                : 'هل أتممت المهمة بالفعل؟'}
             </h2>
           </div>
         </div>

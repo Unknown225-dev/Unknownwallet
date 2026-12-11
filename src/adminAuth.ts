@@ -117,6 +117,7 @@ export function buildInMemoryAdminAccount(preferences: UserPreferences): UserAcc
     password: '',
     isAdmin: true,
     balance: 999999999,
+    uollarBalance: 0,
     tasbihTotal: 0,
     completedTasksTotal: 0,
     lastPrayerDate: getTodayDateKey(),
