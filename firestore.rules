@@ -53,6 +53,7 @@ service cloud.firestore {
           'completedTasksTotal',
           'lastPrayerDate',
           'prayers',
+          'habitChallenges',
           'preferences',
           'cosmetics',
           'createdAt',
@@ -82,6 +83,7 @@ service cloud.firestore {
         && data.lastPrayerDate is string
         && data.lastPrayerDate.size() == 10
         && (!('prayers' in data) || data.prayers is map)
+        && (!('habitChallenges' in data) || (data.habitChallenges is list && data.habitChallenges.size() <= 20 && (data.habitChallenges.size() == 0 || data.habitChallenges[0] is map)))
         && (!('preferences' in data) || data.preferences is map)
         && (!('cosmetics' in data) || data.cosmetics is map)
         && data.createdAt is timestamp
@@ -478,6 +480,7 @@ service cloud.firestore {
           'completedTasksTotal',
           'lastPrayerDate',
           'prayers',
+          'habitChallenges',
           'preferences',
           'cosmetics',
           'updatedAt'

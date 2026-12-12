@@ -50,6 +50,9 @@
         "prayers": {
           "type": "object"
         },
+        "habitChallenges": {
+          "type": "array"
+        },
         "preferences": {
           "type": "object"
         },

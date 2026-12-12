@@ -1,7 +1,7 @@
 export const EGYPTIAN_PROVERBS_WIKI_URL =
   'https://arz.wikipedia.org/wiki/%D9%84%D8%B3%D8%AA%D8%A9_%D8%A7%D9%84%D8%A7%D9%85%D8%AB%D8%A7%D9%84_%D8%A7%D9%84%D9%85%D8%B5%D8%B1%D9%8A%D9%87';
 
-export const EGYPTIAN_PROVERBS_BOX_PRICE = 0.25;
+export const EGYPTIAN_PROVERBS_BOX_PRICE = 10;
 
 const WIKI_API_BASE = 'https://arz.wikipedia.org/w/api.php';
 const INDEX_CACHE_KEY = 'unknown_arz_proverbs_index_v1';

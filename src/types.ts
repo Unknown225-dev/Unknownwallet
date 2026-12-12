@@ -29,6 +29,21 @@ export interface AdminChallenge {
   createdAt: string;
 }
 
+export interface HabitChallenge {
+  id: string;
+  title: string;
+  targetDays: number;
+  goodHabits: string[];
+  badHabits: string[];
+  completedDayKeys: string[];
+  rewardAmount: number;
+  rewardClaimed: boolean;
+  relapseCount?: number;
+  lastResetAt?: string;
+  createdAt: string;
+  claimedAt?: string;
+}
+
 export type TransactionType =
   | 'prayer'
   | 'game'
@@ -178,6 +193,7 @@ export interface UserAccount {
   lastPrayerDate: string;
   prayers: PrayersMap;
   tasks: TaskItem[];
+  habitChallenges?: HabitChallenge[];
   transactions: TransactionRecord[];
   preferences?: UserPreferences;
   cosmetics?: UserCosmetics;
@@ -363,19 +379,25 @@ export type PendingOathAction =
       kind: 'efb_donation';
       label: string;
       reward: number;
+    }
+  | {
+      kind: 'habit_challenge';
+      challengeId: string;
+      label: string;
+      reward: number;
     };
 
 export type ActiveTab =
   | 'overview'
   | 'admin'
+  | 'deeni'
+  | 'donations'
+  | 'tasks'
+  | 'games'
+  | 'finance'
   | 'friends'
   | 'groups'
   | 'store'
-  | 'prayers'
-  | 'tasks'
-  | 'games'
-  | 'tasbih'
-  | 'history'
   | 'settings';
 
 export interface ToastNotice {

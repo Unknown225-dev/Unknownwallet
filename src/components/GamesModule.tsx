@@ -374,7 +374,7 @@ export function GamesModule({
   const [activeGame, setActiveGame] = useState<'xo' | 'rps' | 'stickman' | 'killerman'>('rps');
   const hasKillerman = ownedItems.includes(KILLERMAN_GAME_ID);
   const killermanItem = getStoreItemById(KILLERMAN_GAME_ID);
-  const killermanPrice = killermanItem?.price ?? 1.5;
+  const killermanPrice = killermanItem?.price ?? 30;
 
   const [board, setBoard] = useState<CellValue[]>(Array(9).fill(null));
   const [isComputerTurn, setIsComputerTurn] = useState(false);
@@ -398,7 +398,6 @@ export function GamesModule({
       : { w: 390, h: 844 }
   );
   const containerRef = useRef<HTMLElement | null>(null);
-  const nativeFsActiveRef = useRef(false);
   const rpsTimersRef = useRef<number[]>([]);
 
   const clearRpsTimers = () => {
@@ -439,7 +438,6 @@ export function GamesModule({
     unlockOrientation();
     try {
       if (typeof document !== 'undefined' && document.fullscreenElement) {
-        nativeFsActiveRef.current = false;
         void document.exitFullscreen?.().catch(() => undefined);
       }
     } catch {
@@ -455,24 +453,11 @@ export function GamesModule({
       return;
     }
 
+    // Use pure in-app full-viewport overlay instead of browser requestFullscreen()
+    // so Android Chrome does not show its bottom system "exit fullscreen" banner over game controls.
     setIsFullscreen(true);
-    try {
-      const el = containerRef.current;
-      if (el && typeof el.requestFullscreen === 'function') {
-        void el
-          .requestFullscreen()
-          .then(() => {
-            nativeFsActiveRef.current = true;
-            if (activeGame === 'stickman' || (activeGame === 'killerman' && hasKillerman)) {
-              lockLandscapeOrientation();
-            }
-          })
-          .catch(() => {
-            nativeFsActiveRef.current = false;
-          });
-      }
-    } catch {
-      nativeFsActiveRef.current = false;
+    if (activeGame === 'stickman' || (activeGame === 'killerman' && hasKillerman)) {
+      lockLandscapeOrientation();
     }
   };
 
@@ -489,7 +474,6 @@ export function GamesModule({
     updateViewportDimensions();
     window.addEventListener('resize', updateViewportDimensions);
     window.addEventListener('orientationchange', updateViewportDimensions);
-    document.addEventListener('fullscreenchange', updateViewportDimensions);
 
     const vv = window.visualViewport;
     vv?.addEventListener('resize', updateViewportDimensions);
@@ -503,7 +487,6 @@ export function GamesModule({
     return () => {
       window.removeEventListener('resize', updateViewportDimensions);
       window.removeEventListener('orientationchange', updateViewportDimensions);
-      document.removeEventListener('fullscreenchange', updateViewportDimensions);
       vv?.removeEventListener('resize', updateViewportDimensions);
       ro?.disconnect();
     };
@@ -516,24 +499,6 @@ export function GamesModule({
       unlockOrientation();
     }
   }, [isFullscreen, activeGame, hasKillerman, lockLandscapeOrientation, unlockOrientation]);
-
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      if (document.fullscreenElement === containerRef.current) {
-        nativeFsActiveRef.current = true;
-        setIsFullscreen(true);
-      } else if (nativeFsActiveRef.current && !document.fullscreenElement) {
-        nativeFsActiveRef.current = false;
-        setIsFullscreen(false);
-        unlockOrientation();
-      }
-    };
-
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    };
-  }, [unlockOrientation]);
 
   useEffect(() => {
     if (!isFullscreen) return;
@@ -558,13 +523,6 @@ export function GamesModule({
     return () => {
       clearRpsTimers();
       unlockOrientation();
-      try {
-        if (typeof document !== 'undefined' && document.fullscreenElement === containerRef.current) {
-          void document.exitFullscreen?.().catch(() => undefined);
-        }
-      } catch {
-        // Ignore cleanup errors
-      }
     };
   }, [unlockOrientation]);
 
@@ -692,7 +650,7 @@ export function GamesModule({
         isActionFullscreen
           ? 'fixed inset-0 w-screen h-[100dvh] z-50 bg-[#fafafa] dark:bg-[#0f0f10] overflow-hidden flex items-center justify-center'
           : isFullscreen
-          ? 'fixed inset-0 z-50 bg-zinc-50 dark:bg-[#0b0b0b] p-4 sm:p-8 overflow-y-auto flex flex-col justify-between gap-6 transition-colors'
+          ? 'fixed inset-0 w-screen h-[100dvh] z-50 bg-zinc-50 dark:bg-[#0b0b0b] px-4 sm:px-8 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] overflow-y-auto flex flex-col justify-between gap-6 transition-colors'
           : 'w-full min-w-0 overflow-hidden bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-5 transition-colors'
       }
     >

@@ -152,20 +152,20 @@ export function getTierLabelLocalized(tier: PriceTier, lang: AppLanguage): strin
   if (lang === 'en') {
     switch (tier) {
       case 'starter':
-        return 'Starter · Quick Pick (0.25-0.5 uollar)';
+        return 'Starter · Quick Pick (10-20 uollar)';
       case 'mid':
-        return 'Mid · Identity & Voice (1.5-4 uollar)';
+        return 'Mid · Identity & Voice (30-60 uollar)';
       case 'rare':
-        return 'Rare · Long-Term Goal (10+ uollar)';
+        return 'Rare · Long-Term Goal (70-100 uollar)';
     }
   }
   switch (tier) {
     case 'starter':
-      return 'رخيص · بداية سريعة (0.25-0.5 uollar)';
+      return 'رخيص · بداية سريعة (10-20 uollar)';
     case 'mid':
-      return 'متوسط · تميّز وتفاعل (1.5-4 uollar)';
+      return 'متوسط · تميّز وتفاعل (30-60 uollar)';
     case 'rare':
-      return 'نادر · هدف طويل المدى (10+ uollar)';
+      return 'نادر · هدف طويل المدى (70-100 uollar)';
   }
 }
 

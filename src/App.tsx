@@ -2,23 +2,26 @@ import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { deleteDoc, doc } from 'firebase/firestore';
 import {
+  ArrowLeft,
   ArrowLeftRight,
+  ArrowRight,
   BookOpen,
   CheckSquare,
   Gamepad2,
-  History,
+  HeartHandshake,
   LayoutGrid,
   Lock,
   LogOut,
+  Menu,
   MoonStar,
   Pin,
-  Repeat,
   Send,
   Settings,
   ShieldCheck,
   ShoppingBag,
   UserPlus,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -42,6 +45,7 @@ import { EgyptianFoodBankCard } from './components/EgyptianFoodBankCard';
 import { FriendsHub } from './components/FriendsHub';
 import { GamesModule } from './components/GamesModule';
 import { GroupsHub } from './components/GroupsHub';
+import { HabitChallengesModule } from './components/HabitChallengesModule';
 import { OathModal } from './components/OathModal';
 import { PasscodeLockScreen } from './components/PasscodeLockScreen';
 import { PrayersModule } from './components/PrayersModule';
@@ -109,11 +113,14 @@ import {
   getTierMultiplierForBalance,
   getTodayDateKey,
   GROUP_INITIAL_TREASURY,
+  HABIT_CHALLENGE_MAX_DAYS,
+  HABIT_CHALLENGE_MIN_DAYS,
   isFirebaseMemberUid,
   loadStore,
   loadUiPrefs,
   makeTransaction,
   normalizeCosmetics,
+  normalizeHabitChallenges,
   OATH_PENALTY,
   playSoundEffect,
   roundU,
@@ -153,6 +160,7 @@ import {
   GroupRecord,
   GroupTaskKind,
   GroupTaskRecord,
+  HabitChallenge,
   MemberProfile,
   PendingDirectTransfer,
   PendingOathAction,
@@ -179,31 +187,23 @@ function getNavItems(
     : [];
   if (lang === 'en') {
     return [
-      { id: 'overview', label: 'Overview' },
+      { id: 'overview', label: 'Home' },
       ...adminEntry,
-      { id: 'friends', label: 'Friends' },
-      { id: 'groups', label: 'Groups' },
-      { id: 'store', label: 'Store' },
-      { id: 'prayers', label: 'Prayers' },
+      { id: 'deeni', label: 'Deeni' },
+      { id: 'donations', label: 'Donations' },
       { id: 'tasks', label: 'Tasks' },
       { id: 'games', label: 'Games' },
-      { id: 'tasbih', label: 'Tasbih' },
-      { id: 'history', label: 'Activity' },
-      { id: 'settings', label: 'Settings' },
+      { id: 'finance', label: 'Transactions' },
     ];
   }
   return [
     { id: 'overview', label: 'الرئيسية' },
     ...adminEntry,
-    { id: 'friends', label: 'الأصدقاء' },
-    { id: 'groups', label: 'الجروبات' },
-    { id: 'store', label: 'المتجر' },
-    { id: 'prayers', label: 'الصلوات' },
-    { id: 'tasks', label: 'المهام' },
-    { id: 'games', label: 'الألعاب' },
-    { id: 'tasbih', label: 'السبحة' },
-    { id: 'history', label: 'السجل' },
-    { id: 'settings', label: 'الإعدادات' },
+    { id: 'deeni', label: 'ديني' },
+    { id: 'donations', label: 'تبرعات' },
+    { id: 'tasks', label: 'مهام' },
+    { id: 'games', label: 'ألعاب' },
+    { id: 'finance', label: 'معاملات مادية' },
   ];
 }
 
@@ -212,6 +212,7 @@ export default function App() {
   const [adminSession, setAdminSession] = useState<UserAccount | null>(null);
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>(() => loadUiPrefs());
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [pendingOath, setPendingOath] = useState<PendingOathAction | null>(null);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
   const [isConvertOpen, setIsConvertOpen] = useState(false);
@@ -1122,6 +1123,143 @@ export default function App() {
     });
   };
 
+  // Habit Challenge Handlers (30..90 days, good & bad habits, 1 U per day)
+  const handleCreateHabitChallenge = (input: {
+    title: string;
+    targetDays: number;
+    goodHabits: string[];
+    badHabits: string[];
+  }) => {
+    if (!activeUser) return;
+    const rawDays = Number(input.targetDays);
+    const days = Math.max(
+      HABIT_CHALLENGE_MIN_DAYS,
+      Math.min(
+        HABIT_CHALLENGE_MAX_DAYS,
+        Number.isFinite(rawDays) ? Math.floor(rawDays) : HABIT_CHALLENGE_MIN_DAYS
+      )
+    );
+    const newChallenge: HabitChallenge = {
+      id: `habit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: input.title.trim().slice(0, 120),
+      targetDays: days,
+      goodHabits: input.goodHabits.slice(0, 8),
+      badHabits: input.badHabits.slice(0, 8),
+      completedDayKeys: [],
+      rewardAmount: days,
+      rewardClaimed: false,
+      createdAt: new Date().toISOString(),
+    };
+    const nextList = normalizeHabitChallenges([
+      newChallenge,
+      ...(activeUser.habitChallenges ?? []),
+    ]);
+    const nextUser: UserAccount = { ...activeUser, habitChallenges: nextList };
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser);
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    pushToast(
+      isEn
+        ? `Started "${newChallenge.title}" (${days} days · +${days} U reward)`
+        : `تم بدء "${newChallenge.title}" (${days} يوم · مكافأة +${days} U)`,
+      'positive'
+    );
+  };
+
+  const handleCheckInHabitChallenge = (challengeId: string) => {
+    if (!activeUser) return;
+    const today = getTodayDateKey();
+    const list = normalizeHabitChallenges(activeUser.habitChallenges);
+    const target = list.find((c) => c.id === challengeId);
+    if (
+      !target ||
+      target.rewardClaimed ||
+      target.completedDayKeys.includes(today) ||
+      target.completedDayKeys.length >= target.targetDays
+    ) {
+      return;
+    }
+    const nextDays = [...target.completedDayKeys, today];
+    const reachedGoal = nextDays.length >= target.targetDays;
+    const nextList = list.map((c) =>
+      c.id === challengeId ? { ...c, completedDayKeys: nextDays } : c
+    );
+    const nextUser: UserAccount = { ...activeUser, habitChallenges: nextList };
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser);
+    playSoundEffect(reachedGoal ? 'reward' : 'task', userPrefs.soundEnabled);
+    pushToast(
+      reachedGoal
+        ? isEn
+          ? `All ${target.targetDays} days completed! Claim your +${target.rewardAmount} U reward`
+          : `أتممت كل ${target.targetDays} يوماً! اضغط لاستلام +${target.rewardAmount} U`
+        : isEn
+        ? `Day ${nextDays.length}/${target.targetDays} recorded!`
+        : `تم تسجيل التزام اليوم (${nextDays.length}/${target.targetDays})`,
+      'positive'
+    );
+  };
+
+  const handleClaimHabitChallengeReward = (challenge: HabitChallenge) => {
+    if (
+      challenge.rewardClaimed ||
+      challenge.completedDayKeys.length < challenge.targetDays
+    ) {
+      return;
+    }
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    setPendingOath({
+      kind: 'habit_challenge',
+      challengeId: challenge.id,
+      label: `${challenge.title} (${challenge.targetDays} ${isEn ? 'days' : 'يوم'})`,
+      reward: challenge.rewardAmount,
+    });
+  };
+
+  const handleDeleteHabitChallenge = (challengeId: string) => {
+    if (!activeUser) return;
+    const nextList = normalizeHabitChallenges(activeUser.habitChallenges).filter(
+      (c) => c.id !== challengeId
+    );
+    const nextUser: UserAccount = { ...activeUser, habitChallenges: nextList };
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser);
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    pushToast(
+      isEn ? 'Habit challenge deleted' : 'تم حذف تحدي العادات',
+      'neutral'
+    );
+  };
+
+  const handleResetHabitChallenge = (challengeId: string) => {
+    if (!activeUser) return;
+    const list = normalizeHabitChallenges(activeUser.habitChallenges);
+    const target = list.find((c) => c.id === challengeId);
+    if (!target || target.rewardClaimed) return;
+    const nextRelapseCount = (target.relapseCount ?? 0) + 1;
+    const nowIso = new Date().toISOString();
+    const nextList = list.map((c) =>
+      c.id === challengeId
+        ? {
+            ...c,
+            completedDayKeys: [],
+            relapseCount: nextRelapseCount,
+            lastResetAt: nowIso,
+          }
+        : c
+    );
+    const nextUser: UserAccount = { ...activeUser, habitChallenges: nextList };
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser);
+    playSoundEffect('penalty', userPrefs.soundEnabled);
+    pushToast(
+      isEn
+        ? `"${target.title}" reset to Day 0 (${target.targetDays} days countdown restarted). Keep going!`
+        : `تمت إعادة تعيين "${target.title}" إلى اليوم 0 (${target.targetDays} يوماً). كل تعثر بداية أقوى!`,
+      'negative'
+    );
+  };
+
   // Mandatory Oath Handlers
   const handleConfirmOath = () => {
     if (!pendingOath || !activeUser) return;
@@ -1453,10 +1591,50 @@ export default function App() {
         : `تقبل الله تبرعك! تمت إضافة +${formatU(cleanReward)} U إلى محفظتك`;
     }
 
+    if (current.kind === 'habit_challenge') {
+      const list = normalizeHabitChallenges(activeUser.habitChallenges);
+      const target = list.find((c) => c.id === current.challengeId);
+      if (
+        !target ||
+        target.rewardClaimed ||
+        target.completedDayKeys.length < target.targetDays
+      ) {
+        return;
+      }
+      const cleanReward = roundU(target.rewardAmount);
+      const newTx = makeTransaction({
+        title: isEn
+          ? `Habit Challenge Completed (${target.targetDays}d): ${target.title}`
+          : `إتمام تحدي العادات (${target.targetDays} يوم): ${target.title}`,
+        type: 'task',
+        amount: cleanReward,
+      });
+      const nextList = list.map((c) =>
+        c.id === target.id
+          ? { ...c, rewardClaimed: true, claimedAt: new Date().toISOString() }
+          : c
+      );
+      const nextUser: UserAccount = {
+        ...activeUser,
+        balance: activeUser.isAdmin
+          ? activeUser.balance
+          : roundU(activeUser.balance + cleanReward),
+        habitChallenges: nextList,
+        transactions: [newTx, ...activeUser.transactions],
+      };
+      updateActiveUser(() => nextUser);
+      syncGoogleUser(nextUser, [newTx]);
+      customToastMessage = isEn
+        ? `Habit challenge completed! +${formatU(cleanReward)} U added to your balance`
+        : `مبروك إتمام التحدي! تمت إضافة +${formatU(cleanReward)} عملة U إلى رصيدك`;
+    }
+
     const oathSound =
       current.kind === 'conditional_transfer'
         ? 'transfer'
-        : current.kind === 'efb_donation' || (current.kind === 'task' && customToastMessage)
+        : current.kind === 'efb_donation' ||
+          current.kind === 'habit_challenge' ||
+          (current.kind === 'task' && customToastMessage)
         ? 'reward'
         : 'task';
     playSoundEffect(oathSound, userPrefs.soundEnabled);
@@ -2237,13 +2415,13 @@ export default function App() {
       return { rewardName: wonItem.name };
     }
 
-    const refund = 0.25;
+    const refund = 10;
     const netCost = roundU(MYSTERY_DROP_PRICE - refund);
     const passName = isEn ? 'Transfer Highlight Pass' : 'بطاقة تمييز تحويل';
     const tx = makeTransaction({
       title: isEn
-        ? 'Mystery Drop: Transfer Highlight Pass + 0.25 uollar refund'
-        : 'صندوق الغموض: بطاقة تمييز تحويل + استرداد 0.25 uollar',
+        ? 'Mystery Drop: Transfer Highlight Pass + 10 uollar refund'
+        : 'صندوق الغموض: بطاقة تمييز تحويل + استرداد 10 uollar',
       type: 'store_purchase',
       amount: -netCost,
     });
@@ -3794,26 +3972,224 @@ export default function App() {
       : (store.groupTasks ?? []).filter((t) => t.groupId === selectedGroupObj.id)
     : [];
 
+  const navigateToTab = (tab: ActiveTab) => {
+    setActiveTab(tab);
+    setIsMenuOpen(false);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const tabMetaMap: Record<ActiveTab, { title: string; subtitle: string }> = {
+    overview: {
+      title: isEn ? 'Home' : 'الرئيسية',
+      subtitle: isEn ? 'Your wallet overview' : 'ملخص محفظتك',
+    },
+    deeni: {
+      title: isEn ? 'Deeni' : 'ديني',
+      subtitle: isEn
+        ? 'Daily five prayers & electronic tasbih'
+        : 'الصلوات الخمس والسبحة الإلكترونية',
+    },
+    donations: {
+      title: isEn ? 'Donations' : 'تبرعات',
+      subtitle: isEn
+        ? 'Support Egyptian Food Bank & earn +10,000 U'
+        : 'التبرع لبنك الطعام المصري ومكافأة 10,000 نقطة',
+    },
+    tasks: {
+      title: isEn ? 'Tasks & Habits' : 'مهام',
+      subtitle: isEn
+        ? 'Daily tasks & 30–90 day habit challenges'
+        : 'المهام اليومية وتحديات العادات',
+    },
+    games: {
+      title: isEn ? 'Games' : 'ألعاب',
+      subtitle: isEn
+        ? 'Mini-games & U rewards'
+        : 'الألعاب المصغّرة وجوائز النقاط',
+    },
+    finance: {
+      title: isEn ? 'Financial Transactions' : 'معاملات مادية',
+      subtitle: isEn
+        ? 'Send U, convert to uollar, conditional transfers & history'
+        : 'إرسال U، التحويل إلى uollar، التحويلات المشروطة والسجل',
+    },
+    friends: {
+      title: isEn ? 'Friends' : 'الأصدقاء',
+      subtitle: isEn
+        ? 'Friend requests, chats & challenges'
+        : 'طلبات الصداقة، المحادثات والتحديات',
+    },
+    groups: {
+      title: isEn ? 'Groups' : 'الجروبات',
+      subtitle: isEn
+        ? 'Shared groups & challenges'
+        : 'المجموعات والمهام الجماعية',
+    },
+    store: {
+      title: isEn ? 'Store & Community' : 'المتجر والمجتمع',
+      subtitle: isEn
+        ? 'Shop with uollar & community polls'
+        : 'متجر التخصيص وساحة المجتمع',
+    },
+    settings: {
+      title: isEn ? 'Settings' : 'الإعدادات',
+      subtitle: isEn
+        ? 'Security, passcode, language & theme'
+        : 'الأمان، رمز الدخول، اللغة والمظهر',
+    },
+    admin: {
+      title: isEn ? 'Admin Control' : 'لوحة الأدمن',
+      subtitle: isEn ? 'Platform administration' : 'إدارة المنصة والتحديات',
+    },
+  };
+
+  const hamburgerGroups: {
+    heading: string;
+    items: {
+      id: ActiveTab;
+      label: string;
+      hint?: string;
+      icon: typeof LayoutGrid;
+      badgeCount?: number;
+    }[];
+  }[] = [
+    {
+      heading: isEn ? 'Main' : 'الرئيسية',
+      items: [
+        {
+          id: 'overview',
+          label: isEn ? 'Home' : 'الرئيسية',
+          hint: isEn ? 'Clean balance overview' : 'نظرة عامة نظيفة على رصيدك',
+          icon: LayoutGrid,
+        },
+      ],
+    },
+    {
+      heading: isEn ? 'Faith & Charity' : 'العبادات والخير',
+      items: [
+        {
+          id: 'deeni',
+          label: isEn ? 'Deeni' : 'ديني',
+          hint: isEn ? 'Prayers & Tasbih' : 'الصلوات الخمس والسبحة',
+          icon: MoonStar,
+        },
+        {
+          id: 'donations',
+          label: isEn ? 'Donations' : 'تبرعات',
+          hint: isEn ? 'Egyptian Food Bank (+10,000 U)' : 'بنك الطعام المصري (+10,000 U)',
+          icon: HeartHandshake,
+        },
+      ],
+    },
+    {
+      heading: isEn ? 'Productivity & Play' : 'المهام والترفيه',
+      items: [
+        {
+          id: 'tasks',
+          label: isEn ? 'Tasks' : 'مهام',
+          hint: isEn ? 'Tasks & habit challenges' : 'المهام وتحدي العادات',
+          icon: CheckSquare,
+        },
+        {
+          id: 'games',
+          label: isEn ? 'Games' : 'ألعاب',
+          hint: isEn ? 'Play & earn U' : 'العب واكسب نقاط U',
+          icon: Gamepad2,
+        },
+      ],
+    },
+    {
+      heading: isEn ? 'Money & Community' : 'المعاملات والمجتمع',
+      items: [
+        {
+          id: 'finance',
+          label: isEn ? 'Financial Transactions' : 'معاملات مادية',
+          hint: isEn
+            ? 'Send U, convert to uollar & activity'
+            : 'إرسال وتحويل نقاط وسجل المعاملات',
+          icon: ArrowLeftRight,
+          badgeCount: pendingIncomingConditionalCount,
+        },
+        {
+          id: 'friends',
+          label: isEn ? 'Friends' : 'الأصدقاء',
+          icon: Users,
+          badgeCount: pendingFriendAlertsCount,
+        },
+        {
+          id: 'groups',
+          label: isEn ? 'Groups' : 'الجروبات',
+          icon: BookOpen,
+        },
+        {
+          id: 'store',
+          label: isEn ? 'Store & Community' : 'المتجر والمجتمع',
+          icon: ShoppingBag,
+        },
+      ],
+    },
+    {
+      heading: isEn ? 'Account' : 'الحساب',
+      items: [
+        {
+          id: 'settings',
+          label: isEn ? 'Settings' : 'الإعدادات',
+          icon: Settings,
+        },
+        ...(isAdmin
+          ? [
+              {
+                id: 'admin' as ActiveTab,
+                label: isEn ? 'Admin Control' : 'لوحة الأدمن',
+                icon: ShieldCheck,
+              },
+            ]
+          : []),
+      ],
+    },
+  ];
+
   return (
     <div className="min-h-screen bg-white text-zinc-950 dark:bg-black dark:text-white pb-24 lg:pb-12 transition-colors">
-      {/* 3-Zone Top Bar Contract */}
+      {/* 3-Zone Top Bar Contract with Hamburger Menu */}
       <header className="sticky top-0 z-30 bg-white/90 dark:bg-black/90 backdrop-blur-md border-b border-zinc-200 dark:border-[#1d1d1d] transition-colors">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
-          <button
-            type="button"
-            onClick={() => setActiveTab('overview')}
-            className="cursor-pointer shrink-0"
-            aria-label={isEn ? 'Back to Overview' : 'العودة للرئيسية'}
-          >
-            <BrandMark size="md" face={activeCosmetics.equippedFace} />
-          </button>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 sm:gap-8">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                playSoundEffect('tap', userPrefs.soundEnabled);
+                setIsMenuOpen(true);
+              }}
+              aria-expanded={isMenuOpen}
+              aria-controls="main-hamburger-drawer"
+              aria-label={isEn ? 'Open navigation menu' : 'فتح القائمة'}
+              className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-zinc-100 dark:bg-[#141414] border border-zinc-200 dark:border-[#262626] hover:border-zinc-950 dark:hover:border-white/60 text-zinc-950 dark:text-white flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+              <span className="hidden sm:inline text-xs font-bold whitespace-nowrap">
+                {isEn ? 'Menu' : 'القائمة'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToTab('overview')}
+              className="cursor-pointer shrink-0"
+              aria-label={isEn ? 'Back to Home' : 'العودة للرئيسية'}
+            >
+              <BrandMark size="md" face={activeCosmetics.equippedFace} />
+            </button>
+          </div>
 
           <nav className="hidden lg:flex items-center gap-5">
             {navItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => navigateToTab(item.id)}
                 className={`text-sm font-semibold whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                   activeTab === item.id
                     ? 'text-zinc-950 border-zinc-950 dark:text-white dark:border-white'
@@ -3821,11 +4197,6 @@ export default function App() {
                 }`}
               >
                 <span>{item.label}</span>
-                {item.id === 'friends' && pendingFriendAlertsCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-zinc-950 text-white dark:bg-white dark:text-black text-[10px] font-mono-num font-bold leading-none">
-                    {pendingFriendAlertsCount}
-                  </span>
-                )}
               </button>
             ))}
           </nav>
@@ -3857,9 +4228,151 @@ export default function App() {
         </div>
       </header>
 
+      {/* Slide-Over Hamburger Navigation Drawer */}
+      {isMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? 'Main Navigation Menu' : 'القائمة الرئيسية'}
+        >
+          <div
+            className="fixed inset-0 bg-black/65 backdrop-blur-sm"
+            onClick={() => setIsMenuOpen(false)}
+          />
+          <aside
+            id="main-hamburger-drawer"
+            className="relative z-10 w-80 max-w-[86vw] h-full bg-white dark:bg-[#0b0b0b] border-e border-zinc-200 dark:border-[#242424] flex flex-col justify-between overflow-y-auto shadow-2xl"
+          >
+            <div className="p-4 sm:p-5 space-y-5">
+              {/* Drawer Header */}
+              <div className="flex items-center justify-between gap-3 pb-3 border-b border-zinc-200 dark:border-[#222222]">
+                <BrandMark size="sm" face={activeCosmetics.equippedFace} />
+                <button
+                  type="button"
+                  onClick={() => setIsMenuOpen(false)}
+                  aria-label={isEn ? 'Close menu' : 'إغلاق القائمة'}
+                  className="min-h-[44px] min-w-[44px] rounded-xl bg-zinc-100 dark:bg-[#161616] text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Compact Account Balance Row */}
+              <div className="flex items-center gap-3 p-3 rounded-xl bg-zinc-50 dark:bg-[#121212] border border-zinc-200 dark:border-[#242424]">
+                <UserAvatar
+                  avatar={activeUser.avatar}
+                  face={activeCosmetics.equippedFace}
+                  name={activeUser.name}
+                  size="sm"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-zinc-950 dark:text-white truncate">
+                    {activeUser.name}
+                  </p>
+                  <p className="text-xs font-mono-num text-zinc-500 dark:text-zinc-400 truncate">
+                    {isAdmin ? '∞ U' : `${formatU(activeUser.balance)} U`} ·{' '}
+                    {formatU(activeUser.uollarBalance ?? 0)} uollar
+                  </p>
+                </div>
+              </div>
+
+              {/* Organized Categorized Sections */}
+              <nav className="space-y-4">
+                {hamburgerGroups.map((group) => (
+                  <div key={group.heading} className="space-y-1.5">
+                    <p className="px-2 text-[11px] font-bold text-zinc-500 dark:text-zinc-400">
+                      {group.heading}
+                    </p>
+                    <div className="space-y-1">
+                      {group.items.map((item) => {
+                        const Icon = item.icon;
+                        const isActive = activeTab === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => navigateToTab(item.id)}
+                            className={`w-full min-h-[44px] px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 text-start transition-colors cursor-pointer ${
+                              isActive
+                                ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
+                                : 'text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#161616]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <Icon className="w-4 h-4 shrink-0" />
+                              <div className="min-w-0">
+                                <p className="text-xs sm:text-sm font-bold truncate">
+                                  {item.label}
+                                </p>
+                                {item.hint && (
+                                  <p
+                                    className={`text-[11px] truncate ${
+                                      isActive
+                                        ? 'opacity-75'
+                                        : 'text-zinc-500 dark:text-zinc-400'
+                                    }`}
+                                  >
+                                    {item.hint}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            {Boolean(item.badgeCount && item.badgeCount > 0) && (
+                              <span
+                                className={`font-mono-num text-xs font-bold shrink-0 ${
+                                  isActive
+                                    ? 'text-white dark:text-black'
+                                    : 'text-emerald-600 dark:text-emerald-400'
+                                }`}
+                              >
+                                {item.badgeCount}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </nav>
+            </div>
+
+            {/* Drawer Footer */}
+            <div className="p-4 border-t border-zinc-200 dark:border-[#222222] space-y-2">
+              {isPasscodeActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    playSoundEffect('tap', userPrefs.soundEnabled);
+                    setUnlockedWalletIds((prev) => ({ ...prev, [activeUser.id]: false }));
+                  }}
+                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-zinc-100 dark:bg-[#161616] text-zinc-900 dark:text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Lock className="w-4 h-4" />
+                  <span>{isEn ? 'Lock Wallet' : 'قفل المحفظة'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  handleLogout();
+                }}
+                className="w-full min-h-[42px] px-3.5 rounded-xl border border-zinc-300 dark:border-[#2c2c2c] text-zinc-800 dark:text-zinc-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>{isEn ? 'Switch / Log Out' : 'تبديل / تسجيل الخروج'}</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
       {/* Main Dashboard Container */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
-        <AppDownloadNotice lang={currentLang} />
+        {activeTab === 'overview' && <AppDownloadNotice lang={currentLang} />}
 
         {/* Pending Incoming Friend Requests / Coin Challenges Notification Banner */}
         {pendingFriendAlertsCount > 0 && activeTab !== 'friends' && (
@@ -3936,256 +4449,194 @@ export default function App() {
           </div>
         )}
 
-        {/* PayPal-Style Balance Hero + 3D U Coin + Status Bar + Cosmetic Flair */}
-        <section
-          className={`rounded-2xl p-6 sm:p-8 bg-dotted-grid space-y-6 transition-colors ${
-            activeCosmetics.equippedAccent === 'crimson'
-              ? 'bg-red-50/70 dark:bg-[#10090a]'
-              : 'bg-zinc-50 dark:bg-[#0b0b0b]'
-          } ${
-            activeCosmetics.equippedFrame === 'dashed_white'
-              ? activeCosmetics.equippedAccent === 'crimson'
-                ? 'border-2 border-dashed border-red-500 dark:border-red-400/80'
-                : 'border-2 border-dashed border-zinc-950 dark:border-white/80'
-              : activeCosmetics.equippedAccent === 'crimson'
-              ? 'border border-red-300 dark:border-red-800/70'
-              : 'border border-zinc-200 dark:border-[#242424]'
-          }`}
-        >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-8 space-y-6">
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
-                  <UserAvatar
-                    avatar={activeUser.avatar}
-                    face={activeCosmetics.equippedFace}
-                    name={activeUser.name}
-                    size="md"
-                  />
-                  <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <span>{isEn ? 'Welcome,' : 'مرحباً،'}</span>
-                    <strong
-                      className={`text-zinc-950 dark:text-white ${
-                        activeCosmetics.pixelNameEnabled ? 'font-pixel tracking-wider text-base' : ''
-                      }`}
+        {/* Compact Sub-Page Header when navigating outside Home */}
+        {activeTab !== 'overview' && (
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-zinc-200 dark:border-[#222222]">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => navigateToTab('overview')}
+                className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-[#141414] border border-zinc-200 dark:border-[#282828] hover:border-zinc-950 dark:hover:border-white/60 text-xs font-bold text-zinc-900 dark:text-white inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                {isEn ? <ArrowLeft className="w-3.5 h-3.5" /> : <ArrowRight className="w-3.5 h-3.5" />}
+                <span>{isEn ? 'Home' : 'الرئيسية'}</span>
+              </button>
+              <div className="min-w-0">
+                <h1 className="text-lg sm:text-xl font-bold text-zinc-950 dark:text-white truncate">
+                  {tabMetaMap[activeTab].title}
+                </h1>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                  {tabMetaMap[activeTab].subtitle}
+                </p>
+              </div>
+            </div>
+
+            <div className="text-xs font-mono-num font-bold text-zinc-700 dark:text-zinc-300 shrink-0">
+              <span>{isAdmin ? '∞ U' : `${formatU(activeUser.balance)} U`}</span>
+              <span className="mx-1.5 opacity-40">·</span>
+              <span className="text-emerald-600 dark:text-emerald-400">
+                {formatU(activeUser.uollarBalance ?? 0)} uollar
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Clean Home Screen (Overview) */}
+        {activeTab === 'overview' && (
+          <div className="space-y-6">
+            {/* PayPal-Style Balance Hero + 3D Banknote + Status Bar */}
+            <section
+              className={`rounded-2xl p-6 sm:p-8 bg-dotted-grid space-y-6 transition-colors ${
+                activeCosmetics.equippedAccent === 'crimson'
+                  ? 'bg-red-50/70 dark:bg-[#10090a]'
+                  : 'bg-zinc-50 dark:bg-[#0b0b0b]'
+              } ${
+                activeCosmetics.equippedFrame === 'dashed_white'
+                  ? activeCosmetics.equippedAccent === 'crimson'
+                    ? 'border-2 border-dashed border-red-500 dark:border-red-400/80'
+                    : 'border-2 border-dashed border-zinc-950 dark:border-white/80'
+                  : activeCosmetics.equippedAccent === 'crimson'
+                  ? 'border border-red-300 dark:border-red-800/70'
+                  : 'border border-zinc-200 dark:border-[#242424]'
+              }`}
+            >
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+                <div className="lg:col-span-7 space-y-5">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
+                      <UserAvatar
+                        avatar={activeUser.avatar}
+                        face={activeCosmetics.equippedFace}
+                        name={activeUser.name}
+                        size="md"
+                      />
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span>{isEn ? 'Welcome,' : 'مرحباً،'}</span>
+                        <strong
+                          className={`text-zinc-950 dark:text-white ${
+                            activeCosmetics.pixelNameEnabled ? 'font-pixel tracking-wider text-base' : ''
+                          }`}
+                        >
+                          {activeUser.name}
+                        </strong>
+                        <ProfileBadgeList
+                          badgeIds={activeCosmetics.equippedBadges}
+                          accent={activeCosmetics.equippedAccent}
+                          lang={currentLang}
+                        />
+                        <span>·</span>
+                        <span dir="ltr" className="font-mono-num">
+                          @{activeUser.username}
+                        </span>
+                        <span dir="ltr" className="font-mono-num text-zinc-700 dark:text-zinc-300">
+                          {activeCosmetics.equippedFace}
+                        </span>
+                      </div>
+                    </div>
+
+                    {equippedTitleText && (
+                      <p
+                        className={`text-xs font-bold ${
+                          activeCosmetics.equippedAccent === 'crimson'
+                            ? 'text-red-700 dark:text-red-300'
+                            : 'text-zinc-700 dark:text-zinc-300'
+                        }`}
+                      >
+                        {equippedTitleText}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-baseline gap-3">
+                      <span className="font-mono-num text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-zinc-950 dark:text-white">
+                        {isAdmin ? '∞' : formatU(activeUser.balance)}
+                      </span>
+                      <span className="font-mono-num text-2xl sm:text-3xl font-bold text-zinc-500 dark:text-zinc-400">
+                        U
+                      </span>
+                    </div>
+
+                    <div className="inline-flex flex-wrap items-center gap-2.5 px-3 py-2 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626]">
+                      <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                        {isEn ? 'uollar Balance' : 'رصيد uollar'}
+                      </span>
+                      <span
+                        dir="ltr"
+                        className="font-mono-num text-sm sm:text-base font-bold text-emerald-600 dark:text-emerald-400"
+                      >
+                        {formatU(activeUser.uollarBalance ?? 0)} uollar
+                      </span>
+                      <span className="text-zinc-300 dark:text-zinc-700">|</span>
+                      <span dir="ltr" className="font-mono-num text-[11px] text-zinc-500 dark:text-zinc-400">
+                        100 U = 1 uollar
+                      </span>
+                    </div>
+
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      {isEn
+                        ? `unknown wallet · ${completedPrayersCount}/5 prayers today · ${pendingTasksCount} open tasks`
+                        : `محفظة unknown · ${completedPrayersCount}/5 صلوات اليوم · ${pendingTasksCount} مهام متاحة`}
+                      {pendingIncomingConditionalCount > 0
+                        ? isEn
+                          ? ` · ${pendingIncomingConditionalCount} video transfer(s) waiting`
+                          : ` · ${pendingIncomingConditionalCount} تحويل مشروط في المعاملات المالية`
+                        : ''}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSoundEffect('tap', userPrefs.soundEnabled);
+                        setIsMenuOpen(true);
+                      }}
+                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:opacity-90 transition-opacity inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
                     >
-                      {activeUser.name}
-                    </strong>
-                    <ProfileBadgeList
-                      badgeIds={activeCosmetics.equippedBadges}
-                      accent={activeCosmetics.equippedAccent}
-                      lang={currentLang}
-                    />
-                    <span>·</span>
-                    <span dir="ltr" className="font-mono-num">
-                      @{activeUser.username}
-                    </span>
-                    <span dir="ltr" className="font-mono-num text-zinc-700 dark:text-zinc-300">
-                      {activeCosmetics.equippedFace}
-                    </span>
+                      <Menu className="w-4 h-4" />
+                      <span>{isEn ? 'Browse Sections' : 'تصفح الأقسام'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('finance')}
+                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#343434] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                    >
+                      <ArrowLeftRight className="w-4 h-4" />
+                      <span>{isEn ? 'Financial Transactions' : 'المعاملات المالية'}</span>
+                    </button>
                   </div>
                 </div>
 
-                {equippedTitleText && (
-                  <p
-                    className={`text-xs font-bold ${
-                      activeCosmetics.equippedAccent === 'crimson'
-                        ? 'text-red-700 dark:text-red-300'
-                        : 'text-zinc-700 dark:text-zinc-300'
-                    }`}
-                  >
-                    {equippedTitleText}
-                  </p>
-                )}
-
-                <div className="flex flex-wrap items-baseline gap-3">
-                  <span className="font-mono-num text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-zinc-950 dark:text-white">
-                    {isAdmin ? '∞' : formatU(activeUser.balance)}
-                  </span>
-                  <span className="font-mono-num text-2xl sm:text-3xl font-bold text-zinc-500 dark:text-zinc-400">
-                    U
-                  </span>
+                <div className="lg:col-span-5 flex justify-center lg:justify-end">
+                  <Coin3D
+                    size={164}
+                    interactiveHint={true}
+                    autoSpin={userPrefs.coinAutoSpin}
+                    lang={currentLang}
+                  />
                 </div>
-
-                <div className="inline-flex flex-wrap items-center gap-2.5 px-3 py-2 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626]">
-                  <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                    {isEn ? 'uollar Balance' : 'رصيد uollar'}
-                  </span>
-                  <span dir="ltr" className="font-mono-num text-sm sm:text-base font-bold text-emerald-600 dark:text-emerald-400">
-                    {formatU(activeUser.uollarBalance ?? 0)} uollar
-                  </span>
-                  <span className="text-zinc-300 dark:text-zinc-700">|</span>
-                  <span dir="ltr" className="font-mono-num text-[11px] text-zinc-500 dark:text-zinc-400">
-                    100 U = 1 uollar
-                  </span>
-                </div>
-
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  {isEn
-                    ? `unknown wallet · ${completedPrayersCount}/5 prayers today · ${pendingTasksCount} open tasks`
-                    : `رصيد محفظة unknown · ${completedPrayersCount}/5 صلوات اليوم · ${pendingTasksCount} مهام متاحة`}
-                  {pendingIncomingConditionalCount > 0
-                    ? isEn
-                      ? ` · ${pendingIncomingConditionalCount} video transfer(s) pending`
-                      : ` · ${pendingIncomingConditionalCount} تحويل مشروط بانتظار المشاهدة`
-                    : ''}
-                </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('admin')}
-                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                  >
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>{isEn ? 'Admin Control' : 'لوحة الأدمن'}</span>
-                  </button>
-                )}
+              {userPrefs.showStatusBar && (
+                <BalanceStatusBar
+                  balance={activeUser.balance}
+                  isInfinite={isAdmin}
+                  lang={currentLang}
+                />
+              )}
+            </section>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    playSoundEffect('tap', userPrefs.soundEnabled);
-                    setIsTransferOpen(true);
-                  }}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                >
-                  <Send className="w-4 h-4" />
-                  <span>{isEn ? 'Send U' : 'إرسال U'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    playSoundEffect('tap', userPrefs.soundEnabled);
-                    setIsConvertOpen(true);
-                  }}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 text-white dark:bg-emerald-500 dark:text-zinc-950 text-xs sm:text-sm font-bold hover:bg-emerald-700 dark:hover:bg-emerald-400 transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                >
-                  <ArrowLeftRight className="w-4 h-4" />
-                  <span>{isEn ? 'Convert to uollar' : 'تحويل لـ uollar'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('friends')}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#383838] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                >
-                  <Users className="w-4 h-4" />
-                  <span>
-                    {isEn ? 'Friends' : 'الأصدقاء'}
-                    {pendingFriendAlertsCount > 0 ? ` (${pendingFriendAlertsCount})` : ''}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('groups')}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#383838] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                >
-                  <BookOpen className="w-4 h-4" />
-                  <span>
-                    {isEn ? 'Groups' : 'الجروبات'}
-                    {mergedGroups.length > 0 ? ` (${mergedGroups.length})` : ''}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('store')}
-                  className={`min-h-[44px] px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer ${
-                    activeCosmetics.equippedAccent === 'crimson'
-                      ? 'bg-red-100 border-red-300 hover:border-red-500 text-red-900 dark:bg-red-950/50 dark:border-red-600/60 dark:hover:border-red-400 dark:text-red-100'
-                      : 'bg-white dark:bg-[#161616] border-zinc-300 dark:border-[#383838] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white'
-                  }`}
-                >
-                  <ShoppingBag className="w-4 h-4" />
-                  <span>{isEn ? 'Store & Community' : 'المتجر والمجتمع'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('prayers')}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#2c2c2c] hover:border-zinc-950 dark:hover:border-white/60 text-zinc-950 dark:text-white text-xs sm:text-sm font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                >
-                  <MoonStar className="w-4 h-4" />
-                  <span>{isEn ? 'Prayers' : 'الصلوات'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('tasks')}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#2c2c2c] hover:border-zinc-950 dark:hover:border-white/60 text-zinc-950 dark:text-white text-xs sm:text-sm font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                >
-                  <CheckSquare className="w-4 h-4" />
-                  <span>
-                    {isEn ? 'Tasks' : 'المهام'}
-                    {pendingIncomingConditionalCount > 0
-                      ? ` (${pendingIncomingConditionalCount})`
-                      : ''}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('games')}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#2c2c2c] hover:border-zinc-950 dark:hover:border-white/60 text-zinc-950 dark:text-white text-xs sm:text-sm font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                >
-                  <Gamepad2 className="w-4 h-4" />
-                  <span>{isEn ? 'Games' : 'الألعاب'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('tasbih')}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#2c2c2c] hover:border-zinc-950 dark:hover:border-white/60 text-zinc-950 dark:text-white text-xs sm:text-sm font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                >
-                  <Repeat className="w-4 h-4" />
-                  <span>{isEn ? 'Tasbih' : 'السبحة'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('history')}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#2c2c2c] hover:border-zinc-950 dark:hover:border-white/60 text-zinc-950 dark:text-white text-xs sm:text-sm font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                >
-                  <History className="w-4 h-4" />
-                  <span>{isEn ? 'Activity' : 'السجل'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('settings')}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#2c2c2c] hover:border-zinc-950 dark:hover:border-white/60 text-zinc-950 dark:text-white text-xs sm:text-sm font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                >
-                  <Settings className="w-4 h-4" />
-                  <span>{isEn ? 'Settings' : 'الإعدادات'}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="lg:col-span-4 flex justify-center lg:justify-end">
-              <Coin3D
-                size={160}
-                interactiveHint={true}
-                autoSpin={userPrefs.coinAutoSpin}
-                lang={currentLang}
-              />
-            </div>
-          </div>
-
-          {userPrefs.showStatusBar && (
-            <BalanceStatusBar
-              balance={activeUser.balance}
-              isInfinite={isAdmin}
+            {/* Recent Transactions Snapshot */}
+            <ActivityFeed
+              transactions={activeUser.transactions}
+              limit={4}
               lang={currentLang}
+              onViewAll={() => navigateToTab('finance')}
             />
-          )}
-        </section>
+          </div>
+        )}
 
-        {/* Active Workspace Views */}
+        {/* Admin View */}
         {activeTab === 'admin' && isAdmin && (
           <AdminPanel
             users={Object.values(store.users)}
@@ -4199,8 +4650,146 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'overview' && (
+        {/* Deeni Section (Prayers & Tasbih) */}
+        {activeTab === 'deeni' && (
           <div className="space-y-6">
+            <PrayersModule
+              prayers={activeUser.prayers}
+              lastPrayerDate={activeUser.lastPrayerDate}
+              prayerReward={currentPrayerReward}
+              tierMultiplier={tierMultiplier}
+              lang={currentLang}
+              onCompletePrayer={handleRequestCompletePrayer}
+              onResetPrayersForTest={handleResetPrayersForTest}
+            />
+            <TasbihModule
+              tasbihTotal={activeUser.tasbihTotal}
+              lang={currentLang}
+              onTapTasbih={handleTapTasbih}
+            />
+          </div>
+        )}
+
+        {/* Donations Section (Egyptian Food Bank +10,000 U) */}
+        {activeTab === 'donations' && (
+          <EgyptianFoodBankCard
+            transactions={activeUser.transactions}
+            lang={currentLang}
+            onClaimReward={handleRequestClaimEfbDonation}
+          />
+        )}
+
+        {/* Tasks & Habit Challenges Section */}
+        {activeTab === 'tasks' && (
+          <div className="space-y-6">
+            <HabitChallengesModule
+              challenges={normalizeHabitChallenges(activeUser.habitChallenges)}
+              lang={currentLang}
+              onCreateChallenge={handleCreateHabitChallenge}
+              onCheckInToday={handleCheckInHabitChallenge}
+              onClaimReward={handleClaimHabitChallengeReward}
+              onResetChallenge={handleResetHabitChallenge}
+              onDeleteChallenge={handleDeleteHabitChallenge}
+            />
+            <TasksModule
+              tasks={activeUser.tasks}
+              currentUserId={activeUser.id}
+              isAdmin={isAdmin}
+              completedTasksTotal={completedTasksTotal}
+              taskReward={currentTaskReward}
+              tierMultiplier={tierMultiplier}
+              adminChallenges={adminChallenges}
+              lang={currentLang}
+              onCreateTask={handleCreateTask}
+              onRequestCompleteTask={handleRequestCompleteTask}
+              onDeleteTask={handleDeleteTask}
+              onRequestCompleteChallenge={handleRequestCompleteChallenge}
+            />
+          </div>
+        )}
+
+        {/* Games Section */}
+        {activeTab === 'games' && (
+          <GamesModule
+            lang={currentLang}
+            soundEnabled={userPrefs.soundEnabled}
+            gameReward={currentGameReward}
+            tierMultiplier={tierMultiplier}
+            ownedItems={activeCosmetics.ownedItems}
+            onOpenStore={() => navigateToTab('store')}
+            onWinGame={handleWinGame}
+          />
+        )}
+
+        {/* Financial Transactions Section (Send U, Convert to uollar, Conditional Transfers & Activity) */}
+        {activeTab === 'finance' && (
+          <div className="space-y-6">
+            <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Wallet className="w-5 h-5 text-zinc-950 dark:text-white shrink-0" />
+                    <h2 className="text-lg sm:text-xl font-bold text-zinc-950 dark:text-white">
+                      {isEn ? 'Transfers & Conversion' : 'التحويل والإرسال'}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {isEn
+                      ? 'Send U points to other users, send conditional video rewards, or convert U into uollar'
+                      : 'أرسل نقاط U للمستخدمين أو أنشئ تحويلاً مشروطاً بفيديو أو حوّل نقاطك إلى uollar'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSoundEffect('tap', userPrefs.soundEnabled);
+                      setIsTransferOpen(true);
+                    }}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:opacity-90 transition-opacity inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>{isEn ? 'Send / Transfer U' : 'إرسال / تحويل U'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSoundEffect('tap', userPrefs.soundEnabled);
+                      setIsConvertOpen(true);
+                    }}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 text-white dark:bg-emerald-500 dark:text-zinc-950 text-xs sm:text-sm font-bold hover:bg-emerald-700 dark:hover:bg-emerald-400 transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                  >
+                    <ArrowLeftRight className="w-4 h-4" />
+                    <span>{isEn ? 'Convert to uollar' : 'تحويل إلى uollar'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-4 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626]">
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {isEn ? 'Available U Points' : 'رصيد نقاط U المتاح'}
+                  </p>
+                  <p className="text-2xl font-mono-num font-bold text-zinc-950 dark:text-white mt-1">
+                    {isAdmin ? '∞ U' : `${formatU(activeUser.balance)} U`}
+                  </p>
+                </div>
+                <div className="p-4 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626]">
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {isEn ? 'uollar Balance (100 U = 1 uollar)' : 'رصيد uollar (100 U = 1 uollar)'}
+                  </p>
+                  <p
+                    dir="ltr"
+                    className="text-2xl font-mono-num font-bold text-emerald-600 dark:text-emerald-400 mt-1"
+                  >
+                    {formatU(activeUser.uollarBalance ?? 0)} uollar
+                  </p>
+                </div>
+              </div>
+            </section>
+
             <ConditionalTransfersPanel
               currentUserId={activeUser.id}
               currentUsername={activeUser.username}
@@ -4209,65 +4798,7 @@ export default function App() {
               onRequestClaim={handleRequestClaimConditional}
             />
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-7 space-y-6 min-w-0">
-                <EgyptianFoodBankCard
-                  transactions={activeUser.transactions}
-                  lang={currentLang}
-                  onClaimReward={handleRequestClaimEfbDonation}
-                />
-
-                <PrayersModule
-                  prayers={activeUser.prayers}
-                  lastPrayerDate={activeUser.lastPrayerDate}
-                  prayerReward={currentPrayerReward}
-                  tierMultiplier={tierMultiplier}
-                  lang={currentLang}
-                  onCompletePrayer={handleRequestCompletePrayer}
-                  onResetPrayersForTest={handleResetPrayersForTest}
-                />
-
-                <TasksModule
-                  tasks={activeUser.tasks}
-                  currentUserId={activeUser.id}
-                  isAdmin={isAdmin}
-                  completedTasksTotal={completedTasksTotal}
-                  taskReward={currentTaskReward}
-                  tierMultiplier={tierMultiplier}
-                  adminChallenges={adminChallenges}
-                  lang={currentLang}
-                  onCreateTask={handleCreateTask}
-                  onRequestCompleteTask={handleRequestCompleteTask}
-                  onDeleteTask={handleDeleteTask}
-                  onRequestCompleteChallenge={handleRequestCompleteChallenge}
-                />
-              </div>
-
-              <div className="lg:col-span-5 space-y-6 min-w-0">
-                <TasbihModule
-                  tasbihTotal={activeUser.tasbihTotal}
-                  lang={currentLang}
-                  onTapTasbih={handleTapTasbih}
-                />
-
-                <GamesModule
-                  lang={currentLang}
-                  soundEnabled={userPrefs.soundEnabled}
-                  gameReward={currentGameReward}
-                  tierMultiplier={tierMultiplier}
-                  ownedItems={activeCosmetics.ownedItems}
-                  onOpenStore={() => setActiveTab('store')}
-                  onWinGame={handleWinGame}
-                />
-
-                <ActivityFeed
-                  transactions={activeUser.transactions}
-                  limit={6}
-                  lang={currentLang}
-                  onViewAll={() => setActiveTab('history')}
-                />
-              </div>
-            </div>
+            <ActivityFeed transactions={activeUser.transactions} lang={currentLang} />
           </div>
         )}
 
@@ -4331,79 +4862,12 @@ export default function App() {
             onPurchaseItem={handlePurchaseStoreItem}
             onOpenMysteryDrop={handleOpenMysteryDrop}
             onOpenProverbsBox={handleOpenProverbsBox}
-            onOpenGames={() => setActiveTab('games')}
+            onOpenGames={() => navigateToTab('games')}
             onOpenConvertUollar={() => setIsConvertOpen(true)}
             onUpdateCosmetics={handleUpdateCosmetics}
             onCastPollVote={handleCastPollVote}
             onToggleUpvotePost={handleToggleUpvotePost}
           />
-        )}
-
-        {activeTab === 'prayers' && (
-          <PrayersModule
-            prayers={activeUser.prayers}
-            lastPrayerDate={activeUser.lastPrayerDate}
-            prayerReward={currentPrayerReward}
-            tierMultiplier={tierMultiplier}
-            lang={currentLang}
-            onCompletePrayer={handleRequestCompletePrayer}
-            onResetPrayersForTest={handleResetPrayersForTest}
-          />
-        )}
-
-        {activeTab === 'tasks' && (
-          <div className="space-y-6">
-            <EgyptianFoodBankCard
-              transactions={activeUser.transactions}
-              lang={currentLang}
-              onClaimReward={handleRequestClaimEfbDonation}
-            />
-            <ConditionalTransfersPanel
-              currentUserId={activeUser.id}
-              currentUsername={activeUser.username}
-              transfers={store.conditionalTransfers}
-              lang={currentLang}
-              onRequestClaim={handleRequestClaimConditional}
-            />
-            <TasksModule
-              tasks={activeUser.tasks}
-              currentUserId={activeUser.id}
-              isAdmin={isAdmin}
-              completedTasksTotal={completedTasksTotal}
-              taskReward={currentTaskReward}
-              tierMultiplier={tierMultiplier}
-              adminChallenges={adminChallenges}
-              lang={currentLang}
-              onCreateTask={handleCreateTask}
-              onRequestCompleteTask={handleRequestCompleteTask}
-              onDeleteTask={handleDeleteTask}
-              onRequestCompleteChallenge={handleRequestCompleteChallenge}
-            />
-          </div>
-        )}
-
-        {activeTab === 'games' && (
-          <GamesModule
-            lang={currentLang}
-            soundEnabled={userPrefs.soundEnabled}
-            gameReward={currentGameReward}
-            tierMultiplier={tierMultiplier}
-            ownedItems={activeCosmetics.ownedItems}
-            onOpenStore={() => setActiveTab('store')}
-            onWinGame={handleWinGame}
-          />
-        )}
-
-        {activeTab === 'tasbih' && (
-          <TasbihModule
-            tasbihTotal={activeUser.tasbihTotal}
-            lang={currentLang}
-            onTapTasbih={handleTapTasbih}
-          />
-        )}
-
-        {activeTab === 'history' && (
-          <ActivityFeed transactions={activeUser.transactions} lang={currentLang} />
         )}
 
         {activeTab === 'settings' && (
@@ -4427,37 +4891,25 @@ export default function App() {
         <AboutProjectFooter lang={currentLang} className="pt-5" />
       </main>
 
-      {/* Mobile Bottom Thumb-Zone Navigation */}
+      {/* Mobile Bottom Thumb-Zone Navigation (5 clean destinations incl. Menu) */}
       <nav
         aria-label={isEn ? 'Bottom Navigation' : 'التنقل السفلي'}
         className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-black/95 backdrop-blur-md border-t border-zinc-200 dark:border-[#222222] transition-colors"
       >
-        <div className="grid grid-cols-6 h-14 items-center">
-          {(isAdmin
-            ? [
-                { id: 'overview', label: isEn ? 'Home' : 'الرئيسية', icon: LayoutGrid },
-                { id: 'admin', label: isEn ? 'Admin' : 'الأدمن', icon: ShieldCheck },
-                { id: 'friends', label: isEn ? 'Friends' : 'الأصدقاء', icon: Users },
-                { id: 'groups', label: isEn ? 'Groups' : 'الجروبات', icon: BookOpen },
-                { id: 'tasks', label: isEn ? 'Tasks' : 'المهام', icon: CheckSquare },
-                { id: 'settings', label: isEn ? 'Settings' : 'الإعدادات', icon: Settings },
-              ]
-            : [
-                { id: 'overview', label: isEn ? 'Home' : 'الرئيسية', icon: LayoutGrid },
-                { id: 'friends', label: isEn ? 'Friends' : 'الأصدقاء', icon: Users },
-                { id: 'groups', label: isEn ? 'Groups' : 'الجروبات', icon: BookOpen },
-                { id: 'store', label: isEn ? 'Store' : 'المتجر', icon: ShoppingBag },
-                { id: 'tasks', label: isEn ? 'Tasks' : 'المهام', icon: CheckSquare },
-                { id: 'settings', label: isEn ? 'Settings' : 'الإعدادات', icon: Settings },
-              ]
-          ).map((item) => {
+        <div className="grid grid-cols-5 h-14 items-center">
+          {[
+            { id: 'overview' as const, label: isEn ? 'Home' : 'الرئيسية', icon: LayoutGrid },
+            { id: 'deeni' as const, label: isEn ? 'Deeni' : 'ديني', icon: MoonStar },
+            { id: 'tasks' as const, label: isEn ? 'Tasks' : 'مهام', icon: CheckSquare },
+            { id: 'finance' as const, label: isEn ? 'Money' : 'معاملات', icon: ArrowLeftRight },
+          ].map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id as ActiveTab)}
+                onClick={() => navigateToTab(item.id)}
                 className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
                   isActive
                     ? 'text-zinc-950 dark:text-white'
@@ -4465,13 +4917,31 @@ export default function App() {
                 }`}
               >
                 <Icon className="w-4 h-4" />
-                {item.id === 'friends' && pendingFriendAlertsCount > 0 && (
-                  <span className="absolute top-1.5 end-3 w-2 h-2 rounded-full bg-zinc-950 dark:bg-white" />
-                )}
                 <span className="truncate max-w-full px-0.5">{item.label}</span>
               </button>
             );
           })}
+
+          <button
+            type="button"
+            onClick={() => {
+              playSoundEffect('tap', userPrefs.soundEnabled);
+              setIsMenuOpen(true);
+            }}
+            className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+              isMenuOpen
+                ? 'text-zinc-950 dark:text-white'
+                : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300'
+            }`}
+          >
+            <Menu className="w-4 h-4" />
+            {pendingFriendAlertsCount > 0 && (
+              <span className="absolute top-1.5 end-3 w-2 h-2 rounded-full bg-zinc-950 dark:bg-white" />
+            )}
+            <span className="truncate max-w-full px-0.5">
+              {isEn ? 'Menu' : 'القائمة'}
+            </span>
+          </button>
         </div>
       </nav>
 

@@ -2,6 +2,7 @@ import {
   AppLanguage,
   AppTheme,
   CommunityState,
+  HabitChallenge,
   MediaPlatform,
   PrayerKey,
   PrayersMap,
@@ -29,6 +30,79 @@ export const GROUP_INITIAL_TREASURY = 1000;
 export const UOLLAR_EXCHANGE_RATE = 100; // 100 U = 1 uollar
 export const EFB_DONATION_URL = 'https://www.efb.eg/ar/program/general-donation';
 export const EFB_DONATION_REWARD = 10000;
+export const HABIT_CHALLENGE_MIN_DAYS = 30;
+export const HABIT_CHALLENGE_MAX_DAYS = 90;
+export const HABIT_CHALLENGE_30_DAY_REWARD = 30;
+export const HABIT_CHALLENGE_MAX_SAVED = 20;
+
+export function normalizeHabitChallenges(raw: unknown): HabitChallenge[] {
+  if (!Array.isArray(raw)) return [];
+  const result: HabitChallenge[] = [];
+  for (const item of raw.slice(0, HABIT_CHALLENGE_MAX_SAVED)) {
+    if (!item || typeof item !== 'object') continue;
+    const row = item as Partial<HabitChallenge>;
+    const id = typeof row.id === 'string' ? row.id.trim().slice(0, 128) : '';
+    const title = typeof row.title === 'string' ? row.title.trim().slice(0, 120) : '';
+    if (!id || !title) continue;
+    const rawDays = Number(row.targetDays ?? HABIT_CHALLENGE_MIN_DAYS);
+    const targetDays = Math.max(
+      HABIT_CHALLENGE_MIN_DAYS,
+      Math.min(
+        HABIT_CHALLENGE_MAX_DAYS,
+        Number.isFinite(rawDays) ? Math.floor(rawDays) : HABIT_CHALLENGE_MIN_DAYS
+      )
+    );
+    const goodHabits = Array.isArray(row.goodHabits)
+      ? row.goodHabits
+          .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+          .map((h) => h.trim().slice(0, 120))
+          .slice(0, 8)
+      : [];
+    const badHabits = Array.isArray(row.badHabits)
+      ? row.badHabits
+          .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+          .map((h) => h.trim().slice(0, 120))
+          .slice(0, 8)
+      : [];
+    const uniqueDayKeys = Array.isArray(row.completedDayKeys)
+      ? Array.from(
+          new Set(
+            row.completedDayKeys
+              .filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+              .map((d) => d.trim().slice(0, 20))
+          )
+        ).slice(0, targetDays)
+      : [];
+    const relapseRaw = Number(row.relapseCount ?? 0);
+    const relapseCount =
+      Number.isFinite(relapseRaw) && relapseRaw > 0 ? Math.min(999, Math.floor(relapseRaw)) : 0;
+    const normalized: HabitChallenge = {
+      id,
+      title,
+      targetDays,
+      goodHabits,
+      badHabits,
+      completedDayKeys: uniqueDayKeys,
+      rewardAmount: targetDays,
+      rewardClaimed: Boolean(row.rewardClaimed),
+      createdAt:
+        typeof row.createdAt === 'string' && row.createdAt
+          ? row.createdAt
+          : new Date().toISOString(),
+    };
+    if (relapseCount > 0) {
+      normalized.relapseCount = relapseCount;
+    }
+    if (typeof row.lastResetAt === 'string' && row.lastResetAt) {
+      normalized.lastResetAt = row.lastResetAt;
+    }
+    if (typeof row.claimedAt === 'string' && row.claimedAt) {
+      normalized.claimedAt = row.claimedAt;
+    }
+    result.push(normalized);
+  }
+  return result;
+}
 
 export function roundU(value: number): number {
   return Math.round(value * 100) / 100;
@@ -623,6 +697,7 @@ export function loadStore(): WalletStore {
             ? user.completedTasksTotal
             : cleanTasks.filter((t) => t.completed).length,
         tasks: cleanTasks,
+        habitChallenges: normalizeHabitChallenges(user.habitChallenges),
         preferences: { ...DEFAULT_PREFERENCES, ...user.preferences },
         cosmetics: normalizeCosmetics(user.cosmetics),
       };

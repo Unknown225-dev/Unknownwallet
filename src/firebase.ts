@@ -41,6 +41,7 @@ import {
   GROUP_INITIAL_TREASURY,
   makeTransaction,
   normalizeCosmetics,
+  normalizeHabitChallenges,
   roundU,
   STARTING_BALANCE,
 } from './storage';
@@ -400,6 +401,7 @@ export async function loadOrCreateGoogleWallet(
         : createEmptyPrayers();
     const initialPrefs = { ...DEFAULT_PREFERENCES, ...existingLocal?.preferences };
     const initialCosmetics = normalizeCosmetics(existingLocal?.cosmetics);
+    const initialHabitChallenges = normalizeHabitChallenges(existingLocal?.habitChallenges);
     const initialAvatar =
       existingLocal?.avatar ??
       (fbUser.photoURL && fbUser.photoURL.startsWith('https://')
@@ -425,6 +427,7 @@ export async function loadOrCreateGoogleWallet(
         completedTasksTotal: Math.max(0, Math.floor(Number(existingLocal?.completedTasksTotal ?? 0))),
         lastPrayerDate: today,
         prayers: initialPrayers,
+        habitChallenges: initialHabitChallenges,
         preferences: initialPrefs,
         cosmetics: initialCosmetics,
         createdAt: serverTimestamp(),
@@ -463,6 +466,7 @@ export async function loadOrCreateGoogleWallet(
       lastPrayerDate: today,
       prayers: initialPrayers,
       tasks: existingLocal?.tasks ?? [],
+      habitChallenges: initialHabitChallenges,
       preferences: initialPrefs,
       cosmetics: initialCosmetics,
       transactions: existingLocal?.transactions?.length
@@ -542,6 +546,9 @@ export async function loadOrCreateGoogleWallet(
     lastPrayerDate: today,
     prayers,
     tasks: existingLocal?.tasks ?? [],
+    habitChallenges: normalizeHabitChallenges(
+      data.habitChallenges ?? existingLocal?.habitChallenges
+    ),
     preferences: { ...DEFAULT_PREFERENCES, ...(data.preferences || {}) },
     cosmetics: normalizeCosmetics(data.cosmetics || existingLocal?.cosmetics),
     transactions: loadedTxs,
@@ -568,6 +575,7 @@ export async function syncWalletToFirestore(
       completedTasksTotal: Math.max(0, Math.floor(Number(account.completedTasksTotal ?? 0))),
       lastPrayerDate: account.lastPrayerDate,
       prayers: account.prayers,
+      habitChallenges: normalizeHabitChallenges(account.habitChallenges),
       preferences: account.preferences || DEFAULT_PREFERENCES,
       cosmetics: account.cosmetics || DEFAULT_COSMETICS,
       updatedAt: serverTimestamp(),

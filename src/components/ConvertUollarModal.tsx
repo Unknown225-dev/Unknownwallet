@@ -30,8 +30,8 @@ export function ConvertUollarModal({
   onConvert,
 }: ConvertUollarModalProps) {
   const isEn = lang === 'en';
-  const [uInput, setUInput] = useState('100');
-  const [uollarInput, setUollarInput] = useState('1');
+  const [uInput, setUInput] = useState('1000');
+  const [uollarInput, setUollarInput] = useState('10');
   const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -205,7 +205,7 @@ export function ConvertUollarModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {[100, 500, 1000].map((preset) => (
+            {[1000, 2500, 10000].map((preset) => (
               <button
                 key={preset}
                 type="button"

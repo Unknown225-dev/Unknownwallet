@@ -43,6 +43,10 @@ export function OathModal({
                 ? isEn
                   ? 'Did you donate to the Egyptian Food Bank?'
                   : 'هل تبرعت لبنك الطعام المصري بالفعل؟'
+                : action.kind === 'habit_challenge'
+                ? isEn
+                  ? 'Did you complete all days of this habit challenge?'
+                  : 'هل التزمت وأتممت كل أيام تحدي العادات بالفعل؟'
                 : isEn
                 ? 'Did you truly complete this task?'
                 : 'هل أتممت المهمة بالفعل؟'}

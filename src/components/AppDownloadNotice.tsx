@@ -3,9 +3,12 @@ import { Download, Smartphone, X } from 'lucide-react';
 import { isNativeApp } from '../firebase';
 import { AppLanguage } from '../types';
 
+export const LATEST_RELEASE_TAG = 'build-10-1';
 export const APK_RELEASE_URL =
-  'https://github.com/Unknown225-dev/Unknownwallet/releases/latest';
-const DISMISS_STORAGE_KEY = 'unknown_wallet_apk_notice_dismissed_latest';
+  'https://github.com/Unknown225-dev/Unknownwallet/releases/download/build-10-1/app-debug.apk';
+export const APK_RELEASES_PAGE_URL =
+  'https://github.com/Unknown225-dev/Unknownwallet/releases/tag/build-10-1';
+const DISMISS_STORAGE_KEY = 'unknown_wallet_apk_notice_dismissed_build_10_1';
 
 function readDismissedState(): boolean {
   if (typeof window === 'undefined') return false;
@@ -57,8 +60,8 @@ export function AppDownloadNotice({ lang, className = '' }: AppDownloadNoticePro
           </p>
           <p className="text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
             {isEn
-              ? 'Using the unknown Android APK gives you smoother performance and instant access compared to the web browser.'
-              : 'استخدام تطبيق unknown على أندرويد يمنحك تجربة استخدام أفضل وأكثر سلاسة من المتصفح.'}
+              ? `Using the unknown Android APK (${LATEST_RELEASE_TAG}) gives you smoother performance and instant access compared to the web browser.`
+              : `استخدام تطبيق unknown على أندرويد (${LATEST_RELEASE_TAG}) يمنحك تجربة استخدام أفضل وأكثر سلاسة من المتصفح.`}
           </p>
         </div>
       </div>
@@ -72,6 +75,14 @@ export function AppDownloadNotice({ lang, className = '' }: AppDownloadNoticePro
         >
           <Download className="w-3.5 h-3.5" />
           <span>{isEn ? 'Download App (APK)' : 'تحميل التطبيق (APK)'}</span>
+        </a>
+        <a
+          href={APK_RELEASES_PAGE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] hover:border-zinc-950 dark:hover:border-white/60 text-xs font-bold text-zinc-800 dark:text-zinc-200 transition-colors inline-flex items-center whitespace-nowrap"
+        >
+          {isEn ? 'Release' : 'الإصدار'}
         </a>
         <button
           type="button"

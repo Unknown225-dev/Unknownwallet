@@ -674,9 +674,9 @@ export function StoreCommunityHub({
                   ? `All Items (${STORE_CATALOG.length})`
                   : `كل العناصر (${STORE_CATALOG.length})`,
               },
-              { id: 'starter', label: isEn ? 'Starter (0.25-0.5 uollar)' : 'رخيصة (0.25-0.5 uollar)' },
-              { id: 'mid', label: isEn ? 'Mid Tier (1.5-4 uollar)' : 'متوسطة (1.5-4 uollar)' },
-              { id: 'rare', label: isEn ? 'Rare (10+ uollar)' : 'نادرة (10+ uollar)' },
+              { id: 'starter', label: isEn ? 'Starter (10-20 uollar)' : 'رخيصة (10-20 uollar)' },
+              { id: 'mid', label: isEn ? 'Mid Tier (30-60 uollar)' : 'متوسطة (30-60 uollar)' },
+              { id: 'rare', label: isEn ? 'Rare (70-100 uollar)' : 'نادرة (70-100 uollar)' },
               { id: 'limited', label: isEn ? 'Limited & Seasonal' : 'محدودة وموسمية' },
             ].map((f) => (
               <button
@@ -1222,7 +1222,7 @@ export function StoreCommunityHub({
                   }}
                   className="min-h-[38px] px-3 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors cursor-pointer"
                 >
-                  {isEn ? 'Pin a Note (0.45 uollar)' : 'تثبيت رسالة (0.45 uollar)'}
+                  {isEn ? 'Pin a Note (18 uollar)' : 'تثبيت رسالة (18 uollar)'}
                 </button>
               </div>
 
@@ -1233,8 +1233,8 @@ export function StoreCommunityHub({
                   </p>
                   <p className="text-xs text-zinc-500">
                     {isEn
-                      ? 'Pin a short message at the top of the wallet for 24 hours (0.45 uollar)'
-                      : 'ثبّت رسالتك القصيرة لتظهر أعلى المحفظة للجميع لمدة 24 ساعة مقابل 0.45 uollar'}
+                      ? 'Pin a short message at the top of the wallet for 24 hours (18 uollar)'
+                      : 'ثبّت رسالتك القصيرة لتظهر أعلى المحفظة للجميع لمدة 24 ساعة مقابل 18 uollar'}
                   </p>
                 </div>
               ) : (
@@ -1464,7 +1464,7 @@ export function StoreCommunityHub({
                   }}
                   className="min-h-[38px] px-3 rounded-xl bg-white dark:bg-[#181818] border border-zinc-300 dark:border-[#343434] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs font-bold transition-colors cursor-pointer"
                 >
-                  {isEn ? 'Suggest Idea (0.5 uollar)' : 'اقترح فكرة (0.5 uollar)'}
+                  {isEn ? 'Suggest Idea (20 uollar)' : 'اقترح فكرة (20 uollar)'}
                 </button>
               </div>
 
@@ -1475,8 +1475,8 @@ export function StoreCommunityHub({
                   </p>
                   <p className="text-xs text-zinc-500">
                     {isEn
-                      ? 'Use a Priority Idea Ticket (0.5 uollar) to propose a challenge or feature for community upvotes'
-                      : 'استخدم تذكرة اقتراح (0.5 uollar) لإرسال فكرة أو تحدٍ ليتم تصويت المجتمع عليها'}
+                      ? 'Use a Priority Idea Ticket (20 uollar) to propose a challenge or feature for community upvotes'
+                      : 'استخدم تذكرة اقتراح (20 uollar) لإرسال فكرة أو تحدٍ ليتم تصويت المجتمع عليها'}
                   </p>
                 </div>
               ) : (
@@ -1612,10 +1612,10 @@ export function StoreCommunityHub({
                     const item = getStoreItemById('perk_backstage');
                     if (item) handleBuyClick(item);
                   }}
-                  disabled={!user.isAdmin && uollarBalance < 10}
+                  disabled={!user.isAdmin && uollarBalance < 70}
                   className="min-h-[44px] px-5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:bg-zinc-200 dark:disabled:bg-[#1a1a1a] disabled:text-zinc-500 text-xs sm:text-sm font-bold cursor-pointer disabled:cursor-not-allowed"
                 >
-                  {isEn ? 'Unlock Vault (10 uollar)' : 'فتح الخزنة (10 uollar)'}
+                  {isEn ? 'Unlock Vault (70 uollar)' : 'فتح الخزنة (70 uollar)'}
                 </button>
               )}
             </div>
@@ -1659,8 +1659,8 @@ export function StoreCommunityHub({
                 </p>
                 <p className="text-xs text-zinc-500">
                   {isEn
-                    ? 'Unlock for 10 uollar to immediately access downloadable templates and design files.'
-                    : 'عند فتح الخزنة مقابل 10 uollar ستظهر لك روابط التنزيل المباشرة للملفات والقوالب فوراً.'}
+                    ? 'Unlock for 70 uollar to immediately access downloadable templates and design files.'
+                    : 'عند فتح الخزنة مقابل 70 uollar ستظهر لك روابط التنزيل المباشرة للملفات والقوالب فوراً.'}
                 </p>
               </div>
             )}

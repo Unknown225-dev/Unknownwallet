@@ -776,11 +776,11 @@ export function SettingsModule({
                 onToggle={() => togglePref('soundEnabled')}
               />
               <PreferenceRow
-                title={isEn ? 'Auto-Spin 3D U Coin' : 'الدوران التلقائي لعملة U'}
+                title={isEn ? 'Auto-Spin 3D Banknote' : 'الدوران التلقائي للورقة النقدية 3D'}
                 description={
                   isEn
-                    ? 'Keep the 3D currency emblem gently rotating in your wallet'
-                    : 'استمرار دوران العملة ثلاثية الأبعاد تلقائياً في المحفظة'
+                    ? 'Keep the 3D 100 Uollars banknote gently rotating in your wallet'
+                    : 'استمرار دوران ورقة ١٠٠ uollar ثلاثية الأبعاد تلقائياً في المحفظة'
                 }
                 enabled={prefs.coinAutoSpin}
                 onToggle={() => togglePref('coinAutoSpin')}
