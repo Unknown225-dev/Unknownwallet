@@ -156,7 +156,7 @@ export function getTierLabelLocalized(tier: PriceTier, lang: AppLanguage): strin
       case 'mid':
         return 'Mid · Identity & Voice (30-60 uollar)';
       case 'rare':
-        return 'Rare · Long-Term Goal (70-100 uollar)';
+        return 'Rare · Long-Term Goal (67-100 uollar)';
     }
   }
   switch (tier) {
@@ -165,7 +165,7 @@ export function getTierLabelLocalized(tier: PriceTier, lang: AppLanguage): strin
     case 'mid':
       return 'متوسط · تميّز وتفاعل (30-60 uollar)';
     case 'rare':
-      return 'نادر · هدف طويل المدى (70-100 uollar)';
+      return 'نادر · هدف طويل المدى (67-100 uollar)';
   }
 }
 
@@ -281,6 +281,10 @@ const STORE_EN_COPY: Record<
   limited_pioneer_10: {
     name: 'Face ^‿^ (Limited 10/10)',
     subtitle: 'Numbered edition — only the first 10 users can claim it before it locks forever',
+  },
+  collectible_67_3d: {
+    name: 'Interactive 67 Buddy (3D)',
+    subtitle: 'Tap the 3D 67 character anytime in the store or on your home screen to trigger the 67 motion and sound',
   },
   perk_backstage: {
     name: 'Unlock Backstage Vault',

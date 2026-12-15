@@ -46,6 +46,7 @@ import {
 import { formatU, roundU } from '../storage';
 import {
   BACKSTAGE_PACK_ASSETS,
+  COLLECTIBLE_67_ID,
   COMMUNITY_POLLS,
   DEFAULT_FACE,
   getStoreItemById,
@@ -61,6 +62,7 @@ import {
   UserAccount,
   UserCosmetics,
 } from '../types';
+import { Figure67ThreeD } from './Figure67ThreeD';
 import { ProfileBadgeList } from './ProfileBadges';
 
 export type HubSection = 'shop' | 'locker' | 'community' | 'perks';
@@ -72,6 +74,7 @@ interface StoreCommunityHubProps {
   community: CommunityState;
   initialSection?: HubSection;
   lang?: AppLanguage;
+  soundEnabled?: boolean;
   onPurchaseItem: (item: StoreCatalogItem, inputText?: string) => string | null;
   onOpenMysteryDrop: () => { error?: string; rewardName?: string; refundAmount?: number };
   onOpenProverbsBox: (proverbTitle: string) => string | null;
@@ -88,6 +91,7 @@ export function StoreCommunityHub({
   community,
   initialSection = 'shop',
   lang = 'ar',
+  soundEnabled = true,
   onPurchaseItem,
   onOpenMysteryDrop,
   onOpenProverbsBox,
@@ -676,7 +680,7 @@ export function StoreCommunityHub({
               },
               { id: 'starter', label: isEn ? 'Starter (10-20 uollar)' : 'رخيصة (10-20 uollar)' },
               { id: 'mid', label: isEn ? 'Mid Tier (30-60 uollar)' : 'متوسطة (30-60 uollar)' },
-              { id: 'rare', label: isEn ? 'Rare (70-100 uollar)' : 'نادرة (70-100 uollar)' },
+              { id: 'rare', label: isEn ? 'Rare (67-100 uollar)' : 'نادرة (67-100 uollar)' },
               { id: 'limited', label: isEn ? 'Limited & Seasonal' : 'محدودة وموسمية' },
             ].map((f) => (
               <button
@@ -797,8 +801,28 @@ export function StoreCommunityHub({
                             <Crosshair className="w-4 h-4" />
                           </span>
                         )}
+                        {item.kind === 'collectible_3d' && (
+                          <span
+                            dir="ltr"
+                            className="font-mono-num text-xs font-extrabold px-2 py-1 rounded-lg bg-sky-500 text-white"
+                          >
+                            67 3D
+                          </span>
+                        )}
                       </div>
                     </div>
+
+                    {item.kind === 'collectible_3d' && (
+                      <div className="rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#242424] py-3 px-2 flex justify-center">
+                        <Figure67ThreeD
+                          size={156}
+                          lang={lang}
+                          soundEnabled={soundEnabled}
+                          showHint={false}
+                          allowAction={isOwnedPermanent}
+                        />
+                      </div>
+                    )}
 
                     <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
                       {item.subtitle}
@@ -1195,6 +1219,64 @@ export function StoreCommunityHub({
                   </button>
                 </div>
               </div>
+            </div>
+
+            {/* Interactive 3D 67 Buddy Toggle */}
+            <div className="pt-4 border-t border-zinc-200 dark:border-[#1e1e1e] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h4 className="text-sm font-bold text-zinc-950 dark:text-white">
+                  {isEn ? '3D 67 Buddy on Home Screen' : 'مجسم 67 التفاعلي في الرئيسية'}
+                </h4>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  {cosmetics.ownedItems.includes(COLLECTIBLE_67_ID)
+                    ? isEn
+                      ? 'Tap it anytime on Home to perform the 67 motion & sound'
+                      : 'اضغط عليه في أي وقت بالرئيسية لتشغيل حركة 67 والصوت'
+                    : isEn
+                    ? 'Unlock in Store for 67 uollar to pin it on your Home screen'
+                    : 'متاح في المتجر مقابل 67 uollar لإظهاره في شاشتك الرئيسية'}
+                </p>
+              </div>
+
+              {cosmetics.ownedItems.includes(COLLECTIBLE_67_ID) ? (
+                <div className="flex items-center gap-3">
+                  <Figure67ThreeD
+                    size={96}
+                    lang={lang}
+                    soundEnabled={soundEnabled}
+                    showHint={false}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateCosmetics({
+                        show67Companion: cosmetics.show67Companion === false,
+                      })
+                    }
+                    className={`min-h-[42px] px-4 rounded-xl text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                      cosmetics.show67Companion !== false
+                        ? 'bg-sky-600 text-white border-sky-500 hover:bg-sky-700'
+                        : 'bg-white dark:bg-[#151515] text-zinc-700 dark:text-zinc-300 border-zinc-300 dark:border-[#2a2a2a]'
+                    }`}
+                  >
+                    {cosmetics.show67Companion !== false
+                      ? isEn
+                        ? 'Visible on Home'
+                        : 'ظاهر بالرئيسية'
+                      : isEn
+                      ? 'Hidden on Home'
+                      : 'مخفي بالرئيسية'}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setSection('shop')}
+                  className="min-h-[42px] px-4 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
+                >
+                  {isEn ? 'Get for 67 uollar' : 'احصل عليه بـ 67 uollar'}
+                </button>
+              )}
             </div>
           </section>
         </div>

@@ -30,3 +30,4 @@
 14. Deleting `friend_challenges` or mutating `reward` after challenge creation -> Blocked (`allow delete: if false` and `reward == existing().reward`).
 15. Creating a group with `treasuryBalance: 999999` or non-member attempting to kick `leaderUid` or appoint themselves `coModUid` -> Blocked (`treasuryBalance == 1000` on create, `leaderUid` immutable, and tiered update gates reject non-leader privilege escalation).
 16. Removed/kicked group member attempting to read `/groups/{groupId}/tasks` or mark task completion -> Blocked (Master Gate `memberUids` check rejects immediately).
+17. Non-owner user attempting to read, list, or mark `reviewed` on another user's `/feedback_notes/{noteId}` (or spoofing site owner email with `email_verified: false`) -> Blocked (`isSiteOwner()` requires `email_verified == true && email == 'ahmedsigma778@gmail.com'`, and standard users are strictly restricted to `ownerUid == request.auth.uid`).

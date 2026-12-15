@@ -13,6 +13,7 @@ import {
   Lock,
   LogOut,
   Menu,
+  MessageSquarePlus,
   MoonStar,
   Pin,
   Send,
@@ -26,9 +27,19 @@ import {
 } from 'lucide-react';
 import {
   ADMIN_USERNAME,
+  attemptAdminLogin,
   buildInMemoryAdminAccount,
+  clearAdminSecurityLog,
   isAdminUsername,
-  verifyAdminCredentials,
+  loadAdminSecurityConfig,
+  recordAdminSecurityEvent,
+  resetAdminPasswordToDefault,
+  rotateAdminPassword,
+  saveAdminSecurityConfig,
+  updateAdminActionPin,
+  updateAdminPasscodeConfig,
+  updateAdminSecurityPolicy,
+  verifyAdminActionPin,
 } from './adminAuth';
 import { AboutProjectFooter } from './components/AboutProjectCard';
 import { ActivityFeed } from './components/ActivityFeed';
@@ -42,6 +53,8 @@ import { Coin3D } from './components/Coin3D';
 import { ConditionalTransfersPanel } from './components/ConditionalTransfersPanel';
 import { ConvertUollarModal } from './components/ConvertUollarModal';
 import { EgyptianFoodBankCard } from './components/EgyptianFoodBankCard';
+import { FeedbackModule } from './components/FeedbackModule';
+import { Figure67ThreeD } from './components/Figure67ThreeD';
 import { FriendsHub } from './components/FriendsHub';
 import { GamesModule } from './components/GamesModule';
 import { GroupsHub } from './components/GroupsHub';
@@ -116,12 +129,14 @@ import {
   HABIT_CHALLENGE_MAX_DAYS,
   HABIT_CHALLENGE_MIN_DAYS,
   isFirebaseMemberUid,
+  isValidEmailAddress,
   loadStore,
   loadUiPrefs,
   makeTransaction,
   normalizeCosmetics,
   normalizeHabitChallenges,
   OATH_PENALTY,
+  OFFICIAL_CONTACT_EMAIL,
   playSoundEffect,
   roundU,
   saveStore,
@@ -138,6 +153,7 @@ import {
 import { getStoreItemLocalized, getTitleTextLocalized } from './i18n';
 import { EGYPTIAN_PROVERBS_BOX_PRICE } from './egyptianProverbs';
 import {
+  COLLECTIBLE_67_ID,
   getStoreItemById,
   MYSTERY_DROP_POOL_IDS,
   MYSTERY_DROP_PRICE,
@@ -146,6 +162,7 @@ import {
 import {
   ActiveTab,
   AdminChallenge,
+  AdminSecurityConfig,
   AppLanguage,
   AppTheme,
   CommunityPost,
@@ -210,8 +227,14 @@ function getNavItems(
 export default function App() {
   const [store, setStore] = useState<WalletStore>(() => loadStore());
   const [adminSession, setAdminSession] = useState<UserAccount | null>(null);
+  const [adminSecurity, setAdminSecurity] = useState<AdminSecurityConfig>(() =>
+    loadAdminSecurityConfig()
+  );
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>(() => loadUiPrefs());
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [adminPanelSubTab, setAdminPanelSubTab] = useState<'operations' | 'security'>(
+    'operations'
+  );
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [pendingOath, setPendingOath] = useState<PendingOathAction | null>(null);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
@@ -238,11 +261,48 @@ export default function App() {
   const googleAuthBusyRef = useRef(false);
   const tasbihSyncTimerRef = useRef<number | null>(null);
   const reconciledChallengeIdsRef = useRef<Set<string>>(new Set());
+  const lastAdminActivityRef = useRef<number>(Date.now());
 
   useEffect(() => {
     storeRef.current = store;
     saveStore(store);
   }, [store]);
+
+  useEffect(() => {
+    if (!adminSession?.isAdmin || adminSecurity.autoLockMinutes <= 0) return;
+    lastAdminActivityRef.current = Date.now();
+
+    const bumpActivity = () => {
+      lastAdminActivityRef.current = Date.now();
+    };
+    window.addEventListener('pointerdown', bumpActivity, { passive: true });
+    window.addEventListener('keydown', bumpActivity);
+    window.addEventListener('scroll', bumpActivity, { passive: true });
+
+    const timeoutMs = adminSecurity.autoLockMinutes * 60_000;
+    const timer = window.setInterval(() => {
+      if (Date.now() - lastAdminActivityRef.current < timeoutMs) return;
+      const updatedCfg = recordAdminSecurityEvent(
+        'session_locked',
+        `Admin session auto-locked after ${adminSecurity.autoLockMinutes}m inactivity`
+      );
+      setAdminSecurity(updatedCfg);
+      if (adminSession.preferences?.passcodeEnabled && adminSession.preferences?.passcodeHash) {
+        setUnlockedWalletIds((prev) => ({ ...prev, [adminSession.id]: false }));
+      } else {
+        setAdminSession(null);
+        setActiveTab('overview');
+      }
+      lastAdminActivityRef.current = Date.now();
+    }, 15_000);
+
+    return () => {
+      window.removeEventListener('pointerdown', bumpActivity);
+      window.removeEventListener('keydown', bumpActivity);
+      window.removeEventListener('scroll', bumpActivity);
+      window.clearInterval(timer);
+    };
+  }, [adminSession, adminSecurity.autoLockMinutes]);
 
   useEffect(() => {
     return () => {
@@ -621,14 +681,34 @@ export default function App() {
   // Real Auth Handlers
   const handleLogin = (username: string, password: string): string | null => {
     if (isAdminUsername(username)) {
-      if (!verifyAdminCredentials(username, password)) {
-        return isEn ? 'Incorrect admin password.' : 'كلمة مرور الأدمن غير صحيحة.';
+      const loginResult = attemptAdminLogin(username, password);
+      setAdminSecurity(loginResult.config);
+      if (!loginResult.ok) {
+        playSoundEffect('penalty', userPrefs.soundEnabled);
+        if (loginResult.reason === 'locked') {
+          const secs = loginResult.remainingSeconds ?? 60;
+          const mins = Math.ceil(secs / 60);
+          return isEn
+            ? `Admin login temporarily locked after repeated failures. Try again in ${
+                secs >= 60 ? `${mins}m` : `${secs}s`
+              }.`
+            : `تم قفل دخول الأدمن مؤقتاً لكثرة المحاولات الخاطئة. حاول بعد ${
+                secs >= 60 ? `${mins} دقيقة` : `${secs} ثانية`
+              }.`;
+        }
+        return isEn
+          ? `Incorrect admin password (${loginResult.attemptsRemaining ?? 0} attempt(s) left before lock).`
+          : `كلمة مرور الأدمن غير صحيحة (متبقي ${loginResult.attemptsRemaining ?? 0} محاولة قبل الحظر المؤقت).`;
       }
-      const adminAccount = buildInMemoryAdminAccount({
-        ...DEFAULT_PREFERENCES,
-        language: uiPrefs.language,
-        theme: uiPrefs.theme,
-      });
+      const adminAccount = buildInMemoryAdminAccount(
+        {
+          ...DEFAULT_PREFERENCES,
+          language: uiPrefs.language,
+          theme: uiPrefs.theme,
+        },
+        loginResult.config
+      );
+      lastAdminActivityRef.current = Date.now();
       setAdminSession(adminAccount);
       setStore((prev) => ({ ...prev, activeUserId: null }));
       setActiveTab('admin');
@@ -671,13 +751,20 @@ export default function App() {
   const handleSignup = (
     name: string,
     username: string,
-    password: string
+    password: string,
+    email?: string
   ): string | null => {
     const cleanUsername = username.trim().replace(/^@/, '').toLowerCase();
+    const cleanEmail = email?.trim() || '';
     if (!name.trim() || !cleanUsername || !password) {
       return isEn
         ? 'Please enter your name, username, and password.'
         : 'يرجى إدخال الاسم واسم المستخدم وكلمة المرور.';
+    }
+    if (!cleanEmail || !isValidEmailAddress(cleanEmail)) {
+      return isEn
+        ? 'A valid email address is required to create an account.'
+        : 'البريد الإلكتروني إجباري لإنشاء الحساب. يرجى إدخال بريد إلكتروني صحيح.';
     }
     if (isAdminUsername(cleanUsername)) {
       return isEn
@@ -693,7 +780,12 @@ export default function App() {
         : 'اسم المستخدم مستخدم بالفعل. اختر اسماً آخر أو سجل الدخول.';
     }
 
-    const newUser = buildNewUser({ name, username: cleanUsername, password });
+    const newUser = buildNewUser({
+      name,
+      username: cleanUsername,
+      password,
+      email: cleanEmail || undefined,
+    });
 
     const matchingPendingDirect = store.pendingDirectTransfers.filter(
       (p) => p.toUsername.toLowerCase() === cleanUsername
@@ -902,9 +994,18 @@ export default function App() {
     amount: number;
     note: string;
     highlighted: boolean;
+    actionPin?: string;
   }): string | null => {
     if (!adminSession?.isAdmin) {
       return isEn ? 'Admin privileges required.' : 'يتطلب صلاحية الأدمن.';
+    }
+    if (adminSecurity.requireActionPinForGrants) {
+      if (!params.actionPin || !verifyAdminActionPin(params.actionPin, adminSecurity)) {
+        playSoundEffect('penalty', userPrefs.soundEnabled);
+        return isEn
+          ? 'Invalid Admin Action PIN. Coin transfer cancelled.'
+          : 'رمز تأكيد عمليات الأدمن غير صحيح. تم إلغاء الإرسال.';
+      }
     }
     const cleanTarget = params.recipientUsername.trim().replace(/^@/, '').toLowerCase();
     if (!cleanTarget || isAdminUsername(cleanTarget)) {
@@ -913,6 +1014,14 @@ export default function App() {
     const cleanAmount = roundU(params.amount);
     if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
       return isEn ? 'Enter a valid amount greater than 0 U.' : 'يرجى إدخال مبلغ أكبر من 0 U.';
+    }
+    if (adminSecurity.requireActionPinForGrants) {
+      setAdminSecurity(
+        recordAdminSecurityEvent(
+          'grant_authorized',
+          `Authorized +${formatU(cleanAmount)} U grant to @${cleanTarget}`
+        )
+      );
     }
 
     const targetUser = Object.values(store.users).find(
@@ -932,7 +1041,8 @@ export default function App() {
       counterparty: targetUser?.username || cleanTarget,
     });
 
-    const publicPost: CommunityPost | null = params.highlighted
+    const allowPublicPost = params.highlighted && !adminSecurity.hideAdminFromPublicFeed;
+    const publicPost: CommunityPost | null = allowPublicPost
       ? {
           id: `post-admin-tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           kind: 'public_transfer',
@@ -1085,6 +1195,187 @@ export default function App() {
       adminChallenges: (prev.adminChallenges ?? []).filter((c) => c.id !== challengeId),
     }));
     pushToast(isEn ? 'Challenge deleted' : 'تم حذف التحدي', 'neutral');
+  };
+
+  const handleLockAdminNow = () => {
+    if (!adminSession?.isAdmin) return;
+    const cfg = recordAdminSecurityEvent('session_locked', 'Admin session locked manually');
+    setAdminSecurity(cfg);
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    if (adminSession.preferences?.passcodeEnabled && adminSession.preferences?.passcodeHash) {
+      setUnlockedWalletIds((prev) => ({ ...prev, [adminSession.id]: false }));
+      pushToast(isEn ? 'Admin session locked' : 'تم قفل جلسة الأدمن', 'neutral');
+    } else {
+      setAdminSession(null);
+      setActiveTab('overview');
+      pushToast(isEn ? 'Admin signed out & locked' : 'تم إغلاق جلسة الأدمن بأمان', 'neutral');
+    }
+  };
+
+  const handleRotateAdminPassword = (
+    currentPassword: string,
+    newPassword: string
+  ): string | null => {
+    if (!adminSession?.isAdmin) {
+      return isEn ? 'Admin privileges required.' : 'يتطلب صلاحية الأدمن.';
+    }
+    const res = rotateAdminPassword(currentPassword, newPassword);
+    if (res.error === 'INVALID_CURRENT_PASSWORD') {
+      return isEn ? 'Current admin password is incorrect.' : 'كلمة مرور الأدمن الحالية غير صحيحة.';
+    }
+    if (res.error === 'PASSWORD_TOO_SHORT') {
+      return isEn
+        ? 'New admin password must be at least 8 characters.'
+        : 'يجب أن تتكون كلمة المرور الجديدة من 8 أحرف على الأقل.';
+    }
+    if (res.config) {
+      setAdminSecurity(res.config);
+      playSoundEffect('notify', userPrefs.soundEnabled);
+      pushToast(
+        isEn ? 'Admin password updated' : 'تم تحديث كلمة مرور الأدمن',
+        'positive'
+      );
+    }
+    return null;
+  };
+
+  const handleResetDefaultAdminPassword = (currentPassword: string): string | null => {
+    if (!adminSession?.isAdmin) {
+      return isEn ? 'Admin privileges required.' : 'يتطلب صلاحية الأدمن.';
+    }
+    const res = resetAdminPasswordToDefault(currentPassword);
+    if (res.error) {
+      return isEn ? 'Current admin password is incorrect.' : 'كلمة مرور الأدمن الحالية غير صحيحة.';
+    }
+    if (res.config) {
+      setAdminSecurity(res.config);
+      playSoundEffect('notify', userPrefs.soundEnabled);
+      pushToast(
+        isEn ? 'Default admin password restored' : 'تمت استعادة كلمة المرور الافتراضية',
+        'neutral'
+      );
+    }
+    return null;
+  };
+
+  const handleUpdateAdminPasscode = (
+    enabled: boolean,
+    newPasscode?: string
+  ): string | null => {
+    if (!adminSession?.isAdmin) {
+      return isEn ? 'Admin privileges required.' : 'يتطلب صلاحية الأدمن.';
+    }
+    const res = updateAdminPasscodeConfig({ enabled, newPasscode });
+    if (res.error === 'PASSCODE_LENGTH') {
+      return isEn
+        ? 'Passcode must be between 4 and 16 characters.'
+        : 'يجب أن يكون رمز الحماية من 4 إلى 16 حرفاً أو رقماً.';
+    }
+    if (res.config) {
+      const nextCfg = res.config;
+      setAdminSecurity(nextCfg);
+      setAdminSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              preferences: {
+                ...DEFAULT_PREFERENCES,
+                ...prev.preferences,
+                passcodeEnabled: nextCfg.passcodeEnabled,
+                passcodeHash: nextCfg.passcodeHash,
+              },
+            }
+          : prev
+      );
+      if (nextCfg.passcodeEnabled) {
+        setUnlockedWalletIds((prev) => ({ ...prev, [adminSession.id]: true }));
+      }
+      playSoundEffect('notify', userPrefs.soundEnabled);
+      pushToast(
+        nextCfg.passcodeEnabled
+          ? isEn
+            ? 'Admin entry passcode enabled'
+            : 'تم تفعيل قفل دخول الأدمن'
+          : isEn
+          ? 'Admin entry passcode disabled'
+          : 'تم إيقاف قفل دخول الأدمن',
+        'positive'
+      );
+    }
+    return null;
+  };
+
+  const handleUpdateAdminActionPin = (params: {
+    currentPassword: string;
+    enabled: boolean;
+    newPin?: string;
+  }): string | null => {
+    if (!adminSession?.isAdmin) {
+      return isEn ? 'Admin privileges required.' : 'يتطلب صلاحية الأدمن.';
+    }
+    const res = updateAdminActionPin(params);
+    if (res.error === 'INVALID_CURRENT_PASSWORD') {
+      return isEn ? 'Current admin password is incorrect.' : 'كلمة مرور الأدمن الحالية غير صحيحة.';
+    }
+    if (res.error === 'PIN_LENGTH') {
+      return isEn
+        ? 'Action PIN must be 4 to 12 characters.'
+        : 'يجب أن يتكون رمز العمليات من 4 إلى 12 حرفاً أو رقماً.';
+    }
+    if (res.error === 'PIN_REQUIRED') {
+      return isEn
+        ? 'Please enter a new Action PIN first.'
+        : 'يرجى إدخال رمز عمليات جديد أولاً.';
+    }
+    if (res.config) {
+      setAdminSecurity(res.config);
+      playSoundEffect('notify', userPrefs.soundEnabled);
+      pushToast(
+        res.config.requireActionPinForGrants
+          ? isEn
+            ? 'Admin Action PIN enabled'
+            : 'تم تفعيل رمز تأكيد عمليات الأدمن'
+          : isEn
+          ? 'Admin Action PIN disabled'
+          : 'تم إيقاف رمز تأكيد عمليات الأدمن',
+        'positive'
+      );
+    }
+    return null;
+  };
+
+  const handleUpdateAdminPolicy = (patch: {
+    autoLockMinutes?: AdminSecurityConfig['autoLockMinutes'];
+    maxFailedAttempts?: AdminSecurityConfig['maxFailedAttempts'];
+    lockoutMinutes?: AdminSecurityConfig['lockoutMinutes'];
+    hideAdminFromPublicFeed?: boolean;
+  }) => {
+    if (!adminSession?.isAdmin) return;
+    const nextCfg = updateAdminSecurityPolicy(patch);
+    setAdminSecurity(nextCfg);
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    pushToast(
+      isEn ? 'Admin security policy saved' : 'تم حفظ سياسة أمان الأدمن',
+      'positive'
+    );
+  };
+
+  const handleClearAdminSecurityLog = (currentPassword: string): string | null => {
+    if (!adminSession?.isAdmin) {
+      return isEn ? 'Admin privileges required.' : 'يتطلب صلاحية الأدمن.';
+    }
+    const res = clearAdminSecurityLog(currentPassword);
+    if (res.error) {
+      return isEn ? 'Current admin password is incorrect.' : 'كلمة مرور الأدمن الحالية غير صحيحة.';
+    }
+    if (res.config) {
+      setAdminSecurity(res.config);
+      pushToast(
+        isEn ? 'Admin security log cleared' : 'تم مسح سجل أمان الأدمن',
+        'neutral'
+      );
+    }
+    return null;
   };
 
   const handleRequestCompleteChallenge = (challenge: AdminChallenge) => {
@@ -2151,6 +2442,8 @@ export default function App() {
       next.hasVoteBoost2x = true;
     } else if (item.kind === 'perk_backstage') {
       next.backstageUnlocked = true;
+    } else if (item.kind === 'collectible_3d') {
+      next.show67Companion = true;
     }
     return next;
   };
@@ -3593,6 +3886,30 @@ export default function App() {
     pushToast(isEn ? 'Display name updated' : 'تم تحديث الاسم بنجاح', 'positive');
   };
 
+  const handleUpdateEmail = (email: string): string | null => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const clean = email.trim();
+    if (!clean || !isValidEmailAddress(clean)) {
+      return isEn
+        ? 'A valid email address is required.'
+        : 'البريد الإلكتروني إجباري، يرجى إدخال بريد إلكتروني صحيح.';
+    }
+    const nextUser: UserAccount = {
+      ...activeUser,
+      email: clean,
+    };
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser);
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    pushToast(
+      isEn
+        ? 'Email address linked to your account'
+        : 'تم ربط البريد الإلكتروني بحسابك',
+      'positive'
+    );
+    return null;
+  };
+
   const handleUpdateAvatar = (avatar: string | undefined) => {
     if (!activeUser) return;
     const nextUser: UserAccount = { ...activeUser, avatar };
@@ -3643,6 +3960,22 @@ export default function App() {
       theme: prefs.theme === 'light' ? 'light' : 'dark',
     });
     if (!activeUser) return;
+    if (activeUser.isAdmin) {
+      const updated = updateAdminPasscodeConfig({
+        enabled: Boolean(prefs.passcodeEnabled),
+      });
+      if (updated.config) {
+        const syncedCfg =
+          prefs.passcodeHash && prefs.passcodeHash !== updated.config.passcodeHash
+            ? saveAdminSecurityConfig({
+                ...updated.config,
+                passcodeHash: prefs.passcodeHash,
+                passcodeEnabled: Boolean(prefs.passcodeEnabled),
+              })
+            : updated.config;
+        setAdminSecurity(syncedCfg);
+      }
+    }
     if (prefs.passcodeEnabled && prefs.passcodeHash) {
       setUnlockedWalletIds((prev) => ({ ...prev, [activeUser.id]: true }));
     }
@@ -4033,11 +4366,17 @@ export default function App() {
         ? 'Shop with uollar & community polls'
         : 'متجر التخصيص وساحة المجتمع',
     },
+    feedback: {
+      title: isEn ? 'Send Feedback & Email' : 'إرسال ملاحظات',
+      subtitle: isEn
+        ? `Share notes or contact ${OFFICIAL_CONTACT_EMAIL}`
+        : `أرسل ملاحظاتك واقتراحاتك أو تواصل عبر ${OFFICIAL_CONTACT_EMAIL}`,
+    },
     settings: {
       title: isEn ? 'Settings' : 'الإعدادات',
       subtitle: isEn
-        ? 'Security, passcode, language & theme'
-        : 'الأمان، رمز الدخول، اللغة والمظهر',
+        ? 'Security, email linking, passcode, language & theme'
+        : 'الأمان، ربط الإيميل، رمز الدخول، اللغة والمظهر',
     },
     admin: {
       title: isEn ? 'Admin Control' : 'لوحة الأدمن',
@@ -4131,8 +4470,14 @@ export default function App() {
       ],
     },
     {
-      heading: isEn ? 'Account' : 'الحساب',
+      heading: isEn ? 'Account & Support' : 'الحساب والدعم',
       items: [
+        {
+          id: 'feedback',
+          label: isEn ? 'Send Feedback' : 'إرسال ملاحظات',
+          hint: isEn ? 'Send directly via email' : 'إرسال عبر البريد الإلكتروني',
+          icon: MessageSquarePlus,
+        },
         {
           id: 'settings',
           label: isEn ? 'Settings' : 'الإعدادات',
@@ -4607,7 +4952,16 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 flex justify-center lg:justify-end">
+                <div className="lg:col-span-5 flex flex-wrap items-center justify-center lg:justify-end gap-4">
+                  {activeCosmetics.ownedItems.includes(COLLECTIBLE_67_ID) &&
+                    activeCosmetics.show67Companion !== false && (
+                      <Figure67ThreeD
+                        size={148}
+                        lang={currentLang}
+                        soundEnabled={userPrefs.soundEnabled}
+                        showHint={true}
+                      />
+                    )}
                   <Coin3D
                     size={164}
                     interactiveHint={true}
@@ -4642,11 +4996,20 @@ export default function App() {
             users={Object.values(store.users)}
             challenges={adminChallenges}
             pendingDirectCount={store.pendingDirectTransfers.length}
+            adminSecurity={adminSecurity}
+            initialSubTab={adminPanelSubTab}
             lang={currentLang}
             onAdminSendCoins={handleAdminSendCoins}
             onCreateChallenge={handleCreateAdminChallenge}
             onToggleChallenge={handleToggleAdminChallenge}
             onDeleteChallenge={handleDeleteAdminChallenge}
+            onRotateAdminPassword={handleRotateAdminPassword}
+            onResetDefaultAdminPassword={handleResetDefaultAdminPassword}
+            onUpdateAdminPasscode={handleUpdateAdminPasscode}
+            onUpdateAdminActionPin={handleUpdateAdminActionPin}
+            onUpdateAdminPolicy={handleUpdateAdminPolicy}
+            onClearAdminSecurityLog={handleClearAdminSecurityLog}
+            onLockAdminNow={handleLockAdminNow}
           />
         )}
 
@@ -4859,6 +5222,7 @@ export default function App() {
             cosmetics={activeCosmetics}
             community={communityState}
             lang={currentLang}
+            soundEnabled={userPrefs.soundEnabled}
             onPurchaseItem={handlePurchaseStoreItem}
             onOpenMysteryDrop={handleOpenMysteryDrop}
             onOpenProverbsBox={handleOpenProverbsBox}
@@ -4870,11 +5234,30 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'feedback' && (
+          <FeedbackModule
+            user={activeUser}
+            lang={currentLang}
+            onEmailOpened={() => {
+              playSoundEffect('notify', userPrefs.soundEnabled);
+              pushToast(
+                isEn
+                  ? `Opened email draft to ${OFFICIAL_CONTACT_EMAIL}`
+                  : `تم فتح تطبيق البريد لإرسال الملاحظة إلى ${OFFICIAL_CONTACT_EMAIL}`,
+                'positive'
+              );
+            }}
+          />
+        )}
+
         {activeTab === 'settings' && (
           <SettingsModule
             user={activeUser}
             googlePhotoUrl={auth.currentUser?.photoURL || null}
+            adminSecurity={isAdmin ? adminSecurity : undefined}
             onUpdateProfile={handleUpdateProfile}
+            onUpdateEmail={handleUpdateEmail}
+            onLinkGoogleAccount={handleGoogleSignIn}
             onUpdateAvatar={handleUpdateAvatar}
             onUpdatePassword={handleUpdatePassword}
             onUpdatePreferences={handleUpdatePreferences}
@@ -4882,13 +5265,26 @@ export default function App() {
               playSoundEffect('tap', userPrefs.soundEnabled);
               setUnlockedWalletIds((prev) => ({ ...prev, [activeUser.id]: false }));
             }}
+            onOpenAdminSecurity={
+              isAdmin
+                ? () => {
+                    setAdminPanelSubTab('security');
+                    navigateToTab('admin');
+                  }
+                : undefined
+            }
+            onOpenFeedback={() => navigateToTab('feedback')}
             onExportData={handleExportData}
             onClearHistory={handleClearHistory}
             onDeleteAccount={handleDeleteAccount}
           />
         )}
 
-        <AboutProjectFooter lang={currentLang} className="pt-5" />
+        <AboutProjectFooter
+          lang={currentLang}
+          className="pt-5"
+          onOpenFeedback={() => navigateToTab('feedback')}
+        />
       </main>
 
       {/* Mobile Bottom Thumb-Zone Navigation (5 clean destinations incl. Menu) */}

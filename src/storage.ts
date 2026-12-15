@@ -34,6 +34,13 @@ export const HABIT_CHALLENGE_MIN_DAYS = 30;
 export const HABIT_CHALLENGE_MAX_DAYS = 90;
 export const HABIT_CHALLENGE_30_DAY_REWARD = 30;
 export const HABIT_CHALLENGE_MAX_SAVED = 20;
+export const OFFICIAL_CONTACT_EMAIL = 'ahmedsigma778@gmail.com';
+
+export function isValidEmailAddress(email: string): boolean {
+  const clean = email.trim();
+  if (!clean || clean.length > 160) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+}
 
 export function normalizeHabitChallenges(raw: unknown): HabitChallenge[] {
   if (!Array.isArray(raw)) return [];
@@ -274,12 +281,14 @@ export const DEFAULT_COSMETICS: UserCosmetics = {
   suggestionPasses: 0,
   hasVoteBoost2x: false,
   backstageUnlocked: false,
+  show67Companion: false,
   redeemedPerks: [],
 };
 
 export function normalizeCosmetics(raw?: Partial<UserCosmetics>): UserCosmetics {
+  const ownedItems = Array.isArray(raw?.ownedItems) ? raw.ownedItems : [];
   return {
-    ownedItems: Array.isArray(raw?.ownedItems) ? raw.ownedItems : [],
+    ownedItems,
     equippedBadges: Array.isArray(raw?.equippedBadges) ? raw.equippedBadges : [],
     equippedTitleId: raw?.equippedTitleId ?? null,
     equippedFrame: raw?.equippedFrame === 'dashed_white' ? 'dashed_white' : 'none',
@@ -291,6 +300,10 @@ export function normalizeCosmetics(raw?: Partial<UserCosmetics>): UserCosmetics 
     suggestionPasses: Number(raw?.suggestionPasses ?? 0),
     hasVoteBoost2x: Boolean(raw?.hasVoteBoost2x),
     backstageUnlocked: Boolean(raw?.backstageUnlocked),
+    show67Companion:
+      typeof raw?.show67Companion === 'boolean'
+        ? raw.show67Companion
+        : ownedItems.includes('collectible_67_3d'),
     redeemedPerks: Array.isArray(raw?.redeemedPerks) ? raw.redeemedPerks : [],
   };
 }
@@ -617,16 +630,22 @@ export function buildNewUser(params: {
   name: string;
   username: string;
   password: string;
+  email?: string;
 }): UserAccount {
   const now = new Date().toISOString();
   const today = getTodayDateKey();
   const id = `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const cleanEmail =
+    params.email && isValidEmailAddress(params.email)
+      ? params.email.trim().slice(0, 160)
+      : undefined;
 
   return {
     id,
     name: params.name.trim(),
     username: params.username.trim().toLowerCase(),
     password: params.password,
+    ...(cleanEmail ? { email: cleanEmail } : {}),
     balance: STARTING_BALANCE,
     uollarBalance: 0,
     tasbihTotal: 0,
@@ -748,6 +767,7 @@ export function loadStore(): WalletStore {
       groups: Array.isArray(parsed.groups) ? parsed.groups : [],
       groupMembers: Array.isArray(parsed.groupMembers) ? parsed.groupMembers : [],
       groupTasks: Array.isArray(parsed.groupTasks) ? parsed.groupTasks : [],
+      feedbackNotes: Array.isArray(parsed.feedbackNotes) ? parsed.feedbackNotes : [],
     };
   } catch {
     return {
@@ -763,6 +783,7 @@ export function loadStore(): WalletStore {
       groups: [],
       groupMembers: [],
       groupTasks: [],
+      feedbackNotes: [],
     };
   }
 }
@@ -798,6 +819,7 @@ export function saveStore(store: WalletStore): void {
         groups: store.groups ?? [],
         groupMembers: store.groupMembers ?? [],
         groupTasks: store.groupTasks ?? [],
+        feedbackNotes: (store.feedbackNotes ?? []).slice(0, 100),
       })
     );
   } catch {

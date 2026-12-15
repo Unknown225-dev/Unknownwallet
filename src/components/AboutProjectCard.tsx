@@ -1,4 +1,5 @@
-import { Info } from 'lucide-react';
+import { Info, Mail, MessageSquarePlus } from 'lucide-react';
+import { OFFICIAL_CONTACT_EMAIL } from '../storage';
 import { AppLanguage } from '../types';
 
 export const PROJECT_CREATOR_AR = 'أحمد خالد محمود';
@@ -23,7 +24,13 @@ function YouTubeLogoIcon({ className = 'w-4 h-4' }: { className?: string }) {
   );
 }
 
-export function AboutProjectSection({ lang }: { lang: AppLanguage }) {
+export function AboutProjectSection({
+  lang,
+  onOpenFeedback,
+}: {
+  lang: AppLanguage;
+  onOpenFeedback?: () => void;
+}) {
   const isEn = lang === 'en';
 
   return (
@@ -44,10 +51,21 @@ export function AboutProjectSection({ lang }: { lang: AppLanguage }) {
             </p>
           </div>
         </div>
+
+        {onOpenFeedback && (
+          <button
+            type="button"
+            onClick={onOpenFeedback}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:opacity-90 transition-opacity inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <MessageSquarePlus className="w-4 h-4" />
+            <span>{isEn ? 'Send Feedback' : 'إرسال ملاحظات'}</span>
+          </button>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
-        <div className="md:col-span-5 p-4 rounded-xl bg-white dark:bg-[#121212] border border-zinc-200 dark:border-[#222222] flex flex-col justify-center gap-1">
+        <div className="md:col-span-4 p-4 rounded-xl bg-white dark:bg-[#121212] border border-zinc-200 dark:border-[#222222] flex flex-col justify-center gap-1">
           <span className="text-xs text-zinc-500 dark:text-zinc-400">
             {isEn ? 'Project Idea & Creator' : 'صاحب الفكرة'}
           </span>
@@ -56,11 +74,21 @@ export function AboutProjectSection({ lang }: { lang: AppLanguage }) {
           </p>
         </div>
 
-        <div className="md:col-span-7 p-4 rounded-xl bg-white dark:bg-[#121212] border border-zinc-200 dark:border-[#222222] flex flex-col justify-between gap-3">
+        <div className="md:col-span-8 p-4 rounded-xl bg-white dark:bg-[#121212] border border-zinc-200 dark:border-[#222222] flex flex-col justify-between gap-3">
           <span className="text-xs text-zinc-500 dark:text-zinc-400">
-            {isEn ? 'Official Social Links' : 'روابط التواصل الاجتماعي'}
+            {isEn ? 'Official Email & Social Links' : 'البريد الإلكتروني وروابط التواصل'}
           </span>
           <div className="flex flex-wrap items-center gap-2.5">
+            <a
+              href={`mailto:${OFFICIAL_CONTACT_EMAIL}`}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 text-white dark:bg-emerald-500 dark:text-zinc-950 hover:bg-emerald-700 dark:hover:bg-emerald-400 text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Mail className="w-4 h-4 shrink-0" />
+              <span dir="ltr" className="font-mono-num">
+                {OFFICIAL_CONTACT_EMAIL}
+              </span>
+            </a>
+
             <a
               href={SOCIAL_X_URL}
               target="_blank"
@@ -96,9 +124,11 @@ export function AboutProjectSection({ lang }: { lang: AppLanguage }) {
 export function AboutProjectFooter({
   lang,
   className = '',
+  onOpenFeedback,
 }: {
   lang: AppLanguage;
   className?: string;
+  onOpenFeedback?: () => void;
 }) {
   const isEn = lang === 'en';
 
@@ -120,6 +150,27 @@ export function AboutProjectFooter({
         </div>
 
         <div className="flex flex-wrap items-center gap-4">
+          {onOpenFeedback && (
+            <button
+              type="button"
+              onClick={onOpenFeedback}
+              className="inline-flex items-center gap-1.5 text-zinc-900 dark:text-white hover:underline font-bold transition-colors whitespace-nowrap py-1 cursor-pointer"
+            >
+              <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+              <span>{isEn ? 'Send Feedback' : 'إرسال ملاحظات'}</span>
+            </button>
+          )}
+
+          <a
+            href={`mailto:${OFFICIAL_CONTACT_EMAIL}`}
+            className="inline-flex items-center gap-1.5 text-zinc-700 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400 font-semibold transition-colors whitespace-nowrap py-1"
+          >
+            <Mail className="w-3.5 h-3.5 shrink-0" />
+            <span dir="ltr" className="font-mono-num">
+              {OFFICIAL_CONTACT_EMAIL}
+            </span>
+          </a>
+
           <a
             href={SOCIAL_X_URL}
             target="_blank"

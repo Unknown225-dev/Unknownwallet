@@ -93,6 +93,7 @@ export interface UserCosmetics {
   suggestionPasses: number;
   hasVoteBoost2x: boolean;
   backstageUnlocked: boolean;
+  show67Companion?: boolean;
   redeemedPerks: RedeemedPerkReceipt[];
 }
 
@@ -318,6 +319,24 @@ export interface GroupTaskRecord {
   updatedAt: string;
 }
 
+export type FeedbackCategory = 'general' | 'feature' | 'bug' | 'praise';
+export type FeedbackStatus = 'new' | 'reviewed';
+
+export interface FeedbackNoteRecord {
+  id: string;
+  ownerUid: string;
+  authorName: string;
+  authorUsername: string;
+  replyEmail?: string;
+  category: FeedbackCategory;
+  subject: string;
+  message: string;
+  status: FeedbackStatus;
+  source: 'google' | 'local';
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface WalletStore {
   users: Record<string, UserAccount>;
   activeUserId: string | null;
@@ -331,6 +350,7 @@ export interface WalletStore {
   groups?: GroupRecord[];
   groupMembers?: GroupMemberRecord[];
   groupTasks?: GroupTaskRecord[];
+  feedbackNotes?: FeedbackNoteRecord[];
 }
 
 export type PendingOathAction =
@@ -398,10 +418,47 @@ export type ActiveTab =
   | 'friends'
   | 'groups'
   | 'store'
+  | 'feedback'
   | 'settings';
 
 export interface ToastNotice {
   id: string;
   message: string;
   tone: 'positive' | 'negative' | 'neutral';
+}
+
+export type AdminSecurityEventKind =
+  | 'login_success'
+  | 'login_failed'
+  | 'login_locked'
+  | 'password_updated'
+  | 'password_reset'
+  | 'passcode_updated'
+  | 'action_pin_updated'
+  | 'policy_updated'
+  | 'session_locked'
+  | 'grant_authorized';
+
+export interface AdminSecurityEvent {
+  id: string;
+  kind: AdminSecurityEventKind;
+  detail: string;
+  timestamp: string;
+}
+
+export interface AdminSecurityConfig {
+  customPasswordSalt?: string;
+  customPasswordHash?: string;
+  passcodeEnabled: boolean;
+  passcodeHash?: string;
+  requireActionPinForGrants: boolean;
+  actionPinSalt?: string;
+  actionPinHash?: string;
+  autoLockMinutes: 0 | 2 | 5 | 15 | 30;
+  maxFailedAttempts: 3 | 5 | 10;
+  lockoutMinutes: 1 | 5 | 15;
+  failedLoginAttempts: number;
+  lockedUntilMs?: number;
+  hideAdminFromPublicFeed?: boolean;
+  securityLog: AdminSecurityEvent[];
 }

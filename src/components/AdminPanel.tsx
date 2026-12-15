@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Flame,
   Infinity as InfinityIcon,
+  KeyRound,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -13,18 +14,27 @@ import {
   Users,
 } from 'lucide-react';
 import { formatU } from '../storage';
-import { AdminChallenge, AppLanguage, UserAccount } from '../types';
+import {
+  AdminChallenge,
+  AdminSecurityConfig,
+  AppLanguage,
+  UserAccount,
+} from '../types';
+import { AdminSecurityPanel } from './AdminSecurityPanel';
 
 interface AdminPanelProps {
   users: UserAccount[];
   challenges: AdminChallenge[];
   pendingDirectCount: number;
+  adminSecurity: AdminSecurityConfig;
+  initialSubTab?: 'operations' | 'security';
   lang?: AppLanguage;
   onAdminSendCoins: (params: {
     recipientUsername: string;
     amount: number;
     note: string;
     highlighted: boolean;
+    actionPin?: string;
   }) => string | null;
   onCreateChallenge: (input: {
     title: string;
@@ -34,19 +44,49 @@ interface AdminPanelProps {
   }) => string | null;
   onToggleChallenge: (challengeId: string) => void;
   onDeleteChallenge: (challengeId: string) => void;
+  onRotateAdminPassword: (currentPassword: string, newPassword: string) => string | null;
+  onResetDefaultAdminPassword: (currentPassword: string) => string | null;
+  onUpdateAdminPasscode: (enabled: boolean, newPasscode?: string) => string | null;
+  onUpdateAdminActionPin: (params: {
+    currentPassword: string;
+    enabled: boolean;
+    newPin?: string;
+  }) => string | null;
+  onUpdateAdminPolicy: (patch: {
+    autoLockMinutes?: AdminSecurityConfig['autoLockMinutes'];
+    maxFailedAttempts?: AdminSecurityConfig['maxFailedAttempts'];
+    lockoutMinutes?: AdminSecurityConfig['lockoutMinutes'];
+    hideAdminFromPublicFeed?: boolean;
+  }) => void;
+  onClearAdminSecurityLog: (currentPassword: string) => string | null;
+  onLockAdminNow: () => void;
 }
 
 export function AdminPanel({
   users,
   challenges,
   pendingDirectCount,
+  adminSecurity,
+  initialSubTab = 'operations',
   lang = 'ar',
   onAdminSendCoins,
   onCreateChallenge,
   onToggleChallenge,
   onDeleteChallenge,
+  onRotateAdminPassword,
+  onResetDefaultAdminPassword,
+  onUpdateAdminPasscode,
+  onUpdateAdminActionPin,
+  onUpdateAdminPolicy,
+  onClearAdminSecurityLog,
+  onLockAdminNow,
 }: AdminPanelProps) {
   const isEn = lang === 'en';
+  const [adminSubTab, setAdminSubTab] = useState<'operations' | 'security'>(initialSubTab);
+
+  useEffect(() => {
+    setAdminSubTab(initialSubTab);
+  }, [initialSubTab]);
 
   // Coin Grant Form State
   const [recipientUsername, setRecipientUsername] = useState(
@@ -54,9 +94,16 @@ export function AdminPanel({
   );
   const [amount, setAmount] = useState('500');
   const [note, setNote] = useState('');
-  const [highlighted, setHighlighted] = useState(true);
+  const [highlighted, setHighlighted] = useState(!adminSecurity.hideAdminFromPublicFeed);
+  const [actionPinInput, setActionPinInput] = useState('');
   const [sendError, setSendError] = useState<string | null>(null);
   const [sendSuccess, setSendSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (adminSecurity.hideAdminFromPublicFeed) {
+      setHighlighted(false);
+    }
+  }, [adminSecurity.hideAdminFromPublicFeed]);
 
   // Challenge Form State
   const [chTitle, setChTitle] = useState('');
@@ -89,17 +136,28 @@ export function AdminPanel({
       return;
     }
 
+    if (adminSecurity.requireActionPinForGrants && !actionPinInput.trim()) {
+      setSendError(
+        isEn
+          ? 'Enter your Admin Action PIN to authorize sending coins.'
+          : 'أدخل رمز تأكيد عمليات الأدمن لإتمام الإرسال.'
+      );
+      return;
+    }
+
     const err = onAdminSendCoins({
       recipientUsername: cleanTarget,
       amount: parsedAmount,
       note: note.trim(),
-      highlighted,
+      highlighted: adminSecurity.hideAdminFromPublicFeed ? false : highlighted,
+      actionPin: actionPinInput.trim() || undefined,
     });
     if (err) {
       setSendError(err);
       return;
     }
 
+    setActionPinInput('');
     setSendSuccess(
       matchedUser
         ? isEn
@@ -203,8 +261,46 @@ export function AdminPanel({
             </p>
           </div>
         </div>
+        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-zinc-200 dark:border-[#1f1f1f]">
+          <button
+            type="button"
+            onClick={() => setAdminSubTab('operations')}
+            className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+              adminSubTab === 'operations'
+                ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
+                : 'bg-white dark:bg-[#141414] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-[#2a2a2a]'
+            }`}
+          >
+            {isEn ? 'Coins & Challenges' : 'إدارة العملات والتحديات'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setAdminSubTab('security')}
+            className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              adminSubTab === 'security'
+                ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
+                : 'bg-white dark:bg-[#141414] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-[#2a2a2a]'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>{isEn ? 'Admin Security Settings' : 'إعدادات الأمان الخاصة بالأدمن'}</span>
+          </button>
+        </div>
       </section>
 
+      {adminSubTab === 'security' ? (
+        <AdminSecurityPanel
+          config={adminSecurity}
+          lang={lang}
+          onRotatePassword={onRotateAdminPassword}
+          onResetDefaultPassword={onResetDefaultAdminPassword}
+          onUpdatePasscode={onUpdateAdminPasscode}
+          onUpdateActionPin={onUpdateAdminActionPin}
+          onUpdatePolicy={onUpdateAdminPolicy}
+          onClearSecurityLog={onClearAdminSecurityLog}
+          onLockAdminNow={onLockAdminNow}
+        />
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Send Infinite Coins to Users */}
         <section className="lg:col-span-6 bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
@@ -348,23 +444,49 @@ export function AdminPanel({
               />
             </div>
 
-            <button
-              type="button"
-              onClick={() => setHighlighted((prev) => !prev)}
-              className={`w-full p-3 rounded-xl border text-start flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                highlighted
-                  ? 'bg-white border-zinc-950 text-zinc-950 dark:bg-[#181818] dark:border-white/70 dark:text-white'
-                  : 'bg-white/60 border-zinc-200 text-zinc-600 dark:bg-[#141414] dark:border-[#262626] dark:text-zinc-400'
-              }`}
-            >
-              <span className="inline-flex items-center gap-2 text-xs font-semibold">
-                <Flame className="w-4 h-4 text-amber-500" />
-                {isEn
-                  ? 'Show highlighted notice in Public Feed'
-                  : 'إظهار التحويل مميزاً في السجل العام للمجتمع'}
-              </span>
-              <span className="text-xs font-bold">{highlighted ? '✓' : '—'}</span>
-            </button>
+            {!adminSecurity.hideAdminFromPublicFeed && (
+              <button
+                type="button"
+                onClick={() => setHighlighted((prev) => !prev)}
+                className={`w-full p-3 rounded-xl border text-start flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                  highlighted
+                    ? 'bg-white border-zinc-950 text-zinc-950 dark:bg-[#181818] dark:border-white/70 dark:text-white'
+                    : 'bg-white/60 border-zinc-200 text-zinc-600 dark:bg-[#141414] dark:border-[#262626] dark:text-zinc-400'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-semibold">
+                  <Flame className="w-4 h-4 text-amber-500" />
+                  {isEn
+                    ? 'Show highlighted notice in Public Feed'
+                    : 'إظهار التحويل مميزاً في السجل العام للمجتمع'}
+                </span>
+                <span className="text-xs font-bold">{highlighted ? '✓' : '—'}</span>
+              </button>
+            )}
+
+            {adminSecurity.requireActionPinForGrants && (
+              <div className="space-y-1.5 p-3 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2f2f2f]">
+                <label
+                  htmlFor="admin-grant-pin"
+                  className="block text-xs font-bold text-zinc-950 dark:text-white"
+                >
+                  {isEn ? 'Admin Action PIN Required *' : 'رمز تأكيد عمليات الأدمن (إجباري) *'}
+                </label>
+                <input
+                  id="admin-grant-pin"
+                  type="password"
+                  dir="ltr"
+                  required
+                  value={actionPinInput}
+                  onChange={(e) => {
+                    setActionPinInput(e.target.value);
+                    setSendError(null);
+                  }}
+                  placeholder="••••"
+                  className="w-full min-h-[40px] px-3 rounded-lg bg-zinc-50 dark:bg-[#0b0b0b] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm font-mono-num text-left focus:outline-none focus:border-zinc-950 dark:focus:border-white"
+                />
+              </div>
+            )}
 
             {sendError && (
               <p className="text-xs font-semibold text-red-600 dark:text-red-400" role="alert">
@@ -583,6 +705,7 @@ export function AdminPanel({
           </div>
         </section>
       </div>
+      )}
     </div>
   );
 }

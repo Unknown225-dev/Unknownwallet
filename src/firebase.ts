@@ -47,6 +47,8 @@ import {
 } from './storage';
 import {
   CommunityPost,
+  FeedbackCategory,
+  FeedbackNoteRecord,
   FriendChallengeRecord,
   FriendMessageRecord,
   FriendshipRecord,
@@ -565,6 +567,7 @@ export async function syncWalletToFirestore(
     await updateDoc(doc(db, 'wallets', uid), {
       name: account.name.slice(0, 100),
       username: account.username.slice(0, 64),
+      ...(account.email ? { email: account.email.trim().slice(0, 160) } : {}),
       avatar: typeof account.avatar === 'string' ? account.avatar.slice(0, 32000) : '',
       balance: Math.max(0, Math.min(1000000000, Number(account.balance))),
       uollarBalance: Math.max(
@@ -1614,3 +1617,98 @@ export async function completeGroupTaskFirestore(
     handleFirestoreError(error, OperationType.WRITE, `groups/${safeGroupId}/tasks/${safeTaskId}`);
   }
 }
+
+export function subscribeFeedbackNotesFirestore(
+  uid: string,
+  isSiteOwner: boolean,
+  onUpdate: (notes: FeedbackNoteRecord[]) => void
+): Unsubscribe {
+  const safeUid = sanitizeSafeId(uid);
+  const q = isSiteOwner
+    ? query(collection(db, 'feedback_notes'), orderBy('createdAt', 'desc'), limit(50))
+    : query(collection(db, 'feedback_notes'), where('ownerUid', '==', safeUid), limit(50));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const notes: FeedbackNoteRecord[] = snap.docs.map((d) => {
+        const row = d.data();
+        const cat = String(row.category || 'general');
+        const safeCategory: FeedbackCategory =
+          cat === 'feature' || cat === 'bug' || cat === 'praise' ? cat : 'general';
+        return {
+          id: String(row.id || d.id),
+          ownerUid: String(row.ownerUid || safeUid),
+          authorName: String(row.authorName || 'Member'),
+          authorUsername: String(row.authorUsername || 'member'),
+          replyEmail: row.replyEmail ? String(row.replyEmail) : undefined,
+          category: safeCategory,
+          subject: String(row.subject || ''),
+          message: String(row.message || ''),
+          status: row.status === 'reviewed' ? 'reviewed' : 'new',
+          source: 'google',
+          createdAt: tsToIso(row.createdAt),
+          updatedAt: tsToIso(row.updatedAt),
+        };
+      });
+      notes.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onUpdate(notes);
+    },
+    (error) => {
+      console.warn('Feedback notes subscription warning:', error);
+    }
+  );
+}
+
+export async function createFeedbackNoteFirestore(
+  uid: string,
+  note: FeedbackNoteRecord
+): Promise<void> {
+  const safeId = sanitizeSafeId(note.id);
+  const safeUid = sanitizeSafeId(uid);
+  const path = `feedback_notes/${safeId}`;
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    ownerUid: safeUid,
+    authorName: note.authorName.trim().slice(0, 100) || 'Member',
+    authorUsername: sanitizeSafeUsername(note.authorUsername),
+    category: note.category,
+    subject: note.subject.trim().slice(0, 120),
+    message: note.message.trim().slice(0, 1000),
+    status: 'new',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (note.replyEmail && note.replyEmail.trim()) {
+    payload.replyEmail = note.replyEmail.trim().slice(0, 160);
+  }
+  try {
+    await setDoc(doc(db, 'feedback_notes', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function markFeedbackNoteReviewedFirestore(noteId: string): Promise<void> {
+  const safeId = sanitizeSafeId(noteId);
+  const path = `feedback_notes/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'feedback_notes', safeId), {
+      status: 'reviewed',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFeedbackNoteFirestore(noteId: string): Promise<void> {
+  const safeId = sanitizeSafeId(noteId);
+  const path = `feedback_notes/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'feedback_notes', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

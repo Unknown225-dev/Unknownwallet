@@ -21,6 +21,7 @@ export type StoreItemKind =
   | 'perk_shoutout'
   | 'perk_topic'
   | 'perk_backstage'
+  | 'collectible_3d'
   | 'game';
 
 export interface StoreCatalogItem {
@@ -52,6 +53,7 @@ export const SEASONAL_EVENT_DEADLINE_MS = Date.UTC(2026, 11, 10, 23, 59, 59);
 
 export const MYSTERY_DROP_PRICE = 25;
 export const KILLERMAN_GAME_ID = 'game_killerman';
+export const COLLECTIBLE_67_ID = 'collectible_67_3d';
 
 export const STORE_CATALOG: StoreCatalogItem[] = [
   // === TIER 1: رخيصة (10 - 20 uollar) - بداية سريعة ===
@@ -310,7 +312,17 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     maxStock: 10,
   },
 
-  // === TIER 3: نادرة (70 - 100 uollar) - أهداف بعيدة ===
+  // === TIER 3: نادرة (67 - 100 uollar) - أهداف بعيدة ===
+  {
+    id: COLLECTIBLE_67_ID,
+    name: 'مجسم 67 التفاعلي (3D)',
+    subtitle: 'شخصية 67 ثلاثية الأبعاد — اضغط عليها في المتجر أو الشاشة الرئيسية لتنفيذ حركة 67 والصوت الشهير',
+    category: 'rare',
+    kind: 'collectible_3d',
+    tier: 'rare',
+    price: 67,
+    consumable: false,
+  },
   {
     id: 'perk_backstage',
     name: 'فتح خزنة الكواليس والقوالب',
@@ -478,6 +490,6 @@ export function getTierLabelArabic(tier: PriceTier): string {
     case 'mid':
       return 'متوسط · تميّز وتفاعل (30-60 uollar)';
     case 'rare':
-      return 'نادر · هدف طويل المدى (70-100 uollar)';
+      return 'نادر · هدف طويل المدى (67-100 uollar)';
   }
 }

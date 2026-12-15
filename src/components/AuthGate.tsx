@@ -15,7 +15,7 @@ interface AuthGateProps {
   onToggleLanguage: () => void;
   onToggleTheme: () => void;
   onLogin: (username: string, password: string) => string | null;
-  onSignup: (name: string, username: string, password: string) => string | null;
+  onSignup: (name: string, username: string, password: string, email?: string) => string | null;
   onGoogleSignIn: () => Promise<string | null>;
   onQuickSwitch: (userId: string) => void;
 }
@@ -37,6 +37,7 @@ export function AuthGate({
   );
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -48,7 +49,7 @@ export function AuthGate({
       const err = onLogin(username, password);
       if (err) setError(err);
     } else {
-      const err = onSignup(name, username, password);
+      const err = onSignup(name, username, password, email.trim());
       if (err) setError(err);
     }
   };
@@ -206,6 +207,28 @@ export function AuthGate({
                   className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors text-sm text-left font-mono-num"
                 />
               </div>
+
+              {mode === 'signup' && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="auth-email"
+                    className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+                  >
+                    {isEn ? 'Email Address *' : 'البريد الإلكتروني *'}
+                  </label>
+                  <input
+                    id="auth-email"
+                    type="email"
+                    required
+                    dir="ltr"
+                    maxLength={160}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@example.com"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors text-sm text-left font-mono-num"
+                  />
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <label

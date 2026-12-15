@@ -752,6 +752,77 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "FeedbackNote": {
+      "title": "FeedbackNote",
+      "description": "Private user feedback note, bug report, or feature suggestion routed to the site owner email inbox",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authorUsername": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$"
+        },
+        "replyEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "enum": ["general", "feature", "bug", "praise"]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "reviewed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "authorName",
+        "authorUsername",
+        "category",
+        "subject",
+        "message",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -802,6 +873,10 @@
     "/groups/{groupId}/tasks/{taskId}": {
       "schema": { "$ref": "#/entities/GroupTask" },
       "description": "Group tasks, homework assignments, and challenges funded by the group treasury"
+    },
+    "/feedback_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/FeedbackNote" },
+      "description": "Private user feedback notes and bug reports readable by the author or verified site owner email"
     }
   }
 }

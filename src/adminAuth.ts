@@ -1,16 +1,40 @@
-import { UserAccount, UserPreferences } from './types';
+import {
+  AdminSecurityConfig,
+  AdminSecurityEvent,
+  AdminSecurityEventKind,
+  UserAccount,
+  UserPreferences,
+} from './types';
 import {
   createEmptyPrayers,
   DEFAULT_COSMETICS,
+  DEFAULT_PASSCODE_EXAMPLE,
   getTodayDateKey,
+  hashWalletPasscode,
 } from './storage';
 
 export const ADMIN_USER_ID = 'admin-unknown';
 export const ADMIN_USERNAME = 'AdminUnknown';
+const ADMIN_SECURITY_STORAGE_KEY = 'unknown_admin_security_v1';
 
 const ADMIN_SALT = 'unknown-wallet-admin-salt-v1';
 const ADMIN_DIGEST_HEX =
   'eaa0c5d91467931a5af555983f2833c0396f5967455d1ac449fac52aa499ccef';
+
+const ALLOWED_AUTO_LOCK_MINUTES = new Set([0, 2, 5, 15, 30]);
+const ALLOWED_MAX_ATTEMPTS = new Set([3, 5, 10]);
+const ALLOWED_LOCKOUT_MINUTES = new Set([1, 5, 15]);
+
+export const DEFAULT_ADMIN_SECURITY_CONFIG: AdminSecurityConfig = {
+  passcodeEnabled: false,
+  requireActionPinForGrants: false,
+  autoLockMinutes: 5,
+  maxFailedAttempts: 5,
+  lockoutMinutes: 5,
+  failedLoginAttempts: 0,
+  hideAdminFromPublicFeed: false,
+  securityLog: [],
+};
 
 // Pure TypeScript SHA-256 (works reliably in all browsers & Android WebViews)
 function sha256Hex(message: string): string {
@@ -98,17 +122,442 @@ function timingSafeEqualHex(a: string, b: string): boolean {
   return diff === 0;
 }
 
+function generateRandomSaltHex(): string {
+  try {
+    const buf = new Uint8Array(16);
+    crypto.getRandomValues(buf);
+    return Array.from(buf)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return sha256Hex(`${Date.now()}-${Math.random()}`).slice(0, 32);
+  }
+}
+
+export function normalizeAdminSecurityConfig(
+  raw?: Partial<AdminSecurityConfig> | null
+): AdminSecurityConfig {
+  const autoLockMinutes = ALLOWED_AUTO_LOCK_MINUTES.has(Number(raw?.autoLockMinutes))
+    ? (Number(raw?.autoLockMinutes) as AdminSecurityConfig['autoLockMinutes'])
+    : DEFAULT_ADMIN_SECURITY_CONFIG.autoLockMinutes;
+  const maxFailedAttempts = ALLOWED_MAX_ATTEMPTS.has(Number(raw?.maxFailedAttempts))
+    ? (Number(raw?.maxFailedAttempts) as AdminSecurityConfig['maxFailedAttempts'])
+    : DEFAULT_ADMIN_SECURITY_CONFIG.maxFailedAttempts;
+  const lockoutMinutes = ALLOWED_LOCKOUT_MINUTES.has(Number(raw?.lockoutMinutes))
+    ? (Number(raw?.lockoutMinutes) as AdminSecurityConfig['lockoutMinutes'])
+    : DEFAULT_ADMIN_SECURITY_CONFIG.lockoutMinutes;
+
+  const securityLog: AdminSecurityEvent[] = Array.isArray(raw?.securityLog)
+    ? raw.securityLog
+        .filter(
+          (ev): ev is AdminSecurityEvent =>
+            Boolean(ev) &&
+            typeof ev.id === 'string' &&
+            typeof ev.kind === 'string' &&
+            typeof ev.detail === 'string' &&
+            typeof ev.timestamp === 'string'
+        )
+        .slice(0, 25)
+    : [];
+
+  return {
+    customPasswordSalt:
+      typeof raw?.customPasswordSalt === 'string' && raw.customPasswordSalt
+        ? raw.customPasswordSalt
+        : undefined,
+    customPasswordHash:
+      typeof raw?.customPasswordHash === 'string' && raw.customPasswordHash
+        ? raw.customPasswordHash
+        : undefined,
+    passcodeEnabled: Boolean(raw?.passcodeEnabled && raw?.passcodeHash),
+    passcodeHash:
+      typeof raw?.passcodeHash === 'string' && raw.passcodeHash
+        ? raw.passcodeHash
+        : undefined,
+    requireActionPinForGrants: Boolean(
+      raw?.requireActionPinForGrants && raw?.actionPinHash && raw?.actionPinSalt
+    ),
+    actionPinSalt:
+      typeof raw?.actionPinSalt === 'string' && raw.actionPinSalt
+        ? raw.actionPinSalt
+        : undefined,
+    actionPinHash:
+      typeof raw?.actionPinHash === 'string' && raw.actionPinHash
+        ? raw.actionPinHash
+        : undefined,
+    autoLockMinutes,
+    maxFailedAttempts,
+    lockoutMinutes,
+    failedLoginAttempts: Math.max(0, Math.floor(Number(raw?.failedLoginAttempts ?? 0))),
+    lockedUntilMs:
+      typeof raw?.lockedUntilMs === 'number' && Number.isFinite(raw.lockedUntilMs)
+        ? raw.lockedUntilMs
+        : undefined,
+    hideAdminFromPublicFeed: Boolean(raw?.hideAdminFromPublicFeed),
+    securityLog,
+  };
+}
+
+export function loadAdminSecurityConfig(): AdminSecurityConfig {
+  try {
+    const raw = localStorage.getItem(ADMIN_SECURITY_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_ADMIN_SECURITY_CONFIG };
+    const parsed = JSON.parse(raw) as Partial<AdminSecurityConfig>;
+    return normalizeAdminSecurityConfig(parsed);
+  } catch {
+    return { ...DEFAULT_ADMIN_SECURITY_CONFIG };
+  }
+}
+
+export function saveAdminSecurityConfig(config: AdminSecurityConfig): AdminSecurityConfig {
+  const normalized = normalizeAdminSecurityConfig(config);
+  try {
+    localStorage.setItem(ADMIN_SECURITY_STORAGE_KEY, JSON.stringify(normalized));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return normalized;
+}
+
+function appendSecurityEvent(
+  config: AdminSecurityConfig,
+  kind: AdminSecurityEventKind,
+  detail: string
+): AdminSecurityConfig {
+  const event: AdminSecurityEvent = {
+    id: `adm-sec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    kind,
+    detail: detail.slice(0, 180),
+    timestamp: new Date().toISOString(),
+  };
+  return {
+    ...config,
+    securityLog: [event, ...config.securityLog].slice(0, 25),
+  };
+}
+
+export function recordAdminSecurityEvent(
+  kind: AdminSecurityEventKind,
+  detail: string
+): AdminSecurityConfig {
+  const current = loadAdminSecurityConfig();
+  return saveAdminSecurityConfig(appendSecurityEvent(current, kind, detail));
+}
+
 export function isAdminUsername(username: string): boolean {
   return username.trim().replace(/^@/, '').toLowerCase() === ADMIN_USERNAME.toLowerCase();
 }
 
-export function verifyAdminCredentials(username: string, password: string): boolean {
-  if (!isAdminUsername(username) || !password) return false;
+export function verifyAdminPasswordOnly(
+  password: string,
+  config: AdminSecurityConfig = loadAdminSecurityConfig()
+): boolean {
+  if (!password) return false;
+  if (config.customPasswordHash && config.customPasswordSalt) {
+    const candidate = sha256Hex(`${config.customPasswordSalt}:${password}`);
+    return timingSafeEqualHex(candidate, config.customPasswordHash);
+  }
   const candidate = sha256Hex(`${ADMIN_SALT}:${password}`);
   return timingSafeEqualHex(candidate, ADMIN_DIGEST_HEX);
 }
 
-export function buildInMemoryAdminAccount(preferences: UserPreferences): UserAccount {
+export function verifyAdminCredentials(username: string, password: string): boolean {
+  if (!isAdminUsername(username)) return false;
+  return verifyAdminPasswordOnly(password);
+}
+
+export type AdminLoginAttemptResult =
+  | { ok: true; config: AdminSecurityConfig }
+  | {
+      ok: false;
+      reason: 'locked' | 'invalid';
+      remainingSeconds?: number;
+      attemptsRemaining?: number;
+      config: AdminSecurityConfig;
+    };
+
+export function attemptAdminLogin(
+  username: string,
+  password: string
+): AdminLoginAttemptResult {
+  const now = Date.now();
+  let config = loadAdminSecurityConfig();
+
+  if (config.lockedUntilMs && config.lockedUntilMs > now) {
+    const remainingSeconds = Math.max(1, Math.ceil((config.lockedUntilMs - now) / 1000));
+    return {
+      ok: false,
+      reason: 'locked',
+      remainingSeconds,
+      config,
+    };
+  }
+
+  // Clear expired lockout automatically
+  if (config.lockedUntilMs && config.lockedUntilMs <= now) {
+    config = {
+      ...config,
+      lockedUntilMs: undefined,
+      failedLoginAttempts: 0,
+    };
+  }
+
+  if (isAdminUsername(username) && verifyAdminPasswordOnly(password, config)) {
+    const updated = saveAdminSecurityConfig(
+      appendSecurityEvent(
+        {
+          ...config,
+          failedLoginAttempts: 0,
+          lockedUntilMs: undefined,
+        },
+        'login_success',
+        'AdminUnknown signed in successfully'
+      )
+    );
+    return { ok: true, config: updated };
+  }
+
+  const nextAttempts = config.failedLoginAttempts + 1;
+  if (nextAttempts >= config.maxFailedAttempts) {
+    const lockedUntilMs = now + config.lockoutMinutes * 60_000;
+    const lockedCfg = saveAdminSecurityConfig(
+      appendSecurityEvent(
+        {
+          ...config,
+          failedLoginAttempts: 0,
+          lockedUntilMs,
+        },
+        'login_locked',
+        `Admin sign-in temporarily locked for ${config.lockoutMinutes}m after ${config.maxFailedAttempts} failed attempts`
+      )
+    );
+    return {
+      ok: false,
+      reason: 'locked',
+      remainingSeconds: config.lockoutMinutes * 60,
+      config: lockedCfg,
+    };
+  }
+
+  const failedCfg = saveAdminSecurityConfig(
+    appendSecurityEvent(
+      {
+        ...config,
+        failedLoginAttempts: nextAttempts,
+      },
+      'login_failed',
+      `Failed admin login attempt (${nextAttempts}/${config.maxFailedAttempts})`
+    )
+  );
+  return {
+    ok: false,
+    reason: 'invalid',
+    attemptsRemaining: Math.max(0, config.maxFailedAttempts - nextAttempts),
+    config: failedCfg,
+  };
+}
+
+export function rotateAdminPassword(
+  currentPassword: string,
+  newPassword: string
+): { error?: string; config?: AdminSecurityConfig } {
+  const current = loadAdminSecurityConfig();
+  if (!verifyAdminPasswordOnly(currentPassword, current)) {
+    return { error: 'INVALID_CURRENT_PASSWORD' };
+  }
+  const trimmed = newPassword.trim();
+  if (trimmed.length < 8) {
+    return { error: 'PASSWORD_TOO_SHORT' };
+  }
+  const salt = generateRandomSaltHex();
+  const digest = sha256Hex(`${salt}:${trimmed}`);
+  const next = saveAdminSecurityConfig(
+    appendSecurityEvent(
+      {
+        ...current,
+        customPasswordSalt: salt,
+        customPasswordHash: digest,
+      },
+      'password_updated',
+      'Admin login password updated'
+    )
+  );
+  return { config: next };
+}
+
+export function resetAdminPasswordToDefault(
+  currentPassword: string
+): { error?: string; config?: AdminSecurityConfig } {
+  const current = loadAdminSecurityConfig();
+  if (!verifyAdminPasswordOnly(currentPassword, current)) {
+    return { error: 'INVALID_CURRENT_PASSWORD' };
+  }
+  const next = saveAdminSecurityConfig(
+    appendSecurityEvent(
+      {
+        ...current,
+        customPasswordSalt: undefined,
+        customPasswordHash: undefined,
+      },
+      'password_reset',
+      'Admin password restored to default credential'
+    )
+  );
+  return { config: next };
+}
+
+export function updateAdminPasscodeConfig(params: {
+  enabled: boolean;
+  newPasscode?: string;
+}): { error?: string; config?: AdminSecurityConfig } {
+  const current = loadAdminSecurityConfig();
+  if (!params.enabled) {
+    const next = saveAdminSecurityConfig(
+      appendSecurityEvent(
+        {
+          ...current,
+          passcodeEnabled: false,
+        },
+        'passcode_updated',
+        'Admin entry passcode lock disabled'
+      )
+    );
+    return { config: next };
+  }
+
+  let nextHash = current.passcodeHash;
+  if (typeof params.newPasscode === 'string' && params.newPasscode.trim().length > 0) {
+    const clean = params.newPasscode.trim();
+    if (clean.length < 4 || clean.length > 16) {
+      return { error: 'PASSCODE_LENGTH' };
+    }
+    nextHash = hashWalletPasscode(clean);
+  } else if (!nextHash) {
+    nextHash = hashWalletPasscode(DEFAULT_PASSCODE_EXAMPLE);
+  }
+
+  const next = saveAdminSecurityConfig(
+    appendSecurityEvent(
+      {
+        ...current,
+        passcodeEnabled: true,
+        passcodeHash: nextHash,
+      },
+      'passcode_updated',
+      params.newPasscode
+        ? 'Admin entry passcode updated & enabled'
+        : 'Admin entry passcode lock enabled'
+    )
+  );
+  return { config: next };
+}
+
+export function updateAdminActionPin(params: {
+  currentPassword: string;
+  enabled: boolean;
+  newPin?: string;
+}): { error?: string; config?: AdminSecurityConfig } {
+  const current = loadAdminSecurityConfig();
+  if (!verifyAdminPasswordOnly(params.currentPassword, current)) {
+    return { error: 'INVALID_CURRENT_PASSWORD' };
+  }
+
+  if (!params.enabled) {
+    const next = saveAdminSecurityConfig(
+      appendSecurityEvent(
+        {
+          ...current,
+          requireActionPinForGrants: false,
+        },
+        'action_pin_updated',
+        'Admin action PIN confirmation disabled'
+      )
+    );
+    return { config: next };
+  }
+
+  let nextSalt = current.actionPinSalt;
+  let nextHash = current.actionPinHash;
+
+  if (typeof params.newPin === 'string' && params.newPin.trim().length > 0) {
+    const clean = params.newPin.trim();
+    if (clean.length < 4 || clean.length > 12) {
+      return { error: 'PIN_LENGTH' };
+    }
+    nextSalt = generateRandomSaltHex();
+    nextHash = sha256Hex(`${nextSalt}:${clean}`);
+  }
+
+  if (!nextSalt || !nextHash) {
+    return { error: 'PIN_REQUIRED' };
+  }
+
+  const next = saveAdminSecurityConfig(
+    appendSecurityEvent(
+      {
+        ...current,
+        requireActionPinForGrants: true,
+        actionPinSalt: nextSalt,
+        actionPinHash: nextHash,
+      },
+      'action_pin_updated',
+      params.newPin
+        ? 'Admin action PIN updated & enabled'
+        : 'Admin action PIN confirmation enabled'
+    )
+  );
+  return { config: next };
+}
+
+export function verifyAdminActionPin(
+  candidatePin: string,
+  config: AdminSecurityConfig = loadAdminSecurityConfig()
+): boolean {
+  const clean = candidatePin.trim();
+  if (!clean || !config.actionPinSalt || !config.actionPinHash) return false;
+  const digest = sha256Hex(`${config.actionPinSalt}:${clean}`);
+  return timingSafeEqualHex(digest, config.actionPinHash);
+}
+
+export function updateAdminSecurityPolicy(patch: {
+  autoLockMinutes?: AdminSecurityConfig['autoLockMinutes'];
+  maxFailedAttempts?: AdminSecurityConfig['maxFailedAttempts'];
+  lockoutMinutes?: AdminSecurityConfig['lockoutMinutes'];
+  hideAdminFromPublicFeed?: boolean;
+}): AdminSecurityConfig {
+  const current = loadAdminSecurityConfig();
+  const next = saveAdminSecurityConfig(
+    appendSecurityEvent(
+      {
+        ...current,
+        ...patch,
+      },
+      'policy_updated',
+      'Admin security policy updated'
+    )
+  );
+  return next;
+}
+
+export function clearAdminSecurityLog(currentPassword: string): {
+  error?: string;
+  config?: AdminSecurityConfig;
+} {
+  const current = loadAdminSecurityConfig();
+  if (!verifyAdminPasswordOnly(currentPassword, current)) {
+    return { error: 'INVALID_CURRENT_PASSWORD' };
+  }
+  const next = saveAdminSecurityConfig({
+    ...current,
+    securityLog: [],
+  });
+  return { config: next };
+}
+
+export function buildInMemoryAdminAccount(
+  preferences: UserPreferences,
+  secConfig: AdminSecurityConfig = loadAdminSecurityConfig()
+): UserAccount {
   const now = new Date().toISOString();
   return {
     id: ADMIN_USER_ID,
@@ -123,7 +572,11 @@ export function buildInMemoryAdminAccount(preferences: UserPreferences): UserAcc
     lastPrayerDate: getTodayDateKey(),
     prayers: createEmptyPrayers(),
     tasks: [],
-    preferences,
+    preferences: {
+      ...preferences,
+      passcodeEnabled: secConfig.passcodeEnabled,
+      passcodeHash: secConfig.passcodeHash,
+    },
     cosmetics: {
       ...DEFAULT_COSMETICS,
       equippedBadges: ['badge_og', 'badge_early'],

@@ -8,6 +8,7 @@ import {
   Globe,
   KeyRound,
   Lock,
+  Mail,
   Moon,
   RotateCcw,
   ShieldCheck,
@@ -32,16 +33,27 @@ import {
   hashWalletPasscode,
   verifyWalletPasscode,
 } from '../storage';
-import { AppLanguage, AppTheme, UserAccount, UserPreferences } from '../types';
+import {
+  AdminSecurityConfig,
+  AppLanguage,
+  AppTheme,
+  UserAccount,
+  UserPreferences,
+} from '../types';
 
 interface SettingsModuleProps {
   user: UserAccount;
   googlePhotoUrl?: string | null;
+  adminSecurity?: AdminSecurityConfig;
   onUpdateProfile: (name: string) => void;
+  onUpdateEmail: (email: string) => string | null;
+  onLinkGoogleAccount: () => Promise<string | null>;
   onUpdateAvatar: (avatar: string | undefined) => void;
   onUpdatePassword: (currentPassword: string, newPassword: string) => string | null;
   onUpdatePreferences: (prefs: UserPreferences) => void;
   onLockWallet?: () => void;
+  onOpenAdminSecurity?: () => void;
+  onOpenFeedback?: () => void;
   onExportData: () => void;
   onClearHistory: () => void;
   onDeleteAccount: () => void;
@@ -50,11 +62,16 @@ interface SettingsModuleProps {
 export function SettingsModule({
   user,
   googlePhotoUrl,
+  adminSecurity,
   onUpdateProfile,
+  onUpdateEmail,
+  onLinkGoogleAccount,
   onUpdateAvatar,
   onUpdatePassword,
   onUpdatePreferences,
   onLockWallet,
+  onOpenAdminSecurity,
+  onOpenFeedback,
   onExportData,
   onClearHistory,
   onDeleteAccount,
@@ -73,6 +90,10 @@ export function SettingsModule({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [nameInput, setNameInput] = useState(user.name);
   const [nameSaved, setNameSaved] = useState(false);
+  const [emailInput, setEmailInput] = useState(user.email || '');
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [emailSaved, setEmailSaved] = useState(false);
+  const [googleLinkLoading, setGoogleLinkLoading] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
 
@@ -91,10 +112,13 @@ export function SettingsModule({
 
   useEffect(() => {
     setNameInput(user.name);
+    setEmailInput(user.email || '');
+    setEmailError(null);
+    setEmailSaved(false);
     setPasscodeInput('');
     setPasscodeError(null);
     setPasscodeSaved(false);
-  }, [user.id, user.name]);
+  }, [user.id, user.name, user.email]);
 
   const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -129,6 +153,31 @@ export function SettingsModule({
     onUpdateProfile(nameInput.trim());
     setNameSaved(true);
     window.setTimeout(() => setNameSaved(false), 2000);
+  };
+
+  const handleSaveEmail = (e: React.FormEvent) => {
+    e.preventDefault();
+    setEmailError(null);
+    setEmailSaved(false);
+    const err = onUpdateEmail(emailInput);
+    if (err) {
+      setEmailError(err);
+      return;
+    }
+    setEmailSaved(true);
+    window.setTimeout(() => setEmailSaved(false), 2200);
+  };
+
+  const handleConnectGoogle = async () => {
+    if (googleLinkLoading) return;
+    setEmailError(null);
+    setGoogleLinkLoading(true);
+    try {
+      const err = await onLinkGoogleAccount();
+      if (err) setEmailError(err);
+    } finally {
+      setGoogleLinkLoading(false);
+    }
   };
 
   const handleSavePassword = (e: React.FormEvent) => {
@@ -391,20 +440,66 @@ export function SettingsModule({
 
           {/* Security / Password or Google/Admin Account Info */}
           {isAdminUser ? (
-            <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-3 transition-colors">
+            <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-4 transition-colors">
               <div className="flex items-center gap-2.5">
-                <ShieldCheck className="w-5 h-5 text-zinc-950 dark:text-white" />
+                <ShieldCheck className="w-5 h-5 text-zinc-950 dark:text-white shrink-0" />
                 <div>
                   <h2 className="text-lg font-bold text-zinc-950 dark:text-white">
-                    {isEn ? 'Protected Admin Session' : 'جلسة أدمن محمية'}
+                    {isEn ? 'Dedicated Admin Security' : 'إعدادات الأمان الخاصة بالأدمن'}
                   </h2>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
                     {isEn
-                      ? 'AdminUnknown credentials are verified dynamically and never stored in browser storage.'
-                      : 'بيانات دخول AdminUnknown محمية بالتحقق المشفّر ولا تُحفظ في المتصفح.'}
+                      ? 'Admin password rotation, Grant Action PIN, brute-force lockout, and idle auto-lock.'
+                      : 'تغيير كلمة مرور الأدمن، رمز تأكيد العمليات الحساسة، القفل التلقائي، وسجل الأمان.'}
                   </p>
                 </div>
               </div>
+
+              {adminSecurity && (
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="p-3 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626]">
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {isEn ? 'Grant Action PIN' : 'رمز تأكيد الإرسال'}
+                    </p>
+                    <p className="font-bold text-zinc-950 dark:text-white mt-0.5">
+                      {adminSecurity.requireActionPinForGrants
+                        ? isEn
+                          ? 'Active'
+                          : 'مفعّل'
+                        : isEn
+                        ? 'Off'
+                        : 'غير مفعّل'}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626]">
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {isEn ? 'Idle Auto-Lock' : 'القفل التلقائي'}
+                    </p>
+                    <p className="font-mono-num font-bold text-zinc-950 dark:text-white mt-0.5">
+                      {adminSecurity.autoLockMinutes === 0
+                        ? isEn
+                          ? 'Off'
+                          : 'معطّل'
+                        : isEn
+                        ? `${adminSecurity.autoLockMinutes} min`
+                        : `${adminSecurity.autoLockMinutes} د`}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {onOpenAdminSecurity && (
+                <button
+                  type="button"
+                  onClick={onOpenAdminSecurity}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span>
+                    {isEn ? 'Manage Admin Security Settings' : 'فتح إعدادات الأمان الخاصة بالأدمن'}
+                  </span>
+                </button>
+              )}
             </section>
           ) : isGoogleUser ? (
             <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-4 transition-colors">
@@ -448,7 +543,91 @@ export function SettingsModule({
               </p>
             </section>
           ) : (
-            <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
+            <>
+              {/* Link Email & Google Account */}
+              <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-4 transition-colors">
+                <div className="flex items-center gap-2.5">
+                  <Mail className="w-5 h-5 text-zinc-950 dark:text-white" />
+                  <div>
+                    <h2 className="text-lg font-bold text-zinc-950 dark:text-white">
+                      {isEn ? 'Link Email Address' : 'ربط الحساب بالبريد الإلكتروني'}
+                    </h2>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      {isEn
+                        ? 'Save your email for feedback replies or sign in with Google'
+                        : 'اربط بريدك الإلكتروني لاستلام الردود أو انتقل لحساب جوجل للمزامنة السحابية'}
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={handleSaveEmail} className="space-y-3">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="settings-linked-email"
+                      className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+                    >
+                      {isEn ? 'Your Email Address *' : 'البريد الإلكتروني *'}
+                    </label>
+                    <input
+                      id="settings-linked-email"
+                      type="email"
+                      required
+                      dir="ltr"
+                      maxLength={160}
+                      value={emailInput}
+                      onChange={(e) => {
+                        setEmailError(null);
+                        setEmailInput(e.target.value);
+                      }}
+                      placeholder="name@example.com"
+                      className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm text-left font-mono-num focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors"
+                    />
+                  </div>
+
+                  {emailError && (
+                    <p className="text-xs font-semibold text-red-600 dark:text-red-400" role="alert">
+                      {emailError}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="submit"
+                      className="min-h-[44px] px-5 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:opacity-90 transition-opacity inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      {emailSaved && <Check className="w-4 h-4 text-emerald-500" />}
+                      <span>
+                        {emailSaved
+                          ? isEn
+                            ? 'Email Saved'
+                            : 'تم حفظ البريد'
+                          : isEn
+                          ? 'Save Email'
+                          : 'حفظ البريد الإلكتروني'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleConnectGoogle}
+                      disabled={googleLinkLoading}
+                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#323232] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                    >
+                      <span>
+                        {googleLinkLoading
+                          ? isEn
+                            ? 'Connecting Google...'
+                            : 'جاري الربط بجوجل...'
+                          : isEn
+                          ? 'Connect Google Email'
+                          : 'الربط عبر بريد جوجل'}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
               <div className="flex items-center gap-2.5">
                 <KeyRound className="w-5 h-5 text-zinc-950 dark:text-white" />
                 <div>
@@ -525,6 +704,7 @@ export function SettingsModule({
                 </button>
               </form>
             </section>
+            </>
           )}
 
           {/* Wallet Passcode Security Lock */}
@@ -905,7 +1085,7 @@ export function SettingsModule({
         </div>
       </div>
 
-      <AboutProjectSection lang={lang} />
+      <AboutProjectSection lang={lang} onOpenFeedback={onOpenFeedback} />
     </div>
   );
 }
