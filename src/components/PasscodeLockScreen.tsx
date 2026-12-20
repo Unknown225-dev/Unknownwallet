@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Delete, Eye, EyeOff, Globe, Lock, LogOut, Moon, Sun } from 'lucide-react';
+import { Delete, Eye, EyeOff, Fingerprint, Globe, Loader2, Lock, LogOut, Moon, Sun } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 import { UserAvatar } from './UserAvatar';
 import { normalizeCosmetics } from '../storage';
@@ -10,6 +10,7 @@ interface PasscodeLockScreenProps {
   lang: AppLanguage;
   theme: AppTheme;
   onUnlock: (passcode: string) => boolean;
+  onUnlockWithPasskey?: () => Promise<boolean>;
   onLogout: () => void;
   onToggleLanguage: () => void;
   onToggleTheme: () => void;
@@ -22,6 +23,7 @@ export function PasscodeLockScreen({
   lang,
   theme,
   onUnlock,
+  onUnlockWithPasskey,
   onLogout,
   onToggleLanguage,
   onToggleTheme,
@@ -31,7 +33,26 @@ export function PasscodeLockScreen({
 
   const [passcode, setPasscode] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handlePasskeyUnlock = async () => {
+    if (!onUnlockWithPasskey || passkeyBusy) return;
+    setError(null);
+    setPasskeyBusy(true);
+    try {
+      const ok = await onUnlockWithPasskey();
+      if (!ok) {
+        setError(
+          isEn
+            ? 'Passkey verification failed or was cancelled. Enter your passcode instead.'
+            : 'فشل التحقق عبر Passkey أو تم إلغاؤه. أدخل رمز المحفظة بدلاً من ذلك.'
+        );
+      }
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
 
   const attemptUnlock = (candidate: string) => {
     const clean = candidate.trim();
@@ -132,14 +153,28 @@ export function PasscodeLockScreen({
 
             <div className="space-y-1 pt-1">
               <h1 className="text-lg sm:text-xl font-extrabold text-zinc-950 dark:text-white">
-                {isEn ? 'Wallet Passcode' : 'أدخل رمز المحفظة'}
+                {isEn ? 'Wallet Passkey (4-Digit PIN)' : 'كلمة سر المحفظة (Passkey)'}
               </h1>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 {isEn
-                  ? 'Enter your passcode to unlock and access your wallet'
-                  : 'أدخل رمز الحماية للدخول إلى محفظتك بأمان'}
+                  ? 'Enter your 4-digit PIN to unlock your wallet'
+                  : 'أدخل كلمة سر المحفظة المكونة من 4 أرقام للدخول بأمان'}
               </p>
             </div>
+          </div>
+
+          {/* 4-Digit Visual Indicator */}
+          <div className="flex items-center justify-center gap-3" aria-hidden="true">
+            {[0, 1, 2, 3].map((idx) => (
+              <span
+                key={idx}
+                className={`w-3.5 h-3.5 rounded-full border transition-all ${
+                  passcode.length > idx
+                    ? 'bg-zinc-950 border-zinc-950 dark:bg-white dark:border-white scale-110'
+                    : 'bg-transparent border-zinc-300 dark:border-[#3a3a3a]'
+                }`}
+              />
+            ))}
           </div>
 
           {/* Input & Keypad Form */}
@@ -234,6 +269,24 @@ export function PasscodeLockScreen({
               <Lock className="w-4 h-4" />
               <span>{isEn ? 'Unlock Wallet' : 'دخول المحفظة'}</span>
             </button>
+
+            {onUnlockWithPasskey && (
+              <button
+                type="button"
+                disabled={passkeyBusy}
+                onClick={() => void handlePasskeyUnlock()}
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2c2c2c] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-sm font-bold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                {passkeyBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Fingerprint className="w-4 h-4" />
+                )}
+                <span>
+                  {isEn ? 'Unlock with Passkey' : 'فتح باستخدام Passkey'}
+                </span>
+              </button>
+            )}
           </form>
 
           <div className="pt-2 border-t border-zinc-200 dark:border-[#202020] flex items-center justify-center">

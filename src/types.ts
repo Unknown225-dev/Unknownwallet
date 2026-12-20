@@ -168,6 +168,14 @@ export interface PendingDirectTransfer {
 export type AppLanguage = 'ar' | 'en';
 export type AppTheme = 'dark' | 'light';
 
+export interface PomodoroSessionRecord {
+  id: string;
+  subject: string;
+  durationMinutes: number;
+  reward: number;
+  completedAt: string;
+}
+
 export interface UserPreferences {
   soundEnabled: boolean;
   coinAutoSpin: boolean;
@@ -176,6 +184,15 @@ export interface UserPreferences {
   theme: AppTheme;
   passcodeEnabled?: boolean;
   passcodeHash?: string;
+  profileSetupCompleted?: boolean;
+  securityPasswordSalt?: string;
+  securityPasswordHash?: string;
+  passkeyCredentialId?: string;
+  passkeyLabel?: string;
+  passkeyCreatedAt?: string;
+  pomodoroHistory?: PomodoroSessionRecord[];
+  pomodoroTotalMinutes?: number;
+  pomodoroCompletedCount?: number;
 }
 
 export interface UserAccount {
@@ -413,6 +430,7 @@ export type ActiveTab =
   | 'deeni'
   | 'donations'
   | 'tasks'
+  | 'pomodoro'
   | 'games'
   | 'finance'
   | 'friends'

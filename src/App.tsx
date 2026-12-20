@@ -20,6 +20,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Timer,
   UserPlus,
   Users,
   Wallet,
@@ -61,9 +62,19 @@ import { GroupsHub } from './components/GroupsHub';
 import { HabitChallengesModule } from './components/HabitChallengesModule';
 import { OathModal } from './components/OathModal';
 import { PasscodeLockScreen } from './components/PasscodeLockScreen';
+import {
+  calculatePomodoroReward,
+  MIN_FOCUS_MINUTES,
+  PomodoroModule,
+} from './components/PomodoroModule';
 import { PrayersModule } from './components/PrayersModule';
 import { ProfileBadgeList } from './components/ProfileBadges';
+import {
+  ProfileSetupCompletionPayload,
+  ProfileSetupScreen,
+} from './components/ProfileSetupScreen';
 import { SettingsModule } from './components/SettingsModule';
+import { verifyPasskeyCredential, verifySaltedSecret } from './securityUtils';
 import { StoreCommunityHub } from './components/StoreCommunityHub';
 import { TasbihModule } from './components/TasbihModule';
 import { TasksModule } from './components/TasksModule';
@@ -125,6 +136,7 @@ import {
   getTaskRewardForBalance,
   getTierMultiplierForBalance,
   getTodayDateKey,
+  hashWalletPasscode,
   GROUP_INITIAL_TREASURY,
   HABIT_CHALLENGE_MAX_DAYS,
   HABIT_CHALLENGE_MIN_DAYS,
@@ -168,6 +180,7 @@ import {
   CommunityPost,
   CommunityState,
   ConditionalTransfer,
+  PomodoroSessionRecord,
   FriendChallengeKind,
   FriendChallengeRecord,
   FriendMessageRecord,
@@ -2060,6 +2073,64 @@ export default function App() {
     playSoundEffect('reward', userPrefs.soundEnabled);
     pushToast(
       isEn ? `Victory! Added +${reward} U` : `مبارك الفوز! أُضيف +${reward} U`,
+      'positive'
+    );
+  };
+
+  // Pomodoro & Study Session Completion Handler
+  const handleCompletePomodoro = (durationMinutes: number, subject: string) => {
+    if (!activeUser) return;
+    const safeMinutes = Math.max(MIN_FOCUS_MINUTES, Math.min(240, Math.floor(durationMinutes)));
+    if (safeMinutes < MIN_FOCUS_MINUTES) return;
+    const reward = calculatePomodoroReward(safeMinutes);
+    const cleanSubject = subject.trim().slice(0, 60) || (isEn ? 'Study Session' : 'مذاكرة عامة');
+    const nowIso = new Date().toISOString();
+
+    const newSession: PomodoroSessionRecord = {
+      id: `pomo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      subject: cleanSubject,
+      durationMinutes: safeMinutes,
+      reward,
+      completedAt: nowIso,
+    };
+
+    const newTx = makeTransaction({
+      title: isEn
+        ? `Pomodoro Study (${safeMinutes}m)`
+        : `جلسة بومودورو ومذاكرة (${safeMinutes} دقيقة)`,
+      type: 'task',
+      amount: reward,
+      note: cleanSubject,
+    });
+
+    const prevPrefs: UserPreferences = {
+      ...DEFAULT_PREFERENCES,
+      ...activeUser.preferences,
+    };
+    const nextHistory = [newSession, ...(prevPrefs.pomodoroHistory ?? [])].slice(0, 30);
+    const nextPrefs: UserPreferences = {
+      ...prevPrefs,
+      pomodoroHistory: nextHistory,
+      pomodoroTotalMinutes: (prevPrefs.pomodoroTotalMinutes ?? 0) + safeMinutes,
+      pomodoroCompletedCount: (prevPrefs.pomodoroCompletedCount ?? 0) + 1,
+    };
+
+    const nextUser: UserAccount = {
+      ...activeUser,
+      balance: activeUser.isAdmin
+        ? activeUser.balance
+        : roundU(activeUser.balance + reward),
+      transactions: [newTx, ...activeUser.transactions],
+      preferences: nextPrefs,
+    };
+
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser, [newTx]);
+    playSoundEffect('reward', nextPrefs.soundEnabled);
+    pushToast(
+      isEn
+        ? `Great study! Earned +${reward} U (${safeMinutes}m)`
+        : `مذاكرة موفّقة! كسبت +${reward} بوينت (${safeMinutes} دقيقة)`,
       'positive'
     );
   };
@@ -4052,6 +4123,48 @@ export default function App() {
     pushToast(isEn ? 'Account permanently deleted' : 'تم حذف الحساب نهائياً', 'neutral');
   };
 
+  const handleCompleteProfileSetup = (payload: ProfileSetupCompletionPayload) => {
+    if (!activeUser || activeUser.isAdmin) return;
+    const nextPrefs: UserPreferences = {
+      ...DEFAULT_PREFERENCES,
+      ...activeUser.preferences,
+      profileSetupCompleted: true,
+      ...(payload.securityPasswordSalt && payload.securityPasswordHash
+        ? {
+            securityPasswordSalt: payload.securityPasswordSalt,
+            securityPasswordHash: payload.securityPasswordHash,
+          }
+        : {}),
+      ...(payload.passkeyCredentialId
+        ? {
+            passkeyCredentialId: payload.passkeyCredentialId,
+            passkeyLabel: payload.passkeyLabel || 'Device Passkey',
+            passkeyCreatedAt: payload.passkeyCreatedAt || new Date().toISOString(),
+          }
+        : {}),
+      ...(payload.walletPasscodePin && /^\d{4}$/.test(payload.walletPasscodePin)
+        ? {
+            passcodeEnabled: true,
+            passcodeHash: hashWalletPasscode(payload.walletPasscodePin),
+          }
+        : {}),
+    };
+    const nextUser: UserAccount = {
+      ...activeUser,
+      name: payload.fullName,
+      avatar: payload.avatar,
+      ...(payload.newLocalPassword ? { password: payload.newLocalPassword } : {}),
+      preferences: nextPrefs,
+    };
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser);
+    playSoundEffect('notify', nextPrefs.soundEnabled);
+    pushToast(
+      isEn ? 'Profile setup saved successfully' : 'تم حفظ بيانات الحساب وتأمينه بنجاح',
+      'positive'
+    );
+  };
+
   const isApkAuthBridge =
     !isNativeApp() &&
     typeof window !== 'undefined' &&
@@ -4090,11 +4203,39 @@ export default function App() {
     );
   }
 
+  if (!activeUser.isAdmin && !activeUser.preferences?.profileSetupCompleted) {
+    return (
+      <>
+        <ProfileSetupScreen
+          user={activeUser}
+          lang={currentLang}
+          theme={currentTheme}
+          onToggleLanguage={() =>
+            setUiPrefs((prev) => ({
+              ...prev,
+              language: prev.language === 'en' ? 'ar' : 'en',
+            }))
+          }
+          onToggleTheme={() =>
+            setUiPrefs((prev) => ({
+              ...prev,
+              theme: prev.theme === 'dark' ? 'light' : 'dark',
+            }))
+          }
+          onComplete={handleCompleteProfileSetup}
+          onLogout={handleLogout}
+        />
+        <ToastStack toasts={toasts} />
+      </>
+    );
+  }
+
   const isPasscodeActive = Boolean(
     activeUser.preferences?.passcodeEnabled && activeUser.preferences?.passcodeHash
   );
 
   if (isPasscodeActive && !unlockedWalletIds[activeUser.id]) {
+    const passkeyCredId = activeUser.preferences?.passkeyCredentialId;
     return (
       <>
         <PasscodeLockScreen
@@ -4114,11 +4255,20 @@ export default function App() {
             }))
           }
           onUnlock={(candidate) => {
-            const ok = verifyWalletPasscode(
+            const passcodeOk = verifyWalletPasscode(
               candidate,
               activeUser.preferences?.passcodeHash
             );
-            if (ok) {
+            const strongPwOk = Boolean(
+              activeUser.preferences?.securityPasswordSalt &&
+                activeUser.preferences?.securityPasswordHash &&
+                verifySaltedSecret(
+                  candidate,
+                  activeUser.preferences.securityPasswordSalt,
+                  activeUser.preferences.securityPasswordHash
+                )
+            );
+            if (passcodeOk || strongPwOk) {
               playSoundEffect('notify', userPrefs.soundEnabled);
               setUnlockedWalletIds((prev) => ({ ...prev, [activeUser.id]: true }));
               pushToast(
@@ -4130,6 +4280,27 @@ export default function App() {
             playSoundEffect('penalty', userPrefs.soundEnabled);
             return false;
           }}
+          onUnlockWithPasskey={
+            passkeyCredId
+              ? async () => {
+                  const ok = await verifyPasskeyCredential(passkeyCredId);
+                  if (ok) {
+                    playSoundEffect('notify', userPrefs.soundEnabled);
+                    setUnlockedWalletIds((prev) => ({
+                      ...prev,
+                      [activeUser.id]: true,
+                    }));
+                    pushToast(
+                      isEn ? 'Wallet unlocked with Passkey' : 'تم فتح المحفظة باستخدام Passkey',
+                      'positive'
+                    );
+                    return true;
+                  }
+                  playSoundEffect('penalty', userPrefs.soundEnabled);
+                  return false;
+                }
+              : undefined
+          }
           onLogout={handleLogout}
         />
         <ToastStack toasts={toasts} />
@@ -4336,6 +4507,12 @@ export default function App() {
         ? 'Daily tasks & 30–90 day habit challenges'
         : 'المهام اليومية وتحديات العادات',
     },
+    pomodoro: {
+      title: isEn ? 'Pomodoro & Study' : 'بومودورو ومذاكرة',
+      subtitle: isEn
+        ? 'Min 30m study = 25+ pts • Longer focus earns more • Min 20m break'
+        : 'أقل مذاكرة 30 دقيقة (+25 بوينت) • كل ما تذاكر أكتر تكسب أكتر • بريك أقل مدة 20 دقيقة',
+    },
     games: {
       title: isEn ? 'Games' : 'ألعاب',
       subtitle: isEn
@@ -4430,6 +4607,12 @@ export default function App() {
           label: isEn ? 'Tasks' : 'مهام',
           hint: isEn ? 'Tasks & habit challenges' : 'المهام وتحدي العادات',
           icon: CheckSquare,
+        },
+        {
+          id: 'pomodoro',
+          label: isEn ? 'Pomodoro & Study' : 'بومودورو ومذاكرة',
+          hint: isEn ? '30m+ focus = 25+ pts • 20m+ break' : 'مذاكرة 30د+ (+25 بوينت) وبريك 20د+',
+          icon: Timer,
         },
         {
           id: 'games',
@@ -5069,6 +5252,19 @@ export default function App() {
               onRequestCompleteChallenge={handleRequestCompleteChallenge}
             />
           </div>
+        )}
+
+        {/* Pomodoro & Study Section */}
+        {activeTab === 'pomodoro' && (
+          <PomodoroModule
+            userId={activeUser.id}
+            lang={currentLang}
+            soundEnabled={userPrefs.soundEnabled}
+            history={activeUser.preferences?.pomodoroHistory ?? []}
+            totalMinutes={activeUser.preferences?.pomodoroTotalMinutes ?? 0}
+            completedCount={activeUser.preferences?.pomodoroCompletedCount ?? 0}
+            onCompleteFocus={handleCompletePomodoro}
+          />
         )}
 
         {/* Games Section */}

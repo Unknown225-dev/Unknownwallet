@@ -5,6 +5,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Fingerprint,
   Globe,
   KeyRound,
   Lock,
@@ -225,11 +226,11 @@ export function SettingsModule({
     setPasscodeError(null);
     setPasscodeSaved(false);
     const clean = passcodeInput.trim();
-    if (clean.length < 4 || clean.length > 16) {
+    if (!/^\d{4}$/.test(clean)) {
       setPasscodeError(
         isEn
-          ? 'Passcode must be between 4 and 16 characters.'
-          : 'يجب أن يكون رمز الحماية من 4 إلى 16 رقماً أو حرفاً.'
+          ? 'Wallet Passkey PIN must be exactly 4 digits (e.g., 1234).'
+          : 'كلمة سر المحفظة (Passkey) يجب أن تتكون من 4 أرقام فقط (مثال: 1234).'
       );
       return;
     }
@@ -714,12 +715,12 @@ export function SettingsModule({
                 <Lock className="w-5 h-5 text-zinc-950 dark:text-white shrink-0" />
                 <div>
                   <h2 className="text-lg font-bold text-zinc-950 dark:text-white">
-                    {isEn ? 'Wallet Passcode Lock' : 'قفل المحفظة (Passcode)'}
+                    {isEn ? 'Wallet Passkey PIN (4 Digits)' : 'كلمة سر المحفظة (Passkey - 4 أرقام)'}
                   </h2>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
                     {isEn
-                      ? `Require a security passcode to enter the wallet (example: ${DEFAULT_PASSCODE_EXAMPLE})`
-                      : `طلب رمز أمان عند دخول المحفظة لمزيد من الحماية (مثال: ${DEFAULT_PASSCODE_EXAMPLE})`}
+                      ? `Require a 4-digit PIN to enter the wallet (example: ${DEFAULT_PASSCODE_EXAMPLE})`
+                      : `طلب كلمة سر من 4 أرقام عند دخول المحفظة لمزيد من الحماية (مثال: ${DEFAULT_PASSCODE_EXAMPLE})`}
                   </p>
                 </div>
               </div>
@@ -769,26 +770,28 @@ export function SettingsModule({
                 >
                   {passcodeEnabled
                     ? isEn
-                      ? `Change Passcode (e.g. ${DEFAULT_PASSCODE_EXAMPLE})`
-                      : `تغيير رمز المحفظة (مثال: ${DEFAULT_PASSCODE_EXAMPLE})`
+                      ? `Change 4-Digit Passkey PIN (e.g. ${DEFAULT_PASSCODE_EXAMPLE})`
+                      : `تغيير كلمة سر المحفظة (4 أرقام - مثال: ${DEFAULT_PASSCODE_EXAMPLE})`
                     : isEn
-                    ? `Choose Custom Passcode (e.g. ${DEFAULT_PASSCODE_EXAMPLE})`
-                    : `اختيار رمز محفظة مخصص (مثال: ${DEFAULT_PASSCODE_EXAMPLE})`}
+                    ? `Choose 4-Digit Passkey PIN (e.g. ${DEFAULT_PASSCODE_EXAMPLE})`
+                    : `اختيار كلمة سر محفظة (4 أرقام - مثال: ${DEFAULT_PASSCODE_EXAMPLE})`}
                 </label>
                 <div className="relative">
                   <input
                     id="settings-wallet-passcode"
                     type={showPasscodeInput ? 'text' : 'password'}
+                    inputMode="numeric"
+                    pattern="\d{4}"
                     dir="ltr"
                     minLength={4}
-                    maxLength={16}
+                    maxLength={4}
                     value={passcodeInput}
                     onChange={(e) => {
                       setPasscodeError(null);
-                      setPasscodeInput(e.target.value);
+                      setPasscodeInput(e.target.value.replace(/\D/g, '').slice(0, 4));
                     }}
                     placeholder={DEFAULT_PASSCODE_EXAMPLE}
-                    className="w-full min-h-[44px] ps-3.5 pe-11 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm font-mono-num text-left focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors"
+                    className="w-full min-h-[44px] ps-3.5 pe-11 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm font-mono-num tracking-[0.35em] text-left focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors"
                   />
                   <button
                     type="button"
@@ -850,6 +853,34 @@ export function SettingsModule({
                 )}
               </div>
             </form>
+
+            {!user.isAdmin && (prefs.securityPasswordHash || prefs.passkeyCredentialId) && (
+              <div className="pt-3 border-t border-zinc-200 dark:border-[#222222] space-y-2">
+                <p className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400">
+                  {isEn ? 'Account Protection Status' : 'حالة حماية الحساب'}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {prefs.securityPasswordHash && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>
+                        {isEn ? 'Strong Password Protected' : 'كلمة مرور قوية مفعّلة'}
+                      </span>
+                    </span>
+                  )}
+                  {prefs.passkeyCredentialId && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                      <Fingerprint className="w-3.5 h-3.5" />
+                      <span>
+                        {isEn
+                          ? `Passkey Linked (${prefs.passkeyLabel || 'Device'})`
+                          : `Passkey مرتبط (${prefs.passkeyLabel || 'الجهاز'})`}
+                      </span>
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
           </section>
         </div>
 
