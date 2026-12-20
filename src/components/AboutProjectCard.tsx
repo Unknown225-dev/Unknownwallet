@@ -46,8 +46,8 @@ export function AboutProjectSection({
             </h2>
             <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-2xl">
               {isEn
-                ? 'unknown ·‿· is a virtual U currency rewards wallet built around daily habits, prayers, tasbih, member challenges, and collaborative study & task groups.'
-                : 'منصة unknown ·‿· هي محفظة رقمية افتراضية بنظام عملة U لتحفيز العادات اليومية، الصلوات، التسبيح، تحديات الأصدقاء، وجروبات المهام والطلاب.'}
+                ? 'uwallet ·‿· is a virtual U currency rewards wallet built around daily habits, prayers, tasbih, member challenges, and collaborative study & task groups.'
+                : 'منصة uwallet ·‿· هي محفظة رقمية افتراضية بنظام عملة U لتحفيز العادات اليومية، الصلوات، التسبيح، تحديات الأصدقاء، وجروبات المهام والطلاب.'}
             </p>
           </div>
         </div>

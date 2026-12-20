@@ -255,6 +255,7 @@ export default function App() {
   const [unlockedWalletIds, setUnlockedWalletIds] = useState<Record<string, boolean>>({});
   const [dismissedPinnedId, setDismissedPinnedId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
+  const [isRestoringSession, setIsRestoringSession] = useState(false);
 
   const [remoteMemberProfiles, setRemoteMemberProfiles] = useState<MemberProfile[]>([]);
   const [remoteFriendships, setRemoteFriendships] = useState<FriendshipRecord[]>([]);
@@ -486,15 +487,39 @@ export default function App() {
   };
 
   useEffect(() => {
+    let safetyTimer: number | null = null;
+    const clearSafety = () => {
+      if (safetyTimer !== null) {
+        window.clearTimeout(safetyTimer);
+        safetyTimer = null;
+      }
+    };
+    const startRestoreLoader = () => {
+      if (!storeRef.current.activeUserId) {
+        setIsRestoringSession(true);
+        clearSafety();
+        safetyTimer = window.setTimeout(() => {
+          setIsRestoringSession(false);
+        }, 8000);
+      }
+    };
+    const finishRestoreLoader = () => {
+      clearSafety();
+      setIsRestoringSession(false);
+    };
+
     const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
       if (!fbUser || googleAuthBusyRef.current) return;
       const expectedId = `google-${fbUser.uid}`;
       const currentActive = storeRef.current.activeUserId;
       if (currentActive && currentActive !== expectedId) return;
 
-      void hydrateGoogleAccount(fbUser).catch((err) => {
-        console.error('Failed to restore Google wallet session:', err);
-      });
+      startRestoreLoader();
+      void hydrateGoogleAccount(fbUser)
+        .catch((err) => {
+          console.error('Failed to restore Google wallet session:', err);
+        })
+        .finally(finishRestoreLoader);
     });
 
     if (isNativeApp()) {
@@ -503,6 +528,7 @@ export default function App() {
         const { idToken } = extractAuthResultFromDeepLink(launchUrl);
         if (!idToken) return;
         googleAuthBusyRef.current = true;
+        startRestoreLoader();
         try {
           const fbUser = await signInWithGoogleIdToken(idToken);
           setAdminSession(null);
@@ -512,11 +538,15 @@ export default function App() {
           console.error('Failed to restore APK launch Google auth:', err);
         } finally {
           googleAuthBusyRef.current = false;
+          finishRestoreLoader();
         }
       });
     }
 
-    return () => unsubscribe();
+    return () => {
+      clearSafety();
+      unsubscribe();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -4074,7 +4104,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `unknown-wallet-${activeUser.username}.json`;
+    link.download = `uwallet-${activeUser.username}.json`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -4175,6 +4205,25 @@ export default function App() {
   }
 
   if (!activeUser) {
+    if (isRestoringSession) {
+      return (
+        <div
+          role="status"
+          aria-live="polite"
+          className="min-h-screen bg-white text-zinc-950 dark:bg-black dark:text-white flex flex-col items-center justify-center gap-4 px-6 text-center transition-colors"
+        >
+          <BrandMark size="lg" />
+          <div
+            className="w-10 h-10 rounded-full border-[3px] border-zinc-300 border-t-zinc-950 dark:border-white/20 dark:border-t-white animate-spin"
+            aria-hidden="true"
+          />
+          <p className="text-sm font-bold text-zinc-700 dark:text-zinc-300">
+            {isEn ? 'Restoring your wallet session...' : 'جاري استعادة جلستك وتحميل المحفظة...'}
+          </p>
+          <ToastStack toasts={toasts} />
+        </div>
+      );
+    }
     return (
       <>
         <AuthGate
@@ -5101,8 +5150,8 @@ export default function App() {
 
                     <p className="text-xs text-zinc-500 dark:text-zinc-400">
                       {isEn
-                        ? `unknown wallet · ${completedPrayersCount}/5 prayers today · ${pendingTasksCount} open tasks`
-                        : `محفظة unknown · ${completedPrayersCount}/5 صلوات اليوم · ${pendingTasksCount} مهام متاحة`}
+                        ? `uwallet · ${completedPrayersCount}/5 prayers today · ${pendingTasksCount} open tasks`
+                        : `محفظة uwallet · ${completedPrayersCount}/5 صلوات اليوم · ${pendingTasksCount} مهام متاحة`}
                       {pendingIncomingConditionalCount > 0
                         ? isEn
                           ? ` · ${pendingIncomingConditionalCount} video transfer(s) waiting`

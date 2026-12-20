@@ -189,13 +189,13 @@ const STORE_EN_COPY: Record<
     subtitle: 'Swap the default ·‿· face in your profile and header with the calm •ᴗ• face',
   },
   title_explorer: {
-    name: 'Title: unknown Explorer',
+    name: 'Title: uwallet Explorer',
     subtitle: 'Display a crisp badge line right below your @username on your profile',
-    titleText: 'unknown Explorer',
+    titleText: 'uwallet Explorer',
   },
   face_soft: {
     name: 'Logo Face °◡°',
-    subtitle: 'Classic dotted expressive face matching the unknown aesthetic',
+    subtitle: 'Classic dotted expressive face matching the uwallet aesthetic',
   },
   consumable_pinned_note: {
     name: '24h Pinned Note',
@@ -249,7 +249,7 @@ const STORE_EN_COPY: Record<
   },
   font_pixel_name: {
     name: 'Pixel Display Name',
-    subtitle: 'Render your display name in the dotted pixel font matching the unknown logo',
+    subtitle: 'Render your display name in the dotted pixel font matching the uwallet logo',
   },
   title_trusted: {
     name: 'Title: Trusted Member',
@@ -342,7 +342,7 @@ export function getCommunityPollLocalized(
   if (poll.id === 'poll_next_challenge_2026') {
     return {
       ...poll,
-      question: 'What should the next weekly challenge in unknown be?',
+      question: 'What should the next weekly challenge in uwallet be?',
       description: 'Pick your favorite idea. Holders of the 2x Vote Pass count as 2 votes.',
       options: [
         { id: 'opt_streak', label: '7-day daily prayers consistency streak' },
@@ -374,7 +374,7 @@ export function getBackstageAssetLocalized(
   if (asset.id === 'asset_tokens') {
     return {
       ...asset,
-      title: 'unknown Geometric Design Tokens (CSS)',
+      title: 'uwallet Geometric Design Tokens (CSS)',
       description: 'Full color palette and high-contrast monochrome + crimson design variables.',
     };
   }
@@ -388,7 +388,7 @@ export function getBackstageAssetLocalized(
   if (asset.id === 'asset_wallpaper_prompt') {
     return {
       ...asset,
-      title: 'unknown Economy & Architecture Notes',
+      title: 'uwallet Economy & Architecture Notes',
       description: 'Summary of anti-inflation mechanics and fair community design principles.',
     };
   }

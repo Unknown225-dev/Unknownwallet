@@ -16,7 +16,7 @@ export function BrandMark({ size = 'md', face = '·‿·' }: BrandMarkProps) {
       dir="ltr"
       className={`inline-flex items-center font-bold tracking-wider text-zinc-950 dark:text-white whitespace-nowrap shrink-0 select-none ${sizeClass}`}
     >
-      <span className="font-pixel lowercase tracking-[0.08em]">unknown</span>
+      <span className="font-pixel lowercase tracking-[0.08em]">uwallet</span>
       <span className="font-mono-num text-zinc-800 dark:text-white/90 tracking-tighter">{face}</span>
     </span>
   );

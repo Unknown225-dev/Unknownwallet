@@ -113,7 +113,7 @@ export async function registerPasskeyCredential(params: {
       publicKey: {
         challenge,
         rp: {
-          name: 'unknown Wallet',
+          name: 'uwallet',
         },
         user: {
           id: userIdBytes,

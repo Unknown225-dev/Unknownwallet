@@ -1,6 +1,6 @@
 {
   "appId": "com.unknown.wallet",
-  "appName": "unknown",
+  "appName": "uwallet",
   "webDir": "dist",
   "android": {
     "allowMixedContent": true

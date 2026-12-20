@@ -5,12 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/app-icon.png" />
     <link rel="apple-touch-icon" href="/app-icon.png" />
-    <title>unknown ·‿· — محفظة U والمهام</title>
+    <title>uwallet ·‿· — محفظة U والمهام</title>
     <meta
       name="description"
       content="محفظة مكافآت رقمية ومنصة مهام وصلوات وألعاب وتسبيح بالعملة الافتراضية U."
     />
-    <meta property="og:title" content="unknown ·‿· — محفظة U والمهام" />
+    <meta property="og:title" content="uwallet ·‿· — محفظة U والمهام" />
     <meta
       property="og:description"
       content="محفظة مكافآت رقمية ومنصة مهام وصلوات وألعاب وتسبيح بالعملة الافتراضية U."
@@ -41,9 +41,172 @@
         } catch (e) {}
       })();
     </script>
+    <style>
+      #boot-splash {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        padding: 24px;
+        text-align: center;
+        background: #000000;
+        color: #ffffff;
+        font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+      }
+      html:not(.dark) #boot-splash {
+        background: #ffffff;
+        color: #09090b;
+      }
+      #boot-splash .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 26px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        direction: ltr;
+      }
+      #boot-splash .brand-name {
+        font-family: 'Silkscreen', 'IBM Plex Mono', monospace;
+        text-transform: lowercase;
+      }
+      #boot-splash .brand-face {
+        font-family: 'IBM Plex Mono', monospace;
+        opacity: 0.9;
+      }
+      #boot-splash .spinner {
+        width: 40px;
+        height: 40px;
+        border-radius: 9999px;
+        border: 3px solid rgba(255, 255, 255, 0.16);
+        border-top-color: #ffffff;
+        animation: boot-spin 0.85s linear infinite;
+      }
+      html:not(.dark) #boot-splash .spinner {
+        border-color: rgba(9, 9, 11, 0.14);
+        border-top-color: #09090b;
+      }
+      #boot-splash .bar {
+        width: min(220px, 70vw);
+        height: 3px;
+        border-radius: 9999px;
+        background: rgba(255, 255, 255, 0.12);
+        overflow: hidden;
+        position: relative;
+      }
+      html:not(.dark) #boot-splash .bar {
+        background: rgba(9, 9, 11, 0.1);
+      }
+      #boot-splash .bar-inner {
+        position: absolute;
+        inset-block: 0;
+        width: 42%;
+        border-radius: 9999px;
+        background: #ffffff;
+        animation: boot-slide 1.2s ease-in-out infinite;
+      }
+      html:not(.dark) #boot-splash .bar-inner {
+        background: #09090b;
+      }
+      #boot-splash .label {
+        font-size: 13px;
+        font-weight: 700;
+        opacity: 0.82;
+        margin: 0;
+      }
+      #boot-splash .slow-box {
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        margin-top: 6px;
+        max-width: 280px;
+      }
+      #boot-splash .slow-hint {
+        font-size: 12px;
+        opacity: 0.65;
+        margin: 0;
+        line-height: 1.5;
+      }
+      #boot-splash .reload-btn {
+        min-height: 40px;
+        padding: 0 18px;
+        border-radius: 12px;
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        background: rgba(255, 255, 255, 0.1);
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 700;
+        font-family: inherit;
+        cursor: pointer;
+      }
+      html:not(.dark) #boot-splash .reload-btn {
+        border-color: rgba(9, 9, 11, 0.25);
+        background: rgba(9, 9, 11, 0.06);
+        color: #09090b;
+      }
+      @keyframes boot-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @keyframes boot-slide {
+        0% {
+          left: -42%;
+        }
+        100% {
+          left: 100%;
+        }
+      }
+    </style>
   </head>
   <body class="bg-white text-zinc-950 dark:bg-black dark:text-white antialiased selection:bg-zinc-950 selection:text-white dark:selection:bg-white dark:selection:text-black transition-colors duration-200">
-    <div id="root"></div>
+    <div id="root">
+      <div id="boot-splash" role="status" aria-live="polite">
+        <div class="brand">
+          <span class="brand-name">uwallet</span>
+          <span class="brand-face">·‿·</span>
+        </div>
+        <div class="spinner" aria-hidden="true"></div>
+        <p id="boot-splash-label" class="label">جاري تحميل المحفظة...</p>
+        <div class="bar" aria-hidden="true"><div class="bar-inner"></div></div>
+        <div id="boot-splash-slow" class="slow-box">
+          <p id="boot-splash-slow-hint" class="slow-hint">
+            يبدو أن التحميل يستغرق وقتاً أطول من المعتاد. تأكد من اتصالك بالإنترنت أو أعد تحميل الصفحة.
+          </p>
+          <button
+            id="boot-splash-reload"
+            type="button"
+            class="reload-btn"
+            onclick="window.location.reload()"
+          >
+            إعادة تحميل الصفحة
+          </button>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var isEn = document.documentElement.lang === 'en';
+        if (isEn) {
+          var lbl = document.getElementById('boot-splash-label');
+          var hint = document.getElementById('boot-splash-slow-hint');
+          var btn = document.getElementById('boot-splash-reload');
+          if (lbl) lbl.textContent = 'Loading uwallet...';
+          if (hint) {
+            hint.textContent =
+              'Loading is taking longer than expected. Check your connection or reload the page.';
+          }
+          if (btn) btn.textContent = 'Reload Page';
+        }
+        window.setTimeout(function () {
+          var slow = document.getElementById('boot-splash-slow');
+          if (slow) slow.style.display = 'flex';
+        }, 8000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

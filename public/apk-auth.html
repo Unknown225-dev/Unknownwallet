@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>unknown · Google Sign-In</title>
+    <title>uwallet · Google Sign-In</title>
     <style>
       :root {
         color-scheme: dark;
@@ -92,7 +92,7 @@
   </head>
   <body>
     <div class="card">
-      <div class="brand">unknown ·‿·</div>
+      <div class="brand">uwallet ·‿·</div>
       <h1 id="title">تسجيل الدخول بحساب جوجل</h1>
       <p id="subtitle">اضغط على الزر بالأسفل لاختيار حساب جوجل والعودة تلقائياً إلى التطبيق.</p>
       <div id="err" class="err"></div>
@@ -109,7 +109,7 @@
       </button>
 
       <a id="returnLink" href="#" class="btn" style="display: none; margin-top: 8px;">
-        العودة إلى تطبيق unknown
+        العودة إلى تطبيق uwallet
       </a>
     </div>
 
@@ -130,9 +130,9 @@
         document.documentElement.dir = 'ltr';
         document.getElementById('title').textContent = 'Sign in with Google';
         document.getElementById('subtitle').textContent =
-          'Tap below to choose your Google account and return automatically to unknown.';
+          'Tap below to choose your Google account and return automatically to uwallet.';
         document.getElementById('ok').textContent = 'Signed in! Returning to app...';
-        document.getElementById('returnLink').textContent = 'Open unknown App';
+        document.getElementById('returnLink').textContent = 'Open uwallet App';
       }
 
       const loginBtn = document.getElementById('loginBtn');

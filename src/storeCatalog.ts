@@ -80,19 +80,19 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
   },
   {
     id: 'title_explorer',
-    name: 'لقب: مستكشف unknown',
+    name: 'لقب: مستكشف uwallet',
     subtitle: 'سطر تعريف مميز يظهر مباشرة أسفل @username في بروفايلك',
     category: 'profile',
     kind: 'title',
     tier: 'starter',
     price: 14,
     consumable: false,
-    titleText: 'مستكشف unknown',
+    titleText: 'مستكشف uwallet',
   },
   {
     id: 'face_soft',
     name: 'وجه اللوجو °◡°',
-    subtitle: 'وجه تعبيري منقط بأسلوب unknown الكلاسيكي',
+    subtitle: 'وجه تعبيري منقط بأسلوب uwallet الكلاسيكي',
     category: 'profile',
     kind: 'face',
     tier: 'starter',
@@ -162,7 +162,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
   {
     id: 'badge_early',
     name: 'شارة Early المنقطة',
-    subtitle: 'شارة من أوائل المنضمين إلى unknown تظهر بجانب اسمك دائماً',
+    subtitle: 'شارة من أوائل المنضمين إلى uwallet تظهر بجانب اسمك دائماً',
     category: 'profile',
     kind: 'badge',
     tier: 'mid',
@@ -232,7 +232,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
   {
     id: 'font_pixel_name',
     name: 'خط منقط لاسمك',
-    subtitle: 'يحوّل عرض اسمك في المحفظة والمجتمع إلى الخط المنقط المطابق لشعار unknown',
+    subtitle: 'يحوّل عرض اسمك في المحفظة والمجتمع إلى الخط المنقط المطابق لشعار uwallet',
     category: 'profile',
     kind: 'font',
     tier: 'mid',
@@ -336,7 +336,7 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
   {
     id: 'badge_og',
     name: 'شارة OG النادرة',
-    subtitle: 'أرفع شارة حضور في unknown تمنح اسمك وزناً فورياً في المجتمع',
+    subtitle: 'أرفع شارة حضور في uwallet تمنح اسمك وزناً فورياً في المجتمع',
     category: 'profile',
     kind: 'badge',
     tier: 'rare',
@@ -401,7 +401,7 @@ export interface CommunityPoll {
 export const COMMUNITY_POLLS: CommunityPoll[] = [
   {
     id: 'poll_next_challenge_2026',
-    question: 'ما التحدي الأسبوعي القادم في unknown؟',
+    question: 'ما التحدي الأسبوعي القادم في uwallet؟',
     description: 'اختر الفكرة التي تفضل إضافتها. حاملو بطاقة التصويت ×2 يُحسب صوتهم بصوتين.',
     options: [
       { id: 'opt_streak', label: 'تحدي الالتزام بالصلوات 7 أيام متتالية' },
@@ -433,21 +433,21 @@ export interface BackstageAsset {
 export const BACKSTAGE_PACK_ASSETS: BackstageAsset[] = [
   {
     id: 'asset_tokens',
-    title: 'ملف ألوان وخطوط unknown الهندسي (CSS Tokens)',
+    title: 'ملف ألوان وخطوط uwallet الهندسي (CSS Tokens)',
     description: 'المتغيرات اللونية الكاملة والتباين المعتمد في تصميم المحفظة الأسود والأبيض واللمسة الحمراء.',
     format: 'CSS',
-    filename: 'unknown-design-tokens.css',
+    filename: 'uwallet-design-tokens.css',
     content: `:root {
-  --unknown-canvas: #000000;
-  --unknown-surface: #0e0e0e;
-  --unknown-elevated: #141414;
-  --unknown-border: #242424;
-  --unknown-ink: #ffffff;
-  --unknown-muted: #a1a1aa;
-  --unknown-crimson-accent: #ef4444;
-  --unknown-font-pixel: 'Silkscreen', monospace;
-  --unknown-font-mono: 'IBM Plex Mono', monospace;
-  --unknown-font-ar: 'Cairo', sans-serif;
+  --uwallet-canvas: #000000;
+  --uwallet-surface: #0e0e0e;
+  --uwallet-elevated: #141414;
+  --uwallet-border: #242424;
+  --uwallet-ink: #ffffff;
+  --uwallet-muted: #a1a1aa;
+  --uwallet-crimson-accent: #ef4444;
+  --uwallet-font-pixel: 'Silkscreen', monospace;
+  --uwallet-font-mono: 'IBM Plex Mono', monospace;
+  --uwallet-font-ar: 'Cairo', sans-serif;
 }`,
   },
   {
@@ -455,7 +455,7 @@ export const BACKSTAGE_PACK_ASSETS: BackstageAsset[] = [
     title: 'شعار U المنقط القابل للتعديل (Vector SVG)',
     description: 'نسخة متجهة نظيفة لشعار العملة ثلاثي الأبعاد للاستخدام في الخلفيات أو القوالب الشخصية.',
     format: 'SVG',
-    filename: 'unknown-u-emblem.svg',
+    filename: 'uwallet-u-emblem.svg',
     content: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
   <rect width="256" height="256" rx="48" fill="#000000"/>
   <rect x="8" y="8" width="240" height="240" rx="42" stroke="#262626" stroke-width="2" stroke-dasharray="8 6"/>
@@ -466,11 +466,11 @@ export const BACKSTAGE_PACK_ASSETS: BackstageAsset[] = [
   },
   {
     id: 'asset_wallpaper_prompt',
-    title: 'كواليس بناء اقتصاد unknown ومواصفات المنظومة',
+    title: 'كواليس بناء اقتصاد uwallet ومواصفات المنظومة',
     description: 'ملخص المبادئ التصميمية لمنع التضخم وحفظ قيمة U بين الأعضاء.',
     format: 'TXT',
-    filename: 'unknown-architecture-notes.txt',
-    content: `unknown ·‿· — كواليس التصميم والاقتصاد
+    filename: 'uwallet-architecture-notes.txt',
+    content: `uwallet ·‿· — كواليس التصميم والاقتصاد
 1. القوة الشرائية تمنح التميّز البصري والصوت المجتمعي فقط (لا تأثير على اللعب أو التفوق القسري).
 2. التوازن بين العناصر الدائمة (شارات، ألقاب، إطارات، وجوه) والمستهلكات (تثبيت 24 ساعة، تمييز تحويل، تذاكر اقتراح).
 3. استهلاك العملة في المزايا الزمنية يحافظ على ندرة U وقيمتها الحقيقية بين المستخدمين.`,

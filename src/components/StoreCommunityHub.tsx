@@ -1682,8 +1682,8 @@ export function StoreCommunityHub({
                 </div>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
                   {isEn
-                    ? 'unknown design assets, CSS color tokens, vector U emblem, and architecture notes'
-                    : 'أصول تصميم unknown، ملفات ألوان CSS، وشعار U المتجهي وملاحظات الكواليس'}
+                    ? 'uwallet design assets, CSS color tokens, vector U emblem, and architecture notes'
+                    : 'أصول تصميم uwallet، ملفات ألوان CSS، وشعار U المتجهي وملاحظات الكواليس'}
                 </p>
               </div>
 

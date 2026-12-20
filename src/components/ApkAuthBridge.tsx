@@ -83,7 +83,7 @@ export function ApkAuthBridge({ lang }: { lang: AppLanguage }) {
 
         <div className="space-y-2">
           <h1 className="text-xl font-extrabold text-zinc-950 dark:text-white">
-            {isEn ? 'Sign in to unknown App' : 'تسجيل الدخول إلى تطبيق unknown'}
+            {isEn ? 'Sign in to uwallet App' : 'تسجيل الدخول إلى تطبيق uwallet'}
           </h1>
           <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
             {isEn
@@ -107,7 +107,7 @@ export function ApkAuthBridge({ lang }: { lang: AppLanguage }) {
               <CheckCircle2 className="w-4 h-4" />
               <span>
                 {isEn
-                  ? 'Signed in! Returning to unknown...'
+                  ? 'Signed in! Returning to uwallet...'
                   : 'تم تسجيل الدخول بنجاح! جاري الرجوع للتطبيق...'}
               </span>
             </div>
@@ -116,7 +116,7 @@ export function ApkAuthBridge({ lang }: { lang: AppLanguage }) {
               href={callbackUrl}
               className="w-full min-h-[48px] px-5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black font-bold text-sm hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors flex items-center justify-center gap-2"
             >
-              <span>{isEn ? 'Open unknown App' : 'العودة إلى تطبيق unknown'}</span>
+              <span>{isEn ? 'Open uwallet App' : 'العودة إلى تطبيق uwallet'}</span>
               <ArrowUpRight className="w-4 h-4" />
             </a>
           </div>

@@ -60,8 +60,8 @@ export function AppDownloadNotice({ lang, className = '' }: AppDownloadNoticePro
           </p>
           <p className="text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
             {isEn
-              ? `Using the unknown Android APK (${LATEST_RELEASE_TAG}) gives you smoother performance and instant access compared to the web browser.`
-              : `استخدام تطبيق unknown على أندرويد (${LATEST_RELEASE_TAG}) يمنحك تجربة استخدام أفضل وأكثر سلاسة من المتصفح.`}
+              ? `Using the uwallet Android APK (${LATEST_RELEASE_TAG}) gives you smoother performance and instant access compared to the web browser.`
+              : `استخدام تطبيق uwallet على أندرويد (${LATEST_RELEASE_TAG}) يمنحك تجربة استخدام أفضل وأكثر سلاسة من المتصفح.`}
           </p>
         </div>
       </div>

@@ -275,7 +275,7 @@ export function Banknote3D({
                     ·‿·
                   </span>
                   <span className="font-pixel text-[6px] tracking-widest uppercase text-[#225d3e] mt-0.5">
-                    unknown
+                    uwallet
                   </span>
                 </div>
                 <div className="h-[1px] w-7 bg-[#233227]/45" />

@@ -68,6 +68,6 @@ jobs:
           TAG="build-${{ github.run_number }}-${{ github.run_attempt }}"
           gh release create "$TAG" \
             android/app/build/outputs/apk/debug/app-debug.apk \
-            --title "unknown Debug APK #${{ github.run_number }}" \
-            --notes "Automated debug APK build" \
+            --title "uwallet Debug APK #${{ github.run_number }}" \
+            --notes "Automated uwallet debug APK build" \
             --latest

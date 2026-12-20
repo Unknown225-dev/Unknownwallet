@@ -226,4 +226,19 @@ public class MainActivity extends BridgeActivity {
 `;
 fs.writeFileSync(mainActivityPath, mainActivitySource, 'utf8');
 
-console.log('Configured AndroidManifest.xml, ApkGoogleAuthPlugin.java, and MainActivity.java successfully.');
+// 4. Ensure Android launcher label & activity title match "uwallet"
+const stringsPath = path.join(androidDir, 'app/src/main/res/values/strings.xml');
+if (fs.existsSync(stringsPath)) {
+  let stringsXml = fs.readFileSync(stringsPath, 'utf8');
+  stringsXml = stringsXml.replace(
+    /<string name="app_name">[^<]*<\/string>/,
+    '<string name="app_name">uwallet</string>'
+  );
+  stringsXml = stringsXml.replace(
+    /<string name="title_activity_main">[^<]*<\/string>/,
+    '<string name="title_activity_main">uwallet</string>'
+  );
+  fs.writeFileSync(stringsPath, stringsXml, 'utf8');
+}
+
+console.log('Configured AndroidManifest.xml, ApkGoogleAuthPlugin.java, MainActivity.java, and app name (uwallet) successfully.');
