@@ -354,6 +354,53 @@ export interface FeedbackNoteRecord {
   updatedAt: string;
 }
 
+export type QuizQuestionType = 'mcq' | 'essay' | 'fill_blank';
+
+export interface QuizQuestion {
+  id: string;
+  type?: QuizQuestionType; // defaults to 'mcq' for backward compatibility
+  prompt: string;
+  options: string[]; // 2-4 options for 'mcq', empty array for 'essay' / 'fill_blank'
+  correctIndex: number; // primary correct index for single-choice 'mcq'
+  correctIndices?: number[]; // used when allowMultiple is true on 'mcq'
+  allowMultiple?: boolean; // multi-select checkbox mode for 'mcq'
+  expectedAnswer?: string; // accepted/model answer for 'fill_blank' or 'essay'
+  acceptedKeywords?: string[]; // alternative answers for 'fill_blank' or grading keywords for 'essay'
+}
+
+export interface QuizUserAnswer {
+  selectedIndices?: number[];
+  text?: string;
+}
+
+export type QuizStatus = 'pending' | 'completed';
+
+export interface QuizRecord {
+  id: string;
+  fromUid: string;
+  fromName: string;
+  fromUsername: string;
+  isAdminQuiz?: boolean;
+  toUid: string; // recipient memberUid OR 'all' for admin broadcast
+  toUsername: string; // recipient username OR 'all'
+  toName: string;
+  participantUids: string[];
+  title: string;
+  description: string;
+  questions: QuizQuestion[];
+  totalQuestions: number;
+  reward: number;
+  status: QuizStatus;
+  completedByUids: string[];
+  score?: number;
+  earnedPoints?: number;
+  escrowRefunded?: boolean;
+  shareEnabled?: boolean;
+  isSharedPractice?: boolean; // true for imported UWQ: practice copies (no U payout)
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface WalletStore {
   users: Record<string, UserAccount>;
   activeUserId: string | null;
@@ -368,6 +415,7 @@ export interface WalletStore {
   groupMembers?: GroupMemberRecord[];
   groupTasks?: GroupTaskRecord[];
   feedbackNotes?: FeedbackNoteRecord[];
+  quizzes?: QuizRecord[];
 }
 
 export type PendingOathAction =
@@ -431,6 +479,7 @@ export type ActiveTab =
   | 'donations'
   | 'tasks'
   | 'pomodoro'
+  | 'quizzes'
   | 'games'
   | 'finance'
   | 'friends'

@@ -823,6 +823,54 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Quiz": {
+      "title": "Quiz",
+      "description": "User-to-user or admin-broadcast multi-question quiz with U point rewards.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "fromUid": { "type": "string" },
+        "fromName": { "type": "string" },
+        "fromUsername": { "type": "string" },
+        "isAdminQuiz": { "type": "boolean" },
+        "toUid": { "type": "string" },
+        "toUsername": { "type": "string" },
+        "toName": { "type": "string" },
+        "participantUids": { "type": "array", "items": { "type": "string" } },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "questions": { "type": "array" },
+        "totalQuestions": { "type": "integer" },
+        "reward": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "completed"] },
+        "completedByUids": { "type": "array", "items": { "type": "string" } },
+        "score": { "type": "integer" },
+        "earnedPoints": { "type": "number" },
+        "shareEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "fromUid",
+        "fromName",
+        "fromUsername",
+        "isAdminQuiz",
+        "toUid",
+        "toUsername",
+        "toName",
+        "participantUids",
+        "title",
+        "description",
+        "questions",
+        "totalQuestions",
+        "reward",
+        "status",
+        "completedByUids",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -877,6 +925,10 @@
     "/feedback_notes/{noteId}": {
       "schema": { "$ref": "#/entities/FeedbackNote" },
       "description": "Private user feedback notes and bug reports readable by the author or verified site owner email"
+    },
+    "/quizzes/{quizId}": {
+      "schema": { "$ref": "#/entities/Quiz" },
+      "description": "Targeted user-to-user quizzes and admin-broadcast quizzes with proportional U point rewards"
     }
   }
 }

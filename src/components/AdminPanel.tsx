@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  ClipboardCheck,
   Flame,
   Infinity as InfinityIcon,
   KeyRound,
@@ -29,6 +30,7 @@ interface AdminPanelProps {
   adminSecurity: AdminSecurityConfig;
   initialSubTab?: 'operations' | 'security';
   lang?: AppLanguage;
+  onOpenQuizzes?: () => void;
   onAdminSendCoins: (params: {
     recipientUsername: string;
     amount: number;
@@ -69,6 +71,7 @@ export function AdminPanel({
   adminSecurity,
   initialSubTab = 'operations',
   lang = 'ar',
+  onOpenQuizzes,
   onAdminSendCoins,
   onCreateChallenge,
   onToggleChallenge,
@@ -227,11 +230,23 @@ export function AdminPanel({
             </div>
           </div>
 
-          <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white dark:bg-[#161616] border border-zinc-200 dark:border-[#2c2c2c]">
-            <InfinityIcon className="w-4 h-4 text-zinc-950 dark:text-white" />
-            <span className="font-mono-num text-sm font-bold text-zinc-950 dark:text-white">
-              ∞ U
-            </span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {onOpenQuizzes && (
+              <button
+                type="button"
+                onClick={onOpenQuizzes}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <ClipboardCheck className="w-4 h-4" />
+                <span>{isEn ? 'Create & Send Quiz' : 'إنشاء وإرسال كويز'}</span>
+              </button>
+            )}
+            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white dark:bg-[#161616] border border-zinc-200 dark:border-[#2c2c2c]">
+              <InfinityIcon className="w-4 h-4 text-zinc-950 dark:text-white" />
+              <span className="font-mono-num text-sm font-bold text-zinc-950 dark:text-white">
+                ∞ U
+              </span>
+            </div>
           </div>
         </div>
 

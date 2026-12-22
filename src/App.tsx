@@ -7,6 +7,7 @@ import {
   ArrowRight,
   BookOpen,
   CheckSquare,
+  ClipboardCheck,
   Gamepad2,
   HeartHandshake,
   LayoutGrid,
@@ -46,7 +47,6 @@ import { AboutProjectFooter } from './components/AboutProjectCard';
 import { ActivityFeed } from './components/ActivityFeed';
 import { AdminPanel } from './components/AdminPanel';
 import { ApkAuthBridge } from './components/ApkAuthBridge';
-import { AppDownloadNotice } from './components/AppDownloadNotice';
 import { AuthGate } from './components/AuthGate';
 import { BalanceStatusBar } from './components/BalanceStatusBar';
 import { BrandMark } from './components/BrandMark';
@@ -68,6 +68,17 @@ import {
   PomodoroModule,
 } from './components/PomodoroModule';
 import { PrayersModule } from './components/PrayersModule';
+import {
+  CreateQuizInput,
+  QuizModule,
+  QuizSubmitOutcome,
+} from './components/QuizModule';
+import {
+  calculateQuizEarnedPoints,
+  clearIncomingQuizParamFromUrl,
+  getIncomingQuizParamFromUrl,
+  gradeAllQuizQuestions,
+} from './quizUtils';
 import { ProfileBadgeList } from './components/ProfileBadges';
 import {
   ProfileSetupCompletionPayload,
@@ -91,11 +102,15 @@ import {
   createFriendChallengeFirestore,
   createGroupFirestore,
   createGroupTaskFirestore,
+  createQuizFirestore,
   db,
   deleteGroupFirestore,
   deleteGroupTaskFirestore,
+  deleteQuizFirestore,
+  claimBroadcastQuizFirestore,
   extractAuthResultFromDeepLink,
   fetchMemberProfilesFromFirestore,
+  fetchQuizByIdFirestore,
   fetchSharedCommunityData,
   getPendingLaunchAuthUrl,
   isNativeApp,
@@ -107,6 +122,7 @@ import {
   sendFriendMessageFirestore,
   sendFriendRequestFirestore,
   setGroupCoModFirestore,
+  setQuizShareEnabledFirestore,
   signInWithGoogleIdToken,
   signInWithGoogleNativeOrWeb,
   signOutFirebase,
@@ -117,6 +133,8 @@ import {
   subscribeGroupsForUser,
   subscribeGroupTasks,
   subscribeMemberProfilesFromFirestore,
+  subscribeQuizzesForUser,
+  submitTargetedQuizFirestore,
   syncMemberProfileToFirestore,
   syncWalletToFirestore,
   toggleGroupTaskActiveFirestore,
@@ -196,6 +214,8 @@ import {
   PendingOathAction,
   PollVoteRecord,
   PrayerKey,
+  QuizRecord,
+  QuizUserAnswer,
   RedeemedPerkReceipt,
   TaskItem,
   TaskKind,
@@ -269,6 +289,8 @@ export default function App() {
   const [remoteGroups, setRemoteGroups] = useState<GroupRecord[]>([]);
   const [remoteGroupMembers, setRemoteGroupMembers] = useState<GroupMemberRecord[]>([]);
   const [remoteGroupTasks, setRemoteGroupTasks] = useState<GroupTaskRecord[]>([]);
+  const [remoteQuizzes, setRemoteQuizzes] = useState<QuizRecord[]>([]);
+  const [externalQuizToOpen, setExternalQuizToOpen] = useState<QuizRecord | null>(null);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
 
   const storeRef = useRef(store);
@@ -512,7 +534,8 @@ export default function App() {
       if (!fbUser || googleAuthBusyRef.current) return;
       const expectedId = `google-${fbUser.uid}`;
       const currentActive = storeRef.current.activeUserId;
-      if (currentActive && currentActive !== expectedId) return;
+      // Never auto-enter a Google account or verification screen when signed out on the login screen
+      if (currentActive !== expectedId) return;
 
       startRestoreLoader();
       void hydrateGoogleAccount(fbUser)
@@ -571,10 +594,14 @@ export default function App() {
       setRemoteGroups([]);
       setRemoteGroupMembers([]);
       setRemoteGroupTasks([]);
+      setRemoteQuizzes([]);
       return;
     }
     const fbUid = auth.currentUser?.uid;
     if (!fbUid || activeUser.id !== `google-${fbUid}`) return;
+    const isGoogleSiteOwner =
+      (auth.currentUser?.email || activeUser.email || '').toLowerCase() ===
+      OFFICIAL_CONTACT_EMAIL.toLowerCase();
 
     const unsubFriendships = subscribeFriendshipsForUser(fbUid, setRemoteFriendships);
     const unsubChallenges = subscribeFriendChallengesForUser(
@@ -582,13 +609,19 @@ export default function App() {
       setRemoteFriendChallenges
     );
     const unsubGroups = subscribeGroupsForUser(fbUid, setRemoteGroups);
+    const unsubQuizzes = subscribeQuizzesForUser(
+      fbUid,
+      isGoogleSiteOwner,
+      setRemoteQuizzes
+    );
 
     return () => {
       unsubFriendships();
       unsubChallenges();
       unsubGroups();
+      unsubQuizzes();
     };
-  }, [activeUser?.id, activeUser?.authProvider]);
+  }, [activeUser?.id, activeUser?.authProvider, activeUser?.email]);
 
   // Subscribe to members and tasks of the active remote group
   useEffect(() => {
@@ -609,13 +642,59 @@ export default function App() {
     };
   }, [activeUser?.id, activeUser?.authProvider, activeGroupId, remoteGroups]);
 
-  // Refresh public member directory when opening Friends or Groups tab
+  // Refresh public member directory when opening Friends, Groups, or Quizzes tab
   useEffect(() => {
-    if ((activeTab !== 'friends' && activeTab !== 'groups') || !activeUser) return;
+    if (
+      (activeTab !== 'friends' && activeTab !== 'groups' && activeTab !== 'quizzes') ||
+      !activeUser
+    ) {
+      return;
+    }
     void fetchMemberProfilesFromFirestore().then((profiles) => {
       setRemoteMemberProfiles(profiles);
     });
   }, [activeTab, activeUser?.id]);
+
+  // Auto-open shared quiz when user arrives with ?quiz=<id> link
+  useEffect(() => {
+    if (!activeUser) return;
+    const incomingQuizId = getIncomingQuizParamFromUrl();
+    if (!incomingQuizId) return;
+
+    const localMatch =
+      (storeRef.current.quizzes ?? []).find((q) => q.id === incomingQuizId) ??
+      remoteQuizzes.find((q) => q.id === incomingQuizId) ??
+      null;
+
+    if (localMatch) {
+      clearIncomingQuizParamFromUrl();
+      setExternalQuizToOpen(localMatch);
+      setActiveTab('quizzes');
+      return;
+    }
+
+    if (activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      let cancelled = false;
+      void fetchQuizByIdFirestore(incomingQuizId).then((fetched) => {
+        if (cancelled) return;
+        clearIncomingQuizParamFromUrl();
+        if (fetched) {
+          setExternalQuizToOpen(fetched);
+          setActiveTab('quizzes');
+        } else {
+          pushToast(
+            isEn
+              ? 'Shared quiz not found or sharing is disabled.'
+              : 'لم يُعثر على الكويز المشارَك أو أن مشاركته غير مفعّلة.',
+            'negative'
+          );
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [activeUser?.id, activeUser?.authProvider, remoteQuizzes.length]);
 
   // Subscribe to direct chat messages when inspecting an accepted Google friend
   useEffect(() => {
@@ -883,6 +962,11 @@ export default function App() {
       const fbUser = await signInWithGoogleNativeOrWeb(currentLang);
       setAdminSession(null);
       const account = await hydrateGoogleAccount(fbUser);
+      setUnlockedWalletIds((prev) => {
+        const next = { ...prev };
+        delete next[account.id];
+        return next;
+      });
       setActiveTab('overview');
       playSoundEffect('notify', account.preferences?.soundEnabled ?? userPrefs.soundEnabled);
       pushToast(
@@ -919,13 +1003,12 @@ export default function App() {
   const handleQuickSwitch = (userId: string) => {
     const target = store.users[userId];
     if (!target) return;
-    if (target.authProvider === 'google') {
-      const expectedUid = target.id.replace('google-', '');
-      if (auth.currentUser?.uid !== expectedUid) {
-        void handleGoogleSignIn();
-        return;
-      }
-    }
+    // Always require verification (never launch Google popup automatically or skip password check)
+    setUnlockedWalletIds((prev) => {
+      const next = { ...prev };
+      delete next[userId];
+      return next;
+    });
     setAdminSession(null);
     setStore((prev) => ({ ...prev, activeUserId: userId }));
     setActiveTab('overview');
@@ -2163,6 +2246,374 @@ export default function App() {
         : `مذاكرة موفّقة! كسبت +${reward} بوينت (${safeMinutes} دقيقة)`,
       'positive'
     );
+  };
+
+  // Quiz Creation, Submission & Deletion Handlers
+  const handleCreateQuiz = async (input: CreateQuizInput): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const myUid = toMemberUid(activeUser.id);
+    const isGoogleSender = activeUser.authProvider === 'google';
+    const isGoogleSiteOwner =
+      isGoogleSender &&
+      (auth.currentUser?.email || activeUser.email || '').toLowerCase() ===
+        OFFICIAL_CONTACT_EMAIL.toLowerCase();
+    const isBroadcast = input.recipientUid === 'all';
+    const canSendBroadcast = Boolean(activeUser.isAdmin || isGoogleSiteOwner);
+
+    if (isBroadcast && !canSendBroadcast) {
+      return isEn
+        ? 'Only the admin can broadcast quizzes to everyone.'
+        : 'الأدمن فقط يمكنه إرسال كويز عام لجميع المستخدمين.';
+    }
+
+    const cleanReward = roundU(input.reward);
+    if (!Number.isFinite(cleanReward) || cleanReward < 1 || cleanReward > 100000) {
+      return isEn
+        ? 'Reward must be between 1 and 100,000 U.'
+        : 'يجب أن تكون المكافأة بين 1 و 100,000 U.';
+    }
+
+    if (!isBroadcast && input.recipientUid === myUid) {
+      return isEn
+        ? 'You cannot send a quiz to yourself.'
+        : 'لا يمكنك إرسال كويز لنفسك.';
+    }
+
+    if (!activeUser.isAdmin && !isBroadcast && activeUser.balance < cleanReward) {
+      return isEn
+        ? `Insufficient balance. Need ${formatU(cleanReward)} U.`
+        : `رصيدك غير كافٍ. تحتاج ${formatU(cleanReward)} U.`;
+    }
+
+    const nowIso = new Date().toISOString();
+    const newQuiz: QuizRecord = {
+      id: `quiz-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      fromUid: myUid,
+      fromName: activeUser.name,
+      fromUsername: activeUser.username,
+      isAdminQuiz: Boolean(activeUser.isAdmin || isGoogleSiteOwner),
+      toUid: input.recipientUid,
+      toUsername: input.recipientUsername,
+      toName: input.recipientName,
+      participantUids: isBroadcast ? [myUid] : [myUid, input.recipientUid],
+      title: input.title.trim().slice(0, 100),
+      description: input.description.trim().slice(0, 300),
+      questions: input.questions.slice(0, 10),
+      totalQuestions: input.questions.slice(0, 10).length,
+      reward: cleanReward,
+      status: 'pending',
+      completedByUids: [],
+      shareEnabled: Boolean(input.shareEnabled ?? isBroadcast),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const shouldSyncFirestore =
+      isGoogleSender &&
+      Boolean(auth.currentUser?.uid) &&
+      activeUser.id === `google-${auth.currentUser?.uid}` &&
+      ((isBroadcast && isGoogleSiteOwner) ||
+        (!isBroadcast && isFirebaseMemberUid(input.recipientUid)));
+
+    if (shouldSyncFirestore) {
+      try {
+        await createQuizFirestore(newQuiz);
+      } catch (err) {
+        console.error('Create quiz Firestore error:', err);
+        return isEn
+          ? 'Could not send quiz to the cloud right now. Please try again.'
+          : 'تعذر إرسال الكويز عبر السحابة حالياً. حاول مرة أخرى.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        quizzes: [newQuiz, ...(prev.quizzes ?? [])].slice(0, 100),
+      }));
+    }
+
+    if (!activeUser.isAdmin && !isBroadcast) {
+      const escrowTx = makeTransaction({
+        title: isEn
+          ? `Quiz Escrow: ${newQuiz.title}`
+          : `ضمان كويز: ${newQuiz.title}`,
+        type: 'transfer_out',
+        amount: cleanReward,
+        counterparty: newQuiz.toUsername,
+      });
+      const nextUser: UserAccount = {
+        ...activeUser,
+        balance: roundU(Math.max(0, activeUser.balance - cleanReward)),
+        transactions: [escrowTx, ...activeUser.transactions],
+      };
+      updateActiveUser(() => nextUser);
+      syncGoogleUser(nextUser, [escrowTx]);
+    }
+
+    playSoundEffect('transfer', userPrefs.soundEnabled);
+    pushToast(
+      isEn
+        ? `Quiz "${newQuiz.title}" sent!`
+        : `تم إرسال الكويز «${newQuiz.title}» بنجاح!`,
+      'positive'
+    );
+    return null;
+  };
+
+  const handleSubmitQuiz = async (
+    quiz: QuizRecord,
+    userAnswers: QuizUserAnswer[]
+  ): Promise<QuizSubmitOutcome> => {
+    if (!activeUser) {
+      return {
+        error: isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.',
+        score: 0,
+        totalQuestions: quiz.questions.length,
+        earnedPoints: 0,
+      };
+    }
+
+    const myUid = toMemberUid(activeUser.id);
+    if (quiz.fromUid === myUid) {
+      return {
+        error: isEn ? 'You cannot solve your own quiz.' : 'لا يمكنك حل الكويز الخاص بك.',
+        score: 0,
+        totalQuestions: quiz.questions.length,
+        earnedPoints: 0,
+      };
+    }
+    if (
+      quiz.completedByUids.includes(myUid) ||
+      (quiz.toUid !== 'all' && quiz.status === 'completed')
+    ) {
+      return {
+        error: isEn
+          ? 'You have already completed this quiz.'
+          : 'لقد حللت هذا الكويز مسبقاً.',
+        score: 0,
+        totalQuestions: quiz.questions.length,
+        earnedPoints: 0,
+      };
+    }
+
+    const total = quiz.questions.length;
+    const graded = gradeAllQuizQuestions(quiz.questions, userAnswers);
+    const score = graded.correctCount;
+    const earnedPoints = calculateQuizEarnedPoints(
+      total,
+      graded.weightedScore,
+      quiz.reward
+    );
+
+    const isRemote = remoteQuizzes.some((q) => q.id === quiz.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        if (quiz.toUid === 'all') {
+          await claimBroadcastQuizFirestore(
+            quiz.id,
+            quiz.completedByUids,
+            auth.currentUser.uid
+          );
+        } else {
+          await submitTargetedQuizFirestore(
+            quiz.id,
+            auth.currentUser.uid,
+            score,
+            earnedPoints
+          );
+        }
+      } catch (err) {
+        console.error('Submit quiz Firestore error:', err);
+        return {
+          error: isEn
+            ? 'Could not save quiz submission right now.'
+            : 'تعذر حفظ نتيجة الكويز حالياً. حاول مرة أخرى.',
+          score: 0,
+          totalQuestions: total,
+          earnedPoints: 0,
+        };
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        quizzes: (prev.quizzes ?? []).map((q) => {
+          if (q.id !== quiz.id) return q;
+          if (q.toUid === 'all') {
+            return {
+              ...q,
+              completedByUids: q.completedByUids.includes(myUid)
+                ? q.completedByUids
+                : [...q.completedByUids, myUid],
+              updatedAt: new Date().toISOString(),
+            };
+          }
+          return {
+            ...q,
+            status: 'completed',
+            completedByUids: [myUid],
+            score,
+            earnedPoints,
+            updatedAt: new Date().toISOString(),
+          };
+        }),
+      }));
+    }
+
+    if (earnedPoints > 0) {
+      const rewardTx = makeTransaction({
+        title: isEn
+          ? `Quiz Reward (${score}/${total}): ${quiz.title}`
+          : `مكافأة كويز (${score}/${total}): ${quiz.title}`,
+        type: 'task',
+        amount: earnedPoints,
+        counterparty: quiz.fromUsername,
+      });
+      const nextUser: UserAccount = {
+        ...activeUser,
+        balance: activeUser.isAdmin
+          ? activeUser.balance
+          : roundU(activeUser.balance + earnedPoints),
+        transactions: [rewardTx, ...activeUser.transactions],
+      };
+      updateActiveUser(() => nextUser);
+      syncGoogleUser(nextUser, [rewardTx]);
+      playSoundEffect('reward', userPrefs.soundEnabled);
+      pushToast(
+        isEn
+          ? `Scored ${score}/${total} — earned +${formatU(earnedPoints)} U!`
+          : `النتيجة ${score}/${total} — كسبت +${formatU(earnedPoints)} U!`,
+        'positive'
+      );
+    } else {
+      playSoundEffect('tap', userPrefs.soundEnabled);
+      pushToast(
+        isEn
+          ? `Scored 0/${total}. Better luck next time!`
+          : `النتيجة 0/${total}. حظاً أوفر في المرة القادمة!`,
+        'neutral'
+      );
+    }
+
+    return { score, totalQuestions: total, earnedPoints, results: graded.results };
+  };
+
+  const handleDeleteQuiz = async (quiz: QuizRecord): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const myUid = toMemberUid(activeUser.id);
+    const isGoogleSiteOwner =
+      activeUser.authProvider === 'google' &&
+      (auth.currentUser?.email || activeUser.email || '').toLowerCase() ===
+        OFFICIAL_CONTACT_EMAIL.toLowerCase();
+    const canDelete =
+      Boolean(activeUser.isAdmin || isGoogleSiteOwner) ||
+      (quiz.fromUid === myUid && quiz.status === 'pending');
+
+    if (!canDelete) {
+      return isEn
+        ? 'You cannot delete this quiz.'
+        : 'لا يمكنك حذف هذا الكويز.';
+    }
+
+    const isRemote = remoteQuizzes.some((q) => q.id === quiz.id);
+    if (isRemote && activeUser.authProvider === 'google') {
+      try {
+        await deleteQuizFirestore(quiz.id);
+      } catch (err) {
+        console.error('Delete quiz Firestore error:', err);
+        return isEn
+          ? 'Could not delete quiz right now.'
+          : 'تعذر حذف الكويز حالياً.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        quizzes: (prev.quizzes ?? []).filter((q) => q.id !== quiz.id),
+      }));
+    }
+
+    // Refund escrow when sender deletes their own pending targeted quiz
+    if (
+      !activeUser.isAdmin &&
+      quiz.fromUid === myUid &&
+      quiz.toUid !== 'all' &&
+      quiz.status === 'pending' &&
+      !quiz.escrowRefunded
+    ) {
+      const refundTx = makeTransaction({
+        title: isEn
+          ? `Quiz Escrow Refund: ${quiz.title}`
+          : `استرداد ضمان كويز: ${quiz.title}`,
+        type: 'task',
+        amount: quiz.reward,
+        counterparty: quiz.toUsername,
+      });
+      const nextUser: UserAccount = {
+        ...activeUser,
+        balance: roundU(activeUser.balance + quiz.reward),
+        transactions: [refundTx, ...activeUser.transactions],
+      };
+      updateActiveUser(() => nextUser);
+      syncGoogleUser(nextUser, [refundTx]);
+    }
+
+    pushToast(
+      isEn ? 'Quiz deleted.' : 'تم حذف الكويز.',
+      'neutral'
+    );
+    return null;
+  };
+
+  const handleToggleShareQuiz = async (
+    quiz: QuizRecord,
+    shareEnabled: boolean
+  ): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const isRemote = remoteQuizzes.some((q) => q.id === quiz.id);
+    if (isRemote && activeUser.authProvider === 'google') {
+      try {
+        await setQuizShareEnabledFirestore(quiz.id, shareEnabled);
+      } catch (err) {
+        console.error('Toggle quiz share error:', err);
+        pushToast(
+          isEn
+            ? 'Could not update share setting right now.'
+            : 'تعذر تحديث إعداد المشاركة حالياً.',
+          'negative'
+        );
+        return isEn ? 'Update failed' : 'تعذر التحديث';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        quizzes: (prev.quizzes ?? []).map((q) =>
+          q.id === quiz.id
+            ? { ...q, shareEnabled, updatedAt: new Date().toISOString() }
+            : q
+        ),
+      }));
+    }
+    pushToast(
+      shareEnabled
+        ? isEn
+          ? 'Share link enabled!'
+          : 'تم تفعيل رابط المشاركة!'
+        : isEn
+        ? 'Share link disabled.'
+        : 'تم تعطيل رابط المشاركة.',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleLookupQuizById = async (quizId: string): Promise<QuizRecord | null> => {
+    const local =
+      (storeRef.current.quizzes ?? []).find((q) => q.id === quizId) ??
+      remoteQuizzes.find((q) => q.id === quizId) ??
+      null;
+    if (local) return local;
+    if (activeUser?.authProvider === 'google' && auth.currentUser?.uid) {
+      return await fetchQuizByIdFirestore(quizId);
+    }
+    return null;
   };
 
   // Transfer Handler
@@ -4149,6 +4600,11 @@ export default function App() {
         activeUserId: null,
       };
     });
+    setUnlockedWalletIds((prev) => {
+      const next = { ...prev };
+      delete next[deletedId];
+      return next;
+    });
     setActiveTab('overview');
     pushToast(isEn ? 'Account permanently deleted' : 'تم حذف الحساب نهائياً', 'neutral');
   };
@@ -4188,6 +4644,7 @@ export default function App() {
     };
     updateActiveUser(() => nextUser);
     syncGoogleUser(nextUser);
+    setUnlockedWalletIds((prev) => ({ ...prev, [activeUser.id]: true }));
     playSoundEffect('notify', nextPrefs.soundEnabled);
     pushToast(
       isEn ? 'Profile setup saved successfully' : 'تم حفظ بيانات الحساب وتأمينه بنجاح',
@@ -4252,7 +4709,17 @@ export default function App() {
     );
   }
 
-  if (!activeUser.isAdmin && !activeUser.preferences?.profileSetupCompleted) {
+  const isGoogleAccount = !activeUser.isAdmin && activeUser.authProvider === 'google';
+  const hasGoogleSecurityPassword = Boolean(
+    activeUser.preferences?.securityPasswordSalt &&
+      activeUser.preferences?.securityPasswordHash
+  );
+
+  if (
+    !activeUser.isAdmin &&
+    (!activeUser.preferences?.profileSetupCompleted ||
+      (isGoogleAccount && !hasGoogleSecurityPassword))
+  ) {
     return (
       <>
         <ProfileSetupScreen
@@ -4273,6 +4740,7 @@ export default function App() {
           }
           onComplete={handleCompleteProfileSetup}
           onLogout={handleLogout}
+          onDeleteAccount={handleDeleteAccount}
         />
         <ToastStack toasts={toasts} />
       </>
@@ -4282,8 +4750,9 @@ export default function App() {
   const isPasscodeActive = Boolean(
     activeUser.preferences?.passcodeEnabled && activeUser.preferences?.passcodeHash
   );
+  const mustEnterGooglePassword = isGoogleAccount && hasGoogleSecurityPassword;
 
-  if (isPasscodeActive && !unlockedWalletIds[activeUser.id]) {
+  if ((mustEnterGooglePassword || isPasscodeActive) && !unlockedWalletIds[activeUser.id]) {
     const passkeyCredId = activeUser.preferences?.passkeyCredentialId;
     return (
       <>
@@ -4291,6 +4760,7 @@ export default function App() {
           user={activeUser}
           lang={currentLang}
           theme={currentTheme}
+          mode={mustEnterGooglePassword ? 'password' : 'pin'}
           onToggleLanguage={() =>
             setUiPrefs((prev) => ({
               ...prev,
@@ -4304,10 +4774,6 @@ export default function App() {
             }))
           }
           onUnlock={(candidate) => {
-            const passcodeOk = verifyWalletPasscode(
-              candidate,
-              activeUser.preferences?.passcodeHash
-            );
             const strongPwOk = Boolean(
               activeUser.preferences?.securityPasswordSalt &&
                 activeUser.preferences?.securityPasswordHash &&
@@ -4317,7 +4783,10 @@ export default function App() {
                   activeUser.preferences.securityPasswordHash
                 )
             );
-            if (passcodeOk || strongPwOk) {
+            const passcodeOk =
+              !mustEnterGooglePassword &&
+              verifyWalletPasscode(candidate, activeUser.preferences?.passcodeHash);
+            if (strongPwOk || passcodeOk) {
               playSoundEffect('notify', userPrefs.soundEnabled);
               setUnlockedWalletIds((prev) => ({ ...prev, [activeUser.id]: true }));
               pushToast(
@@ -4330,7 +4799,7 @@ export default function App() {
             return false;
           }}
           onUnlockWithPasskey={
-            passkeyCredId
+            !mustEnterGooglePassword && passkeyCredId
               ? async () => {
                   const ok = await verifyPasskeyCredential(passkeyCredId);
                   if (ok) {
@@ -4494,6 +4963,38 @@ export default function App() {
   const pendingFriendAlertsCount =
     incomingFriendRequests.length + incomingPendingFriendChallenges.length;
 
+  const isCurrentGoogleSiteOwner =
+    activeUser.authProvider === 'google' &&
+    (auth.currentUser?.email || activeUser.email || '').toLowerCase() ===
+      OFFICIAL_CONTACT_EMAIL.toLowerCase();
+
+  const mergedQuizzes: QuizRecord[] = (() => {
+    const map = new Map<string, QuizRecord>();
+    for (const q of store.quizzes ?? []) {
+      const visible =
+        isAdmin ||
+        isCurrentGoogleSiteOwner ||
+        q.fromUid === currentMemberUid ||
+        q.toUid === currentMemberUid ||
+        q.toUid === 'all';
+      if (visible) map.set(q.id, q);
+    }
+    for (const q of remoteQuizzes) {
+      map.set(q.id, q);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  })();
+
+  const pendingIncomingQuizzes = mergedQuizzes.filter((q) => {
+    if (q.fromUid === currentMemberUid) return false;
+    const alreadyDone = q.completedByUids.includes(currentMemberUid);
+    if (q.toUid === 'all') return !alreadyDone;
+    return q.toUid === currentMemberUid && q.status === 'pending' && !alreadyDone;
+  });
+  const pendingIncomingQuizCount = pendingIncomingQuizzes.length;
+
   // Merged Groups, Members & Group Tasks
   const mergedGroups: GroupRecord[] = (() => {
     const map = new Map<string, GroupRecord>();
@@ -4561,6 +5062,12 @@ export default function App() {
       subtitle: isEn
         ? 'Min 30m study = 25+ pts • Longer focus earns more • Min 20m break'
         : 'أقل مذاكرة 30 دقيقة (+25 بوينت) • كل ما تذاكر أكتر تكسب أكتر • بريك أقل مدة 20 دقيقة',
+    },
+    quizzes: {
+      title: isEn ? 'Quizzes' : 'كويزات',
+      subtitle: isEn
+        ? 'Create quizzes, challenge friends & earn U points'
+        : 'أنشئ كويز وأرسله للآخرين أو حل الكويزات واكسب نقاط U',
     },
     games: {
       title: isEn ? 'Games' : 'ألعاب',
@@ -4662,6 +5169,13 @@ export default function App() {
           label: isEn ? 'Pomodoro & Study' : 'بومودورو ومذاكرة',
           hint: isEn ? '30m+ focus = 25+ pts • 20m+ break' : 'مذاكرة 30د+ (+25 بوينت) وبريك 20د+',
           icon: Timer,
+        },
+        {
+          id: 'quizzes',
+          label: isEn ? 'Quizzes' : 'كويزات',
+          hint: isEn ? 'Create, send & solve for U' : 'أنشئ أو حل كويز واكسب U',
+          icon: ClipboardCheck,
+          badgeCount: pendingIncomingQuizCount,
         },
         {
           id: 'games',
@@ -4949,8 +5463,6 @@ export default function App() {
 
       {/* Main Dashboard Container */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
-        {activeTab === 'overview' && <AppDownloadNotice lang={currentLang} />}
-
         {/* Pending Incoming Friend Requests / Coin Challenges Notification Banner */}
         {pendingFriendAlertsCount > 0 && activeTab !== 'friends' && (
           <div className="bg-zinc-950 text-white dark:bg-white dark:text-black rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -4982,6 +5494,27 @@ export default function App() {
               className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-white text-black dark:bg-black dark:text-white text-xs font-bold hover:opacity-90 transition-opacity cursor-pointer shrink-0"
             >
               {isEn ? 'Review & Respond' : 'عرض والموافقة'}
+            </button>
+          </div>
+        )}
+
+        {/* Pending Incoming Quiz Notification Banner */}
+        {pendingIncomingQuizCount > 0 && activeTab !== 'quizzes' && (
+          <div className="bg-emerald-600 text-white rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs sm:text-sm min-w-0">
+              <ClipboardCheck className="w-4 h-4 shrink-0" />
+              <span className="font-bold">
+                {isEn
+                  ? `You have ${pendingIncomingQuizCount} quiz(zes) waiting — earn up to +${formatU(pendingIncomingQuizzes[0].reward)} U!`
+                  : `لديك ${pendingIncomingQuizCount} كويز جديد بانتظار الحل — اكسب حتى +${formatU(pendingIncomingQuizzes[0].reward)} U!`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigateToTab('quizzes')}
+              className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-white text-emerald-700 text-xs font-bold hover:opacity-90 transition-opacity cursor-pointer shrink-0"
+            >
+              {isEn ? 'Solve Now' : 'حل الآن'}
             </button>
           </div>
         )}
@@ -5231,6 +5764,7 @@ export default function App() {
             adminSecurity={adminSecurity}
             initialSubTab={adminPanelSubTab}
             lang={currentLang}
+            onOpenQuizzes={() => navigateToTab('quizzes')}
             onAdminSendCoins={handleAdminSendCoins}
             onCreateChallenge={handleCreateAdminChallenge}
             onToggleChallenge={handleToggleAdminChallenge}
@@ -5313,6 +5847,27 @@ export default function App() {
             totalMinutes={activeUser.preferences?.pomodoroTotalMinutes ?? 0}
             completedCount={activeUser.preferences?.pomodoroCompletedCount ?? 0}
             onCompleteFocus={handleCompletePomodoro}
+          />
+        )}
+
+        {/* Quizzes Section */}
+        {activeTab === 'quizzes' && (
+          <QuizModule
+            currentMemberUid={currentMemberUid}
+            currentUsername={activeUser.username}
+            userBalance={activeUser.balance}
+            isAdmin={isAdmin}
+            canBroadcast={isAdmin || isCurrentGoogleSiteOwner}
+            allMembers={allMemberProfiles}
+            quizzes={mergedQuizzes}
+            lang={currentLang}
+            externalQuizToOpen={externalQuizToOpen}
+            onClearExternalQuiz={() => setExternalQuizToOpen(null)}
+            onCreateQuiz={handleCreateQuiz}
+            onSubmitQuiz={handleSubmitQuiz}
+            onDeleteQuiz={handleDeleteQuiz}
+            onToggleShareQuiz={handleToggleShareQuiz}
+            onLookupQuizById={handleLookupQuizById}
           />
         )}
 

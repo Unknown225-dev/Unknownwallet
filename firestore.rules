@@ -1103,5 +1103,179 @@ service cloud.firestore {
       allow delete: if isValidId(noteId)
         && (isSiteOwner() || (isVerifiedUser() && existing().ownerUid == request.auth.uid));
     }
+
+    function isValidQuiz(data, quizId) {
+      return data.keys().hasAll([
+          'id',
+          'fromUid',
+          'fromName',
+          'fromUsername',
+          'isAdminQuiz',
+          'toUid',
+          'toUsername',
+          'toName',
+          'participantUids',
+          'title',
+          'description',
+          'questions',
+          'totalQuestions',
+          'reward',
+          'status',
+          'completedByUids',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'fromUid',
+          'fromName',
+          'fromUsername',
+          'isAdminQuiz',
+          'toUid',
+          'toUsername',
+          'toName',
+          'participantUids',
+          'title',
+          'description',
+          'questions',
+          'totalQuestions',
+          'reward',
+          'status',
+          'completedByUids',
+          'score',
+          'earnedPoints',
+          'shareEnabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.id == quizId
+        && data.fromUid is string
+        && isValidId(data.fromUid)
+        && data.fromName is string
+        && data.fromName.size() >= 1
+        && data.fromName.size() <= 100
+        && data.fromUsername is string
+        && data.fromUsername.size() >= 1
+        && data.fromUsername.size() <= 64
+        && data.fromUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.isAdminQuiz is bool
+        && data.toUid is string
+        && (data.toUid == 'all' || isValidId(data.toUid))
+        && data.toUsername is string
+        && data.toUsername.size() >= 1
+        && data.toUsername.size() <= 64
+        && data.toUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.toName is string
+        && data.toName.size() >= 1
+        && data.toName.size() <= 100
+        && data.participantUids is list
+        && data.participantUids.size() >= 1
+        && data.participantUids.size() <= 2
+        && data.fromUid in data.participantUids
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 100
+        && data.description is string
+        && data.description.size() <= 300
+        && data.questions is list
+        && data.questions.size() >= 1
+        && data.questions.size() <= 10
+        && data.totalQuestions is int
+        && data.totalQuestions == data.questions.size()
+        && data.reward is number
+        && data.reward >= 0.01
+        && data.reward <= 100000
+        && data.status is string
+        && data.status in ['pending', 'completed']
+        && data.completedByUids is list
+        && data.completedByUids.size() <= 500
+        && (!('score' in data) || (data.score is int && data.score >= 0 && data.score <= data.totalQuestions))
+        && (!('earnedPoints' in data) || (data.earnedPoints is number && data.earnedPoints >= 0 && data.earnedPoints <= data.reward))
+        && (!('shareEnabled' in data) || data.shareEnabled is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /quizzes/{quizId} {
+      allow get: if isValidId(quizId)
+        && (isSiteOwner()
+          || (isVerifiedUser()
+            && (request.auth.uid in resource.data.participantUids
+              || resource.data.toUid == 'all'
+              || resource.data.shareEnabled == true)));
+      allow list: if isSiteOwner()
+        || (isVerifiedUser()
+          && (request.auth.uid in resource.data.participantUids
+            || resource.data.toUid == 'all'));
+      allow create: if isValidId(quizId)
+        && isVerifiedUser()
+        && isValidQuiz(incoming(), quizId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().completedByUids.size() == 0
+        && !('score' in incoming())
+        && !('earnedPoints' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!incoming().isAdminQuiz || isSiteOwner())
+        && ((incoming().toUid == 'all'
+            && isSiteOwner()
+            && incoming().participantUids.size() == 1
+            && incoming().participantUids[0] == request.auth.uid)
+          || (incoming().toUid != 'all'
+            && incoming().toUid != request.auth.uid
+            && incoming().participantUids.size() == 2
+            && incoming().fromUid in incoming().participantUids
+            && incoming().toUid in incoming().participantUids));
+      allow update: if isValidId(quizId)
+        && isVerifiedUser()
+        && isValidQuiz(incoming(), quizId)
+        && incoming().id == existing().id
+        && incoming().fromUid == existing().fromUid
+        && incoming().fromName == existing().fromName
+        && incoming().fromUsername == existing().fromUsername
+        && incoming().isAdminQuiz == existing().isAdminQuiz
+        && incoming().toUid == existing().toUid
+        && incoming().toUsername == existing().toUsername
+        && incoming().toName == existing().toName
+        && incoming().participantUids == existing().participantUids
+        && incoming().title == existing().title
+        && incoming().description == existing().description
+        && incoming().questions == existing().questions
+        && incoming().totalQuestions == existing().totalQuestions
+        && incoming().reward == existing().reward
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && ((existing().toUid != 'all'
+            && existing().toUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'completed'
+            && incoming().completedByUids.size() == 1
+            && request.auth.uid in incoming().completedByUids
+            && ('score' in incoming())
+            && ('earnedPoints' in incoming())
+            && incoming().earnedPoints <= existing().reward
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'score', 'earnedPoints', 'completedByUids', 'updatedAt']))
+          || (existing().toUid == 'all'
+            && existing().fromUid != request.auth.uid
+            && !(request.auth.uid in existing().completedByUids)
+            && incoming().status == existing().status
+            && incoming().completedByUids.size() == existing().completedByUids.size() + 1
+            && incoming().completedByUids.hasAll(existing().completedByUids)
+            && request.auth.uid in incoming().completedByUids
+            && incoming().diff(existing()).affectedKeys().hasOnly(['completedByUids', 'updatedAt']))
+          || ((existing().fromUid == request.auth.uid || isSiteOwner())
+            && ('shareEnabled' in incoming())
+            && incoming().status == existing().status
+            && incoming().completedByUids == existing().completedByUids
+            && incoming().diff(existing()).affectedKeys().hasOnly(['shareEnabled', 'updatedAt'])));
+      allow delete: if isValidId(quizId)
+        && (isSiteOwner()
+          || (isVerifiedUser()
+            && existing().fromUid == request.auth.uid
+            && existing().status == 'pending'));
+    }
   }
 }

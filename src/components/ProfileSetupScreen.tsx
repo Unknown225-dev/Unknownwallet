@@ -13,6 +13,7 @@ import {
   Moon,
   ShieldCheck,
   Sun,
+  Trash2,
   Upload,
   User,
 } from 'lucide-react';
@@ -52,6 +53,7 @@ interface ProfileSetupScreenProps {
   theme: AppTheme;
   onComplete: (payload: ProfileSetupCompletionPayload) => void;
   onLogout: () => void;
+  onDeleteAccount: () => void;
   onToggleLanguage: () => void;
   onToggleTheme: () => void;
 }
@@ -62,6 +64,7 @@ export function ProfileSetupScreen({
   theme,
   onComplete,
   onLogout,
+  onDeleteAccount,
   onToggleLanguage,
   onToggleTheme,
 }: ProfileSetupScreenProps) {
@@ -99,6 +102,7 @@ export function ProfileSetupScreen({
   const [showWalletPin, setShowWalletPin] = useState(false);
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const nameCheck = validateTwoPartName(firstName, lastName);
   const pwStrength = evaluatePasswordStrength(strongPassword);
@@ -790,15 +794,59 @@ export function ProfileSetupScreen({
             </button>
           </form>
 
-          <div className="pt-2 border-t border-zinc-200 dark:border-[#202020] flex items-center justify-center">
-            <button
-              type="button"
-              onClick={onLogout}
-              className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>{isEn ? 'Sign Out / Switch Account' : 'تسجيل الخروج / تبديل الحساب'}</span>
-            </button>
+          <div className="pt-3 border-t border-zinc-200 dark:border-[#202020] space-y-3">
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={onLogout}
+                className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Sign Out / Switch Account' : 'تسجيل الخروج / تبديل الحساب'}</span>
+              </button>
+
+              {!confirmDelete && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold text-red-600 dark:text-red-400 hover:bg-red-500/10 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{isEn ? 'Delete Account Permanently' : 'حذف الحساب نهائياً'}</span>
+                </button>
+              )}
+            </div>
+
+            {confirmDelete && (
+              <div
+                role="alertdialog"
+                aria-label={isEn ? 'Confirm account deletion' : 'تأكيد حذف الحساب'}
+                className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 space-y-3 text-center"
+              >
+                <p className="text-xs sm:text-sm font-bold text-red-700 dark:text-red-300 leading-relaxed">
+                  {isEn
+                    ? `Are you sure you want to permanently delete @${user.username}? All account data will be erased and cannot be undone.`
+                    : `هل أنت متأكد من حذف الحساب @${user.username} نهائياً؟ سيتم مسح جميع البيانات ولا يمكن التراجع عن ذلك.`}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onDeleteAccount}
+                    className="min-h-[42px] px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{isEn ? 'Yes, Delete Permanently' : 'تأكيد الحذف النهائي'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="min-h-[42px] px-4 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#2c2c2c] text-zinc-800 dark:text-zinc-200 text-xs font-bold hover:border-zinc-950 dark:hover:border-white transition-colors cursor-pointer"
+                  >
+                    {isEn ? 'Cancel' : 'إلغاء'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </main>

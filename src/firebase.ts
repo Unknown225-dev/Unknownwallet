@@ -58,6 +58,9 @@ import {
   GroupTaskRecord,
   MemberProfile,
   PollVoteRecord,
+  QuizQuestion,
+  QuizQuestionType,
+  QuizRecord,
   TransactionRecord,
   UserAccount,
 } from './types';
@@ -1709,6 +1712,360 @@ export async function deleteFeedbackNoteFirestore(noteId: string): Promise<void>
     await deleteDoc(doc(db, 'feedback_notes', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+function mapQuizDoc(id: string, row: Record<string, unknown>): QuizRecord {
+  const rawQuestions = Array.isArray(row.questions) ? row.questions : [];
+  const questions: QuizQuestion[] = rawQuestions
+    .slice(0, 10)
+    .map((q, idx): QuizQuestion | null => {
+      const obj = (q && typeof q === 'object' ? q : {}) as Record<string, unknown>;
+      const rawType = String(obj.type || 'mcq');
+      const qType: QuizQuestionType =
+        rawType === 'essay' || rawType === 'fill_blank' ? rawType : 'mcq';
+      const prompt = String(obj.prompt || '').trim().slice(0, 240);
+      if (!prompt) return null;
+
+      if (qType === 'mcq') {
+        const rawOpts = Array.isArray(obj.options) ? obj.options : [];
+        const options = rawOpts
+          .map((opt) => String(opt ?? '').trim().slice(0, 140))
+          .filter((opt) => opt.length > 0)
+          .slice(0, 4);
+        if (options.length < 2) return null;
+        const safeCorrect =
+          typeof obj.correctIndex === 'number' &&
+          Number.isInteger(obj.correctIndex) &&
+          obj.correctIndex >= 0 &&
+          obj.correctIndex < options.length
+            ? obj.correctIndex
+            : 0;
+        const allowMultiple = Boolean(obj.allowMultiple);
+        const correctIndices = allowMultiple
+          ? Array.from(
+              new Set(
+                (Array.isArray(obj.correctIndices) ? obj.correctIndices : [safeCorrect])
+                  .filter(
+                    (i): i is number =>
+                      typeof i === 'number' &&
+                      Number.isInteger(i) &&
+                      i >= 0 &&
+                      i < options.length
+                  )
+              )
+            ).sort((a, b) => a - b)
+          : undefined;
+        return {
+          id: String(obj.id || `q-${idx + 1}`).slice(0, 48),
+          type: 'mcq',
+          prompt,
+          options,
+          correctIndex:
+            allowMultiple && correctIndices && correctIndices.length > 0
+              ? correctIndices[0]
+              : safeCorrect,
+          ...(allowMultiple ? { allowMultiple: true, correctIndices } : {}),
+        };
+      }
+
+      const expectedAnswer =
+        typeof obj.expectedAnswer === 'string' && obj.expectedAnswer.trim()
+          ? obj.expectedAnswer.trim().slice(0, 300)
+          : undefined;
+      const acceptedKeywords = Array.isArray(obj.acceptedKeywords)
+        ? obj.acceptedKeywords
+            .map((k) => String(k ?? '').trim().slice(0, 60))
+            .filter(Boolean)
+            .slice(0, 12)
+        : undefined;
+
+      return {
+        id: String(obj.id || `q-${idx + 1}`).slice(0, 48),
+        type: qType,
+        prompt,
+        options: [],
+        correctIndex: 0,
+        ...(expectedAnswer ? { expectedAnswer } : {}),
+        ...(acceptedKeywords && acceptedKeywords.length > 0 ? { acceptedKeywords } : {}),
+      };
+    })
+    .filter((q): q is QuizQuestion => Boolean(q));
+
+  const completedByUids = Array.isArray(row.completedByUids)
+    ? row.completedByUids.map((u) => String(u)).filter(Boolean)
+    : [];
+  const participantUids = Array.isArray(row.participantUids)
+    ? row.participantUids.map((u) => String(u)).filter(Boolean)
+    : [];
+
+  return {
+    id: String(row.id || id),
+    fromUid: String(row.fromUid || ''),
+    fromName: String(row.fromName || 'Member'),
+    fromUsername: String(row.fromUsername || 'member'),
+    isAdminQuiz: Boolean(row.isAdminQuiz),
+    toUid: String(row.toUid || ''),
+    toUsername: String(row.toUsername || 'member'),
+    toName: String(row.toName || 'Member'),
+    participantUids,
+    title: String(row.title || ''),
+    description: String(row.description || ''),
+    questions,
+    totalQuestions:
+      typeof row.totalQuestions === 'number' ? row.totalQuestions : questions.length,
+    reward: typeof row.reward === 'number' ? roundU(row.reward) : 0,
+    status: row.status === 'completed' ? 'completed' : 'pending',
+    completedByUids,
+    score: typeof row.score === 'number' ? row.score : undefined,
+    earnedPoints:
+      typeof row.earnedPoints === 'number' ? roundU(row.earnedPoints) : undefined,
+    shareEnabled:
+      typeof row.shareEnabled === 'boolean'
+        ? row.shareEnabled
+        : String(row.toUid || '') === 'all',
+    createdAt: tsToIso(row.createdAt),
+    updatedAt: tsToIso(row.updatedAt),
+  };
+}
+
+export function subscribeQuizzesForUser(
+  uid: string,
+  isSiteOwner: boolean,
+  onUpdate: (quizzes: QuizRecord[]) => void
+): Unsubscribe {
+  const safeUid = sanitizeSafeId(uid);
+  const bySource = new Map<string, Map<string, QuizRecord>>();
+
+  const emitMerged = () => {
+    const merged = new Map<string, QuizRecord>();
+    for (const bucket of bySource.values()) {
+      for (const [id, q] of bucket.entries()) {
+        merged.set(id, q);
+      }
+    }
+    const list = Array.from(merged.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    onUpdate(list);
+  };
+
+  if (isSiteOwner) {
+    const q = query(collection(db, 'quizzes'), orderBy('createdAt', 'desc'), limit(60));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const map = new Map<string, QuizRecord>();
+        for (const d of snap.docs) {
+          map.set(d.id, mapQuizDoc(d.id, d.data()));
+        }
+        bySource.set('all_admin', map);
+        emitMerged();
+      },
+      (error) => {
+        console.warn('Admin quizzes subscription warning:', error);
+      }
+    );
+  }
+
+  const qMine = query(
+    collection(db, 'quizzes'),
+    where('participantUids', 'array-contains', safeUid),
+    limit(50)
+  );
+  const qBroadcast = query(
+    collection(db, 'quizzes'),
+    where('toUid', '==', 'all'),
+    limit(30)
+  );
+
+  const unsubMine = onSnapshot(
+    qMine,
+    (snap) => {
+      const map = new Map<string, QuizRecord>();
+      for (const d of snap.docs) {
+        map.set(d.id, mapQuizDoc(d.id, d.data()));
+      }
+      bySource.set('mine', map);
+      emitMerged();
+    },
+    (error) => {
+      console.warn('My quizzes subscription warning:', error);
+    }
+  );
+
+  const unsubBroadcast = onSnapshot(
+    qBroadcast,
+    (snap) => {
+      const map = new Map<string, QuizRecord>();
+      for (const d of snap.docs) {
+        map.set(d.id, mapQuizDoc(d.id, d.data()));
+      }
+      bySource.set('broadcast', map);
+      emitMerged();
+    },
+    (error) => {
+      console.warn('Broadcast quizzes subscription warning:', error);
+    }
+  );
+
+  return () => {
+    unsubMine();
+    unsubBroadcast();
+  };
+}
+
+export async function createQuizFirestore(quiz: QuizRecord): Promise<void> {
+  const safeId = sanitizeSafeId(quiz.id);
+  const safeFromUid = sanitizeSafeId(quiz.fromUid);
+  const isBroadcast = quiz.toUid === 'all';
+  const safeToUid = isBroadcast ? 'all' : sanitizeSafeId(quiz.toUid);
+  const path = `quizzes/${safeId}`;
+
+  const cleanQuestions = quiz.questions.slice(0, 10).map((q, idx) => {
+    const qType: QuizQuestionType =
+      q.type === 'essay' || q.type === 'fill_blank' ? q.type : 'mcq';
+    if (qType === 'mcq') {
+      const opts = q.options.slice(0, 4).map((opt) => opt.trim().slice(0, 140));
+      const base: Record<string, unknown> = {
+        id: sanitizeSafeId(q.id || `q-${idx + 1}`),
+        type: 'mcq',
+        prompt: q.prompt.trim().slice(0, 240),
+        options: opts,
+        correctIndex: q.correctIndex,
+      };
+      if (q.allowMultiple && Array.isArray(q.correctIndices) && q.correctIndices.length > 0) {
+        base.allowMultiple = true;
+        base.correctIndices = Array.from(
+          new Set(q.correctIndices.filter((i) => i >= 0 && i < opts.length))
+        ).sort((a, b) => a - b);
+      }
+      return base;
+    }
+    const base: Record<string, unknown> = {
+      id: sanitizeSafeId(q.id || `q-${idx + 1}`),
+      type: qType,
+      prompt: q.prompt.trim().slice(0, 240),
+      options: [],
+      correctIndex: 0,
+    };
+    if (q.expectedAnswer && q.expectedAnswer.trim()) {
+      base.expectedAnswer = q.expectedAnswer.trim().slice(0, 300);
+    }
+    if (Array.isArray(q.acceptedKeywords) && q.acceptedKeywords.length > 0) {
+      base.acceptedKeywords = q.acceptedKeywords
+        .map((k) => k.trim().slice(0, 60))
+        .filter(Boolean)
+        .slice(0, 12);
+    }
+    return base;
+  });
+
+  const payload = {
+    id: safeId,
+    fromUid: safeFromUid,
+    fromName: quiz.fromName.trim().slice(0, 100) || 'Member',
+    fromUsername: sanitizeSafeUsername(quiz.fromUsername),
+    isAdminQuiz: Boolean(quiz.isAdminQuiz),
+    toUid: safeToUid,
+    toUsername: isBroadcast ? 'all' : sanitizeSafeUsername(quiz.toUsername),
+    toName: quiz.toName.trim().slice(0, 100) || (isBroadcast ? 'All Users' : 'Member'),
+    participantUids: isBroadcast ? [safeFromUid] : [safeFromUid, safeToUid],
+    title: quiz.title.trim().slice(0, 100),
+    description: quiz.description.trim().slice(0, 300),
+    questions: cleanQuestions,
+    totalQuestions: cleanQuestions.length,
+    reward: Math.max(0.01, Math.min(100000, roundU(quiz.reward))),
+    status: 'pending',
+    completedByUids: [],
+    shareEnabled: Boolean(quiz.shareEnabled ?? isBroadcast),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'quizzes', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function submitTargetedQuizFirestore(
+  quizId: string,
+  uid: string,
+  score: number,
+  earnedPoints: number
+): Promise<void> {
+  const safeId = sanitizeSafeId(quizId);
+  const safeUid = sanitizeSafeId(uid);
+  const path = `quizzes/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'quizzes', safeId), {
+      status: 'completed',
+      completedByUids: [safeUid],
+      score: Math.max(0, Math.round(score)),
+      earnedPoints: Math.max(0, roundU(earnedPoints)),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function claimBroadcastQuizFirestore(
+  quizId: string,
+  existingCompletedByUids: string[],
+  uid: string
+): Promise<void> {
+  const safeId = sanitizeSafeId(quizId);
+  const safeUid = sanitizeSafeId(uid);
+  if (existingCompletedByUids.includes(safeUid)) return;
+  const path = `quizzes/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'quizzes', safeId), {
+      completedByUids: [...existingCompletedByUids, safeUid].slice(0, 500),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteQuizFirestore(quizId: string): Promise<void> {
+  const safeId = sanitizeSafeId(quizId);
+  const path = `quizzes/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'quizzes', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function setQuizShareEnabledFirestore(
+  quizId: string,
+  shareEnabled: boolean
+): Promise<void> {
+  const safeId = sanitizeSafeId(quizId);
+  const path = `quizzes/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'quizzes', safeId), {
+      shareEnabled: Boolean(shareEnabled),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchQuizByIdFirestore(quizId: string): Promise<QuizRecord | null> {
+  const safeId = sanitizeSafeId(quizId);
+  try {
+    const snap = await getDoc(doc(db, 'quizzes', safeId));
+    if (!snap.exists()) return null;
+    return mapQuizDoc(snap.id, snap.data());
+  } catch (error) {
+    console.warn('Fetch quiz by ID warning:', error);
+    return null;
   }
 }
 

@@ -9,6 +9,7 @@ interface PasscodeLockScreenProps {
   user: UserAccount;
   lang: AppLanguage;
   theme: AppTheme;
+  mode?: 'pin' | 'password';
   onUnlock: (passcode: string) => boolean;
   onUnlockWithPasskey?: () => Promise<boolean>;
   onLogout: () => void;
@@ -22,6 +23,7 @@ export function PasscodeLockScreen({
   user,
   lang,
   theme,
+  mode = 'pin',
   onUnlock,
   onUnlockWithPasskey,
   onLogout,
@@ -29,6 +31,7 @@ export function PasscodeLockScreen({
   onToggleTheme,
 }: PasscodeLockScreenProps) {
   const isEn = lang === 'en';
+  const isPasswordMode = mode === 'password';
   const cosmetics = normalizeCosmetics(user.cosmetics);
 
   const [passcode, setPasscode] = useState('');
@@ -55,15 +58,27 @@ export function PasscodeLockScreen({
   };
 
   const attemptUnlock = (candidate: string) => {
-    const clean = candidate.trim();
-    if (!clean) {
-      setError(isEn ? 'Please enter your passcode.' : 'يرجى إدخال رمز الحماية أولاً.');
+    const clean = isPasswordMode ? candidate : candidate.trim();
+    if (!clean.trim()) {
+      setError(
+        isPasswordMode
+          ? isEn
+            ? 'Please enter your account password.'
+            : 'يرجى إدخال كلمة المرور الخاصة بحسابك.'
+          : isEn
+          ? 'Please enter your passcode.'
+          : 'يرجى إدخال رمز الحماية أولاً.'
+      );
       return;
     }
     const ok = onUnlock(clean);
     if (!ok) {
       setError(
-        isEn
+        isPasswordMode
+          ? isEn
+            ? 'Incorrect password. Please try again.'
+            : 'كلمة المرور غير صحيحة. حاول مرة أخرى.'
+          : isEn
           ? 'Incorrect passcode. Please try again.'
           : 'الرمز غير صحيح. حاول مرة أخرى.'
       );
@@ -153,29 +168,41 @@ export function PasscodeLockScreen({
 
             <div className="space-y-1 pt-1">
               <h1 className="text-lg sm:text-xl font-extrabold text-zinc-950 dark:text-white">
-                {isEn ? 'Wallet Passkey (4-Digit PIN)' : 'كلمة سر المحفظة (Passkey)'}
+                {isPasswordMode
+                  ? isEn
+                    ? 'Enter Your Password'
+                    : 'أعد إدخال كلمة المرور'
+                  : isEn
+                  ? 'Wallet Passkey (4-Digit PIN)'
+                  : 'كلمة سر المحفظة (Passkey)'}
               </h1>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                {isEn
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                {isPasswordMode
+                  ? isEn
+                    ? 'For Google account security, you must enter the strong password you created to enter your wallet.'
+                    : 'لحماية حساب جوجل، يلزم إدخال كلمة المرور القوية التي أنشأتها للدخول إلى محفظتك.'
+                  : isEn
                   ? 'Enter your 4-digit PIN to unlock your wallet'
                   : 'أدخل كلمة سر المحفظة المكونة من 4 أرقام للدخول بأمان'}
               </p>
             </div>
           </div>
 
-          {/* 4-Digit Visual Indicator */}
-          <div className="flex items-center justify-center gap-3" aria-hidden="true">
-            {[0, 1, 2, 3].map((idx) => (
-              <span
-                key={idx}
-                className={`w-3.5 h-3.5 rounded-full border transition-all ${
-                  passcode.length > idx
-                    ? 'bg-zinc-950 border-zinc-950 dark:bg-white dark:border-white scale-110'
-                    : 'bg-transparent border-zinc-300 dark:border-[#3a3a3a]'
-                }`}
-              />
-            ))}
-          </div>
+          {/* 4-Digit Visual Indicator (PIN mode only) */}
+          {!isPasswordMode && (
+            <div className="flex items-center justify-center gap-3" aria-hidden="true">
+              {[0, 1, 2, 3].map((idx) => (
+                <span
+                  key={idx}
+                  className={`w-3.5 h-3.5 rounded-full border transition-all ${
+                    passcode.length > idx
+                      ? 'bg-zinc-950 border-zinc-950 dark:bg-white dark:border-white scale-110'
+                      : 'bg-transparent border-zinc-300 dark:border-[#3a3a3a]'
+                  }`}
+                />
+              ))}
+            </div>
+          )}
 
           {/* Input & Keypad Form */}
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -185,15 +212,27 @@ export function PasscodeLockScreen({
                 dir="ltr"
                 autoFocus
                 autoComplete="current-password"
-                maxLength={16}
+                maxLength={128}
                 value={passcode}
                 onChange={(e) => {
                   setError(null);
                   setPasscode(e.target.value);
                 }}
-                placeholder="••••"
-                aria-label={isEn ? 'Passcode' : 'رمز الحماية'}
-                className="w-full min-h-[50px] ps-4 pe-12 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2c2c2c] focus:outline-none focus:border-zinc-950 dark:focus:border-white text-center text-lg font-mono-num font-bold tracking-[0.3em] text-zinc-950 dark:text-white transition-colors"
+                placeholder={isPasswordMode ? '••••••••' : '••••'}
+                aria-label={
+                  isPasswordMode
+                    ? isEn
+                      ? 'Account password'
+                      : 'كلمة المرور'
+                    : isEn
+                    ? 'Passcode'
+                    : 'رمز الحماية'
+                }
+                className={`w-full min-h-[50px] ps-4 pe-12 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2c2c2c] focus:outline-none focus:border-zinc-950 dark:focus:border-white text-zinc-950 dark:text-white transition-colors ${
+                  isPasswordMode
+                    ? 'text-left text-sm font-mono-num'
+                    : 'text-center text-lg font-mono-num font-bold tracking-[0.3em]'
+                }`}
               />
               <button
                 type="button"
@@ -201,10 +240,10 @@ export function PasscodeLockScreen({
                 aria-label={
                   showPasscode
                     ? isEn
-                      ? 'Hide passcode'
+                      ? 'Hide password'
                       : 'إخفاء الرمز'
                     : isEn
-                    ? 'Show passcode'
+                    ? 'Show password'
                     : 'إظهار الرمز'
                 }
                 className="absolute inset-y-0 end-2 my-auto h-9 w-9 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
@@ -226,41 +265,43 @@ export function PasscodeLockScreen({
               </p>
             )}
 
-            {/* Tactile Numeric Keypad */}
-            <div dir="ltr" className="grid grid-cols-3 gap-2">
-              {KEYPAD_DIGITS.map((digit) => (
+            {/* Tactile Numeric Keypad (PIN mode only) */}
+            {!isPasswordMode && (
+              <div dir="ltr" className="grid grid-cols-3 gap-2">
+                {KEYPAD_DIGITS.map((digit) => (
+                  <button
+                    key={digit}
+                    type="button"
+                    onClick={() => handleAppendDigit(digit)}
+                    className="min-h-[48px] rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626] hover:border-zinc-950 dark:hover:border-white/60 active:scale-[0.98] text-base font-mono-num font-bold text-zinc-950 dark:text-white transition-all cursor-pointer"
+                  >
+                    {digit}
+                  </button>
+                ))}
                 <button
-                  key={digit}
                   type="button"
-                  onClick={() => handleAppendDigit(digit)}
+                  onClick={handleClear}
+                  className="min-h-[48px] rounded-xl bg-zinc-100 dark:bg-[#181818] border border-zinc-200 dark:border-[#262626] hover:border-zinc-950 dark:hover:border-white/60 text-xs font-bold text-zinc-600 dark:text-zinc-300 transition-colors cursor-pointer"
+                >
+                  {isEn ? 'Clear' : 'مسح'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAppendDigit('0')}
                   className="min-h-[48px] rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626] hover:border-zinc-950 dark:hover:border-white/60 active:scale-[0.98] text-base font-mono-num font-bold text-zinc-950 dark:text-white transition-all cursor-pointer"
                 >
-                  {digit}
+                  0
                 </button>
-              ))}
-              <button
-                type="button"
-                onClick={handleClear}
-                className="min-h-[48px] rounded-xl bg-zinc-100 dark:bg-[#181818] border border-zinc-200 dark:border-[#262626] hover:border-zinc-950 dark:hover:border-white/60 text-xs font-bold text-zinc-600 dark:text-zinc-300 transition-colors cursor-pointer"
-              >
-                {isEn ? 'Clear' : 'مسح'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAppendDigit('0')}
-                className="min-h-[48px] rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626] hover:border-zinc-950 dark:hover:border-white/60 active:scale-[0.98] text-base font-mono-num font-bold text-zinc-950 dark:text-white transition-all cursor-pointer"
-              >
-                0
-              </button>
-              <button
-                type="button"
-                onClick={handleBackspace}
-                aria-label={isEn ? 'Backspace' : 'حذف رقم'}
-                className="min-h-[48px] rounded-xl bg-zinc-100 dark:bg-[#181818] border border-zinc-200 dark:border-[#262626] hover:border-zinc-950 dark:hover:border-white/60 flex items-center justify-center text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
-              >
-                <Delete className="w-4 h-4" />
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={handleBackspace}
+                  aria-label={isEn ? 'Backspace' : 'حذف رقم'}
+                  className="min-h-[48px] rounded-xl bg-zinc-100 dark:bg-[#181818] border border-zinc-200 dark:border-[#262626] hover:border-zinc-950 dark:hover:border-white/60 flex items-center justify-center text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
+                >
+                  <Delete className="w-4 h-4" />
+                </button>
+              </div>
+            )}
 
             <button
               type="submit"
