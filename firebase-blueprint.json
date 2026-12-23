@@ -871,6 +871,40 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Article": {
+      "title": "Article",
+      "description": "User-written knowledge or study summary article with word-count U reward and public/private visibility.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorAvatar": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["science", "programming", "math", "physics", "history", "religion", "self_dev", "other"] },
+        "content": { "type": "string" },
+        "wordCount": { "type": "integer" },
+        "reward": { "type": "number" },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "authorUid",
+        "authorName",
+        "authorUsername",
+        "title",
+        "category",
+        "content",
+        "wordCount",
+        "reward",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -929,6 +963,10 @@
     "/quizzes/{quizId}": {
       "schema": { "$ref": "#/entities/Quiz" },
       "description": "Targeted user-to-user quizzes and admin-broadcast quizzes with proportional U point rewards"
+    },
+    "/articles/{articleId}": {
+      "schema": { "$ref": "#/entities/Article" },
+      "description": "Knowledge and study articles readable publicly or privately by the author"
     }
   }
 }

@@ -769,6 +769,7 @@ export function loadStore(): WalletStore {
       groupTasks: Array.isArray(parsed.groupTasks) ? parsed.groupTasks : [],
       feedbackNotes: Array.isArray(parsed.feedbackNotes) ? parsed.feedbackNotes : [],
       quizzes: Array.isArray(parsed.quizzes) ? parsed.quizzes : [],
+      articles: Array.isArray(parsed.articles) ? parsed.articles : [],
     };
   } catch {
     return {
@@ -786,6 +787,7 @@ export function loadStore(): WalletStore {
       groupTasks: [],
       feedbackNotes: [],
       quizzes: [],
+      articles: [],
     };
   }
 }
@@ -823,6 +825,7 @@ export function saveStore(store: WalletStore): void {
         groupTasks: store.groupTasks ?? [],
         feedbackNotes: (store.feedbackNotes ?? []).slice(0, 100),
         quizzes: (store.quizzes ?? []).slice(0, 100),
+        articles: (store.articles ?? []).slice(0, 100),
       })
     );
   } catch {

@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Award,
   BookOpen,
+  Briefcase,
   CheckCircle2,
   Clock,
   Coffee,
   Flame,
+  FolderKanban,
   Pause,
   Play,
   RotateCcw,
@@ -24,8 +26,16 @@ export const MAX_BREAK_MINUTES = 90;
 const FOCUS_PRESETS = [30, 45, 60, 90, 120, 180];
 const BREAK_PRESETS = [20, 25, 30, 45];
 
-const SUBJECT_SUGGESTIONS_AR = ['مذاكرة عامة', 'رياضيات', 'برمجة', 'لغة إنجليزية', 'قراءة', 'حفظ'];
-const SUBJECT_SUGGESTIONS_EN = ['General Study', 'Math', 'Coding', 'English', 'Reading', 'Memorization'];
+const SUBJECT_SUGGESTIONS_AR: Record<'work' | 'study' | 'project', string[]> = {
+  work: ['شغل عميق', 'برمجة', 'تصميم', 'كتابة محتوى', 'مهام يومية', 'إدارة وتخطيط'],
+  study: ['مذاكرة عامة', 'رياضيات', 'قراءة', 'لغة إنجليزية', 'مراجعة', 'بحث علمي'],
+  project: ['مشروع خاص', 'بناء موقع', 'تجهيز عرض', 'تطوير منتج', 'مونتاج', 'تحليل بيانات'],
+};
+const SUBJECT_SUGGESTIONS_EN: Record<'work' | 'study' | 'project', string[]> = {
+  work: ['Deep Work', 'Coding', 'Design', 'Writing', 'Daily Tasks', 'Planning'],
+  study: ['General Study', 'Math', 'Reading', 'English', 'Review', 'Research'],
+  project: ['Side Project', 'Web Build', 'Presentation', 'Product Work', 'Editing', 'Analysis'],
+};
 
 /**
  * Computes strictly increasing study points reward:
@@ -42,9 +52,11 @@ export function calculatePomodoroReward(minutes: number): number {
 }
 
 type TimerMode = 'focus' | 'break';
+type FocusKind = 'work' | 'study' | 'project';
 
 interface PersistedTimerState {
   mode: TimerMode;
+  focusKind?: FocusKind;
   focusMinutes: number;
   breakMinutes: number;
   subject: string;
@@ -86,6 +98,10 @@ function loadTimerState(userId: string): PersistedTimerState | null {
     const totalMs = (parsed.mode === 'focus' ? focusMinutes : breakMinutes) * 60 * 1000;
     return {
       mode: parsed.mode,
+      focusKind:
+        parsed.focusKind === 'work' || parsed.focusKind === 'project' || parsed.focusKind === 'study'
+          ? parsed.focusKind
+          : 'work',
       focusMinutes,
       breakMinutes,
       subject: typeof parsed.subject === 'string' ? parsed.subject.slice(0, 60) : '',
@@ -138,9 +154,21 @@ export function PomodoroModule({
   onCompleteFocus,
 }: PomodoroModuleProps) {
   const isEn = lang === 'en';
-  const defaultSubject = isEn ? 'General Study' : 'مذاكرة عامة';
-
   const initial = loadTimerState(userId);
+  const [focusKind, setFocusKind] = useState<FocusKind>(initial?.focusKind ?? 'work');
+  const defaultSubject =
+    focusKind === 'work'
+      ? isEn
+        ? 'Deep Work'
+        : 'شغل عميق'
+      : focusKind === 'project'
+      ? isEn
+        ? 'Side Project'
+        : 'مشروع خاص'
+      : isEn
+      ? 'General Study'
+      : 'مذاكرة عامة';
+
   const [mode, setMode] = useState<TimerMode>(initial?.mode ?? 'focus');
   const [focusMinutes, setFocusMinutes] = useState<number>(
     initial?.focusMinutes ?? MIN_FOCUS_MINUTES
@@ -177,6 +205,7 @@ export function PomodoroModule({
     if (typeof window === 'undefined') return;
     const payload: PersistedTimerState = {
       mode,
+      focusKind,
       focusMinutes,
       breakMinutes,
       subject,
@@ -190,7 +219,7 @@ export function PomodoroModule({
     } catch {
       // Ignore quota errors
     }
-  }, [userId, mode, focusMinutes, breakMinutes, subject, status, endTimeMs, remainingMs, autoStartBreak]);
+  }, [userId, mode, focusKind, focusMinutes, breakMinutes, subject, status, endTimeMs, remainingMs, autoStartBreak]);
 
   // Wall-clock tick handler
   useEffect(() => {
@@ -209,7 +238,7 @@ export function PomodoroModule({
           setJustCompletedMessage(
             isEn
               ? `Focus session done! Earned +${earned} U. Time for a ${breakMinutes}-minute short break.`
-              : `أحسنت! أنهيت ${formatDurationLabel(focusMinutes, false)} مذاكرة وكسبت +${earned} بوينت. حان وقت البريك (${breakMinutes} دقيقة).`
+              : `أحسنت! أنهيت ${formatDurationLabel(focusMinutes, false)} تركيز وكسبت +${earned} بوينت. حان وقت البريك (${breakMinutes} دقيقة).`
           );
           // Switch to break mode
           const nextBreakMs = breakMinutes * 60 * 1000;
@@ -227,8 +256,8 @@ export function PomodoroModule({
           playSoundEffect('notify', soundEnabled);
           setJustCompletedMessage(
             isEn
-              ? 'Short break finished! Ready for your next study session.'
-              : 'انتهى البريك! جاهز لجلسة مذاكرة جديدة؟'
+              ? 'Short break finished! Ready for your next work or study session.'
+              : 'انتهى البريك! جاهز لجلسة عمل أو مذاكرة جديدة؟'
           );
           const nextFocusMs = focusMinutes * 60 * 1000;
           setMode('focus');
@@ -317,7 +346,19 @@ export function PomodoroModule({
   const ringRadius = 104;
   const circumference = 2 * Math.PI * ringRadius;
   const strokeDashoffset = circumference * (1 - progress);
-  const suggestions = isEn ? SUBJECT_SUGGESTIONS_EN : SUBJECT_SUGGESTIONS_AR;
+  const suggestions = (isEn ? SUBJECT_SUGGESTIONS_EN : SUBJECT_SUGGESTIONS_AR)[focusKind];
+  const focusKindLabel =
+    focusKind === 'work'
+      ? isEn
+        ? 'Work'
+        : 'عمل / شغل'
+      : focusKind === 'project'
+      ? isEn
+        ? 'Project'
+        : 'مشروع'
+      : isEn
+      ? 'Study'
+      : 'مذاكرة';
 
   return (
     <div className="space-y-6">
@@ -329,7 +370,7 @@ export function PomodoroModule({
           </div>
           <div className="min-w-0">
             <p className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
-              {isEn ? 'Total Study Time' : 'إجمالي وقت المذاكرة'}
+              {isEn ? 'Total Focus Time' : 'إجمالي وقت التركيز'}
             </p>
             <p className="text-lg font-extrabold font-mono-num text-zinc-950 dark:text-white truncate">
               {formatDurationLabel(totalMinutes, isEn)}
@@ -357,7 +398,7 @@ export function PomodoroModule({
           </div>
           <div className="min-w-0">
             <p className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
-              {isEn ? 'Study Points Earned' : 'بوينتس المذاكرة'}
+              {isEn ? 'Focus Points Earned' : 'بوينتس التركيز'}
             </p>
             <p className="text-lg font-extrabold font-mono-num text-emerald-600 dark:text-emerald-400">
               +{formatU(totalPointsEarned)} U
@@ -382,7 +423,7 @@ export function PomodoroModule({
               }`}
             >
               <Timer className="w-4 h-4" />
-              <span>{isEn ? 'Focus & Study' : 'تركيز ومذاكرة'}</span>
+              <span>{isEn ? 'Work & Study' : 'عمل ومذاكرة'}</span>
             </button>
             <button
               type="button"
@@ -440,8 +481,8 @@ export function PomodoroModule({
               <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                 {mode === 'focus'
                   ? isEn
-                    ? 'Study Session'
-                    : 'جلسة مذاكرة'
+                    ? `${focusKindLabel} Session`
+                    : `جلسة ${focusKindLabel}`
                   : isEn
                   ? 'Short Break'
                   : 'استراحة قصيرة'}
@@ -494,8 +535,8 @@ export function PomodoroModule({
                       : 'استكمال'
                     : mode === 'focus'
                     ? isEn
-                      ? 'Start Studying'
-                      : 'ابدأ المذاكرة'
+                      ? `Start ${focusKindLabel}`
+                      : `ابدأ ${focusKindLabel}`
                     : isEn
                     ? 'Start Break'
                     : 'ابدأ البريك'}
@@ -519,21 +560,86 @@ export function PomodoroModule({
                 ? 'Timer stays accurate even if you switch tabs. Points are awarded only when you complete the full session.'
                 : 'المؤقت يعمل بدقة حتى لو تنقّلت بين الأقسام أو أغلقت الشاشة، وتُضاف البوينتس عند إكمال المدة بالكامل.'
               : isEn
-              ? 'Take a real rest from studying! Breaks must be at least 20 minutes.'
+              ? 'Take a real rest from work & study! Breaks must be at least 20 minutes.'
               : 'خذ استراحة حقيقية لتجديد تركيزك قبل الجلسة القادمة. أقل مدة للبريك 20 دقيقة.'}
           </p>
         </section>
 
         {/* Right Controls Card */}
         <section className="lg:col-span-5 bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
+          {/* Session Type Toggle: Work / Study / Project */}
+          <div className="space-y-2">
+            <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300 block">
+              {isEn ? 'Session Type' : 'نوع الجلسة'}
+            </span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'work', ar: 'عمل / شغل', en: 'Work', Icon: Briefcase },
+                  { id: 'study', ar: 'مذاكرة', en: 'Study', Icon: BookOpen },
+                  { id: 'project', ar: 'مشروع', en: 'Project', Icon: FolderKanban },
+                ] as const
+              ).map(({ id, ar, en, Icon }) => {
+                const selected = focusKind === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setFocusKind(id);
+                      const list = isEn ? SUBJECT_SUGGESTIONS_EN[id] : SUBJECT_SUGGESTIONS_AR[id];
+                      const prevDefaults = [
+                        ...SUBJECT_SUGGESTIONS_AR.work,
+                        ...SUBJECT_SUGGESTIONS_AR.study,
+                        ...SUBJECT_SUGGESTIONS_AR.project,
+                        ...SUBJECT_SUGGESTIONS_EN.work,
+                        ...SUBJECT_SUGGESTIONS_EN.study,
+                        ...SUBJECT_SUGGESTIONS_EN.project,
+                      ];
+                      if (!subject.trim() || prevDefaults.includes(subject)) {
+                        setSubject(list[0]);
+                      }
+                    }}
+                    className={`min-h-[38px] px-2 rounded-xl border text-[11px] font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                        : 'bg-white dark:bg-[#141414] border-zinc-200 dark:border-[#262626] text-zinc-700 dark:text-zinc-300 hover:border-zinc-500'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{isEn ? en : ar}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Subject Input */}
           <div className="space-y-2">
             <label
               htmlFor="pomodoro-subject"
               className="text-xs font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5"
             >
-              <BookOpen className="w-4 h-4" />
-              <span>{isEn ? 'What are you studying?' : 'ما هي المادة أو المهمة؟'}</span>
+              {focusKind === 'work' ? (
+                <Briefcase className="w-4 h-4" />
+              ) : focusKind === 'project' ? (
+                <FolderKanban className="w-4 h-4" />
+              ) : (
+                <BookOpen className="w-4 h-4" />
+              )}
+              <span>
+                {focusKind === 'work'
+                  ? isEn
+                    ? 'What work task are you focusing on?'
+                    : 'على أي مهمة شغل تعمل الآن؟'
+                  : focusKind === 'project'
+                  ? isEn
+                    ? 'Which project are you building?'
+                    : 'على أي مشروع تعمل الآن؟'
+                  : isEn
+                  ? 'What are you studying?'
+                  : 'ما هي المادة أو الدرس؟'}
+              </span>
             </label>
             <input
               id="pomodoro-subject"
@@ -566,7 +672,7 @@ export function PomodoroModule({
           <div className="space-y-2.5 pt-3 border-t border-zinc-200 dark:border-[#222222]">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-zinc-800 dark:text-zinc-200">
-                {isEn ? 'Study Duration (Min 30m)' : 'مدة المذاكرة (الأقل نصف ساعة)'}
+                {isEn ? 'Focus Duration (Min 30m)' : 'مدة التركيز (الأقل نصف ساعة)'}
               </span>
               <span className="text-xs font-extrabold font-mono-num text-emerald-600 dark:text-emerald-400">
                 +{currentReward} U ({ratePerMinute} / {isEn ? 'min' : 'د'})
@@ -661,8 +767,8 @@ export function PomodoroModule({
             <label className="flex items-center justify-between gap-3 pt-1 cursor-pointer select-none">
               <span className="text-xs text-zinc-600 dark:text-zinc-400">
                 {isEn
-                  ? 'Auto-start break when study finishes'
-                  : 'تشغيل البريك تلقائياً بعد انتهاء المذاكرة'}
+                  ? 'Auto-start break when focus finishes'
+                  : 'تشغيل البريك تلقائياً بعد انتهاء الجلسة'}
               </span>
               <input
                 type="checkbox"
@@ -675,11 +781,11 @@ export function PomodoroModule({
         </section>
       </div>
 
-      {/* Recent Study History */}
+      {/* Recent Focus History */}
       <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-base font-bold text-zinc-950 dark:text-white">
-            {isEn ? 'Recent Study Sessions' : 'سجل جلسات المذاكرة الأخيرة'}
+            {isEn ? 'Recent Work & Study Sessions' : 'سجل جلسات العمل والمذاكرة الأخيرة'}
           </h3>
           <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
             {history.length} {isEn ? 'recorded' : 'جلسة'}
@@ -689,8 +795,8 @@ export function PomodoroModule({
         {history.length === 0 ? (
           <p className="text-xs text-zinc-500 dark:text-zinc-400 py-4 text-center">
             {isEn
-              ? 'No completed sessions yet. Finish your first 30-minute session to earn +25 U!'
-              : 'لم تُكمل أي جلسة بعد. ابدأ أول نصف ساعة مذاكرة واحصل على +25 بوينت!'}
+              ? 'No completed sessions yet. Finish your first 30-minute work or study session to earn +25 U!'
+              : 'لم تُكمل أي جلسة بعد. ابدأ أول نصف ساعة عمل أو مذاكرة واحصل على +25 بوينت!'}
           </p>
         ) : (
           <div className="divide-y divide-zinc-200 dark:divide-[#202020]">

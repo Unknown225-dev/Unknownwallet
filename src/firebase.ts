@@ -46,6 +46,9 @@ import {
   STARTING_BALANCE,
 } from './storage';
 import {
+  ArticleCategory,
+  ArticleRecord,
+  ArticleVisibility,
   CommunityPost,
   FeedbackCategory,
   FeedbackNoteRecord,
@@ -2069,3 +2072,184 @@ export async function fetchQuizByIdFirestore(quizId: string): Promise<QuizRecord
   }
 }
 
+const VALID_ARTICLE_CATEGORIES: ArticleCategory[] = [
+  'science',
+  'programming',
+  'math',
+  'physics',
+  'history',
+  'religion',
+  'self_dev',
+  'other',
+];
+
+function mapArticleDoc(id: string, row: Record<string, unknown>): ArticleRecord {
+  const rawCat = String(row.category || 'other') as ArticleCategory;
+  const safeCat: ArticleCategory = VALID_ARTICLE_CATEGORIES.includes(rawCat)
+    ? rawCat
+    : 'other';
+  return {
+    id: String(row.id || id),
+    authorUid: String(row.authorUid || ''),
+    authorName: String(row.authorName || 'Member'),
+    authorUsername: String(row.authorUsername || 'member'),
+    authorAvatar:
+      typeof row.authorAvatar === 'string' && row.authorAvatar.trim()
+        ? row.authorAvatar.trim()
+        : undefined,
+    title: String(row.title || ''),
+    category: safeCat,
+    content: String(row.content || ''),
+    wordCount: typeof row.wordCount === 'number' ? Math.round(row.wordCount) : 0,
+    reward: typeof row.reward === 'number' ? roundU(row.reward) : 0,
+    visibility: row.visibility === 'private' ? 'private' : 'public',
+    createdAt: tsToIso(row.createdAt),
+    updatedAt: tsToIso(row.updatedAt),
+  };
+}
+
+export function subscribeArticlesForUser(
+  uid: string,
+  isSiteOwner: boolean,
+  onUpdate: (articles: ArticleRecord[]) => void
+): Unsubscribe {
+  const safeUid = sanitizeSafeId(uid);
+  const bySource = new Map<string, Map<string, ArticleRecord>>();
+
+  const emitMerged = () => {
+    const merged = new Map<string, ArticleRecord>();
+    for (const bucket of bySource.values()) {
+      for (const [id, art] of bucket.entries()) {
+        merged.set(id, art);
+      }
+    }
+    const list = Array.from(merged.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    onUpdate(list);
+  };
+
+  if (isSiteOwner) {
+    const qAll = query(collection(db, 'articles'), orderBy('createdAt', 'desc'), limit(60));
+    return onSnapshot(
+      qAll,
+      (snap) => {
+        const map = new Map<string, ArticleRecord>();
+        for (const d of snap.docs) {
+          map.set(d.id, mapArticleDoc(d.id, d.data()));
+        }
+        bySource.set('all_admin', map);
+        emitMerged();
+      },
+      (error) => {
+        console.warn('Admin articles subscription warning:', error);
+      }
+    );
+  }
+
+  const qPublic = query(
+    collection(db, 'articles'),
+    where('visibility', '==', 'public'),
+    limit(50)
+  );
+  const qMine = query(
+    collection(db, 'articles'),
+    where('authorUid', '==', safeUid),
+    limit(50)
+  );
+
+  const unsubPublic = onSnapshot(
+    qPublic,
+    (snap) => {
+      const map = new Map<string, ArticleRecord>();
+      for (const d of snap.docs) {
+        map.set(d.id, mapArticleDoc(d.id, d.data()));
+      }
+      bySource.set('public', map);
+      emitMerged();
+    },
+    (error) => {
+      console.warn('Public articles subscription warning:', error);
+    }
+  );
+
+  const unsubMine = onSnapshot(
+    qMine,
+    (snap) => {
+      const map = new Map<string, ArticleRecord>();
+      for (const d of snap.docs) {
+        map.set(d.id, mapArticleDoc(d.id, d.data()));
+      }
+      bySource.set('mine', map);
+      emitMerged();
+    },
+    (error) => {
+      console.warn('My articles subscription warning:', error);
+    }
+  );
+
+  return () => {
+    unsubPublic();
+    unsubMine();
+  };
+}
+
+export async function createArticleFirestore(article: ArticleRecord): Promise<void> {
+  const safeId = sanitizeSafeId(article.id);
+  const safeAuthorUid = sanitizeSafeId(article.authorUid);
+  const path = `articles/${safeId}`;
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    authorUid: safeAuthorUid,
+    authorName: article.authorName.trim().slice(0, 100) || 'Member',
+    authorUsername: sanitizeSafeUsername(article.authorUsername),
+    title: article.title.trim().slice(0, 120),
+    category: VALID_ARTICLE_CATEGORIES.includes(article.category)
+      ? article.category
+      : 'other',
+    content: article.content.trim().slice(0, 20000),
+    wordCount: Math.max(30, Math.min(5000, Math.round(article.wordCount))),
+    reward: Math.max(15, Math.min(500, roundU(article.reward))),
+    visibility: article.visibility === 'private' ? 'private' : 'public',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (
+    article.authorAvatar &&
+    article.authorAvatar.trim() &&
+    article.authorAvatar.length <= 32000
+  ) {
+    payload.authorAvatar = article.authorAvatar.trim();
+  }
+  try {
+    await setDoc(doc(db, 'articles', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateArticleVisibilityFirestore(
+  articleId: string,
+  visibility: ArticleVisibility
+): Promise<void> {
+  const safeId = sanitizeSafeId(articleId);
+  const path = `articles/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'articles', safeId), {
+      visibility: visibility === 'private' ? 'private' : 'public',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteArticleFirestore(articleId: string): Promise<void> {
+  const safeId = sanitizeSafeId(articleId);
+  const path = `articles/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'articles', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

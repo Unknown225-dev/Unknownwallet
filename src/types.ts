@@ -401,6 +401,34 @@ export interface QuizRecord {
   updatedAt: string;
 }
 
+export type ArticleCategory =
+  | 'science'
+  | 'programming'
+  | 'math'
+  | 'physics'
+  | 'history'
+  | 'religion'
+  | 'self_dev'
+  | 'other';
+
+export type ArticleVisibility = 'public' | 'private';
+
+export interface ArticleRecord {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorUsername: string;
+  authorAvatar?: string;
+  title: string;
+  category: ArticleCategory;
+  content: string;
+  wordCount: number;
+  reward: number;
+  visibility: ArticleVisibility;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface WalletStore {
   users: Record<string, UserAccount>;
   activeUserId: string | null;
@@ -416,6 +444,7 @@ export interface WalletStore {
   groupTasks?: GroupTaskRecord[];
   feedbackNotes?: FeedbackNoteRecord[];
   quizzes?: QuizRecord[];
+  articles?: ArticleRecord[];
 }
 
 export type PendingOathAction =
@@ -479,6 +508,7 @@ export type ActiveTab =
   | 'donations'
   | 'tasks'
   | 'pomodoro'
+  | 'articles'
   | 'quizzes'
   | 'games'
   | 'finance'

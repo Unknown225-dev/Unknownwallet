@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   ArrowRight,
   BookOpen,
+  BookOpenText,
   CheckSquare,
   ClipboardCheck,
   Gamepad2,
@@ -46,6 +47,13 @@ import {
 import { AboutProjectFooter } from './components/AboutProjectCard';
 import { ActivityFeed } from './components/ActivityFeed';
 import { AdminPanel } from './components/AdminPanel';
+import {
+  analyzeArticleText,
+  ARTICLE_MIN_UNIQUE_WORDS,
+  ARTICLE_MIN_WORDS,
+  ArticlesModule,
+  CreateArticleInput,
+} from './components/ArticlesModule';
 import { ApkAuthBridge } from './components/ApkAuthBridge';
 import { AuthGate } from './components/AuthGate';
 import { BalanceStatusBar } from './components/BalanceStatusBar';
@@ -99,11 +107,13 @@ import {
   claimFriendChallengeRefundFirestore,
   claimLimitedDropToFirestore,
   completeGroupTaskFirestore,
+  createArticleFirestore,
   createFriendChallengeFirestore,
   createGroupFirestore,
   createGroupTaskFirestore,
   createQuizFirestore,
   db,
+  deleteArticleFirestore,
   deleteGroupFirestore,
   deleteGroupTaskFirestore,
   deleteQuizFirestore,
@@ -126,6 +136,7 @@ import {
   signInWithGoogleIdToken,
   signInWithGoogleNativeOrWeb,
   signOutFirebase,
+  subscribeArticlesForUser,
   subscribeFriendChallengesForUser,
   subscribeFriendMessages,
   subscribeFriendshipsForUser,
@@ -139,6 +150,7 @@ import {
   syncWalletToFirestore,
   toggleGroupTaskActiveFirestore,
   topUpGroupTreasuryFirestore,
+  updateArticleVisibilityFirestore,
   updateFriendChallengeStatusFirestore,
 } from './firebase';
 import {
@@ -195,6 +207,8 @@ import {
   AdminSecurityConfig,
   AppLanguage,
   AppTheme,
+  ArticleRecord,
+  ArticleVisibility,
   CommunityPost,
   CommunityState,
   ConditionalTransfer,
@@ -290,6 +304,7 @@ export default function App() {
   const [remoteGroupMembers, setRemoteGroupMembers] = useState<GroupMemberRecord[]>([]);
   const [remoteGroupTasks, setRemoteGroupTasks] = useState<GroupTaskRecord[]>([]);
   const [remoteQuizzes, setRemoteQuizzes] = useState<QuizRecord[]>([]);
+  const [remoteArticles, setRemoteArticles] = useState<ArticleRecord[]>([]);
   const [externalQuizToOpen, setExternalQuizToOpen] = useState<QuizRecord | null>(null);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
 
@@ -595,6 +610,7 @@ export default function App() {
       setRemoteGroupMembers([]);
       setRemoteGroupTasks([]);
       setRemoteQuizzes([]);
+      setRemoteArticles([]);
       return;
     }
     const fbUid = auth.currentUser?.uid;
@@ -614,12 +630,18 @@ export default function App() {
       isGoogleSiteOwner,
       setRemoteQuizzes
     );
+    const unsubArticles = subscribeArticlesForUser(
+      fbUid,
+      isGoogleSiteOwner,
+      setRemoteArticles
+    );
 
     return () => {
       unsubFriendships();
       unsubChallenges();
       unsubGroups();
       unsubQuizzes();
+      unsubArticles();
     };
   }, [activeUser?.id, activeUser?.authProvider, activeUser?.email]);
 
@@ -2209,8 +2231,8 @@ export default function App() {
 
     const newTx = makeTransaction({
       title: isEn
-        ? `Pomodoro Study (${safeMinutes}m)`
-        : `جلسة بومودورو ومذاكرة (${safeMinutes} دقيقة)`,
+        ? `Pomodoro Focus (${safeMinutes}m)`
+        : `جلسة بومودورو (عمل/مذاكرة) (${safeMinutes} دقيقة)`,
       type: 'task',
       amount: reward,
       note: cleanSubject,
@@ -2242,8 +2264,8 @@ export default function App() {
     playSoundEffect('reward', nextPrefs.soundEnabled);
     pushToast(
       isEn
-        ? `Great study! Earned +${reward} U (${safeMinutes}m)`
-        : `مذاكرة موفّقة! كسبت +${reward} بوينت (${safeMinutes} دقيقة)`,
+        ? `Great focus session! Earned +${reward} U (${safeMinutes}m)`
+        : `جلسة تركيز موفّقة! كسبت +${reward} بوينت (${safeMinutes} دقيقة)`,
       'positive'
     );
   };
@@ -2613,6 +2635,179 @@ export default function App() {
     if (activeUser?.authProvider === 'google' && auth.currentUser?.uid) {
       return await fetchQuizByIdFirestore(quizId);
     }
+    return null;
+  };
+
+  // Knowledge Articles Handlers
+  const handleCreateArticle = async (input: CreateArticleInput): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const cleanTitle = input.title.trim().slice(0, 120);
+    const cleanContent = input.content.trim().slice(0, 20000);
+    if (cleanTitle.length < 3) {
+      return isEn
+        ? 'Please enter an article title (at least 3 characters).'
+        : 'يرجى كتابة عنوان للمقال (3 أحرف على الأقل).';
+    }
+    const analysis = analyzeArticleText(cleanContent);
+    if (analysis.wordCount < ARTICLE_MIN_WORDS) {
+      return isEn
+        ? `Article must be at least ${ARTICLE_MIN_WORDS} words.`
+        : `يجب أن لا يقل المقال عن ${ARTICLE_MIN_WORDS} كلمة.`;
+    }
+    if (analysis.uniqueWordCount < ARTICLE_MIN_UNIQUE_WORDS) {
+      return isEn
+        ? `Please use at least ${ARTICLE_MIN_UNIQUE_WORDS} distinct words.`
+        : `يرجى كتابة محتوى متنوع (${ARTICLE_MIN_UNIQUE_WORDS} كلمة مختلفة على الأقل).`;
+    }
+
+    const myUid = toMemberUid(activeUser.id);
+    const nowIso = new Date().toISOString();
+    const reward = analysis.reward;
+    const newArticle: ArticleRecord = {
+      id: `art-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      authorUid: myUid,
+      authorName: activeUser.name,
+      authorUsername: activeUser.username,
+      authorAvatar:
+        activeUser.avatar && activeUser.avatar.length <= 32000
+          ? activeUser.avatar
+          : undefined,
+      title: cleanTitle,
+      category: input.category,
+      content: cleanContent,
+      wordCount: analysis.wordCount,
+      reward,
+      visibility: input.visibility === 'private' ? 'private' : 'public',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const isGoogleAuthor = activeUser.authProvider === 'google' && Boolean(auth.currentUser?.uid);
+    if (isGoogleAuthor) {
+      try {
+        await createArticleFirestore(newArticle);
+      } catch (err) {
+        console.error('createArticleFirestore error:', err);
+        return isEn
+          ? 'Could not publish article right now. Please try again.'
+          : 'تعذر حفظ المقال حالياً، حاول مرة أخرى.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        articles: [newArticle, ...(prev.articles ?? [])].slice(0, 100),
+      }));
+    }
+
+    const rewardTx = makeTransaction({
+      title: isEn
+        ? `Knowledge Article (${analysis.wordCount} words)`
+        : `مقال معرفي (${analysis.wordCount} كلمة)`,
+      type: 'task',
+      amount: reward,
+      note: cleanTitle,
+    });
+
+    const nextUser: UserAccount = {
+      ...activeUser,
+      balance: activeUser.isAdmin
+        ? activeUser.balance
+        : roundU(activeUser.balance + reward),
+      transactions: [rewardTx, ...activeUser.transactions],
+    };
+
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser, [rewardTx]);
+    playSoundEffect('reward', activeUser.preferences?.soundEnabled ?? true);
+    pushToast(
+      newArticle.visibility === 'public'
+        ? isEn
+          ? `Published publicly! Earned +${formatU(reward)} U`
+          : `تم نشر المقال للجميع! كسبت +${formatU(reward)} U`
+        : isEn
+        ? `Saved privately! Earned +${formatU(reward)} U`
+        : `تم حفظ المقال كخاص! كسبت +${formatU(reward)} U`,
+      'positive'
+    );
+    return null;
+  };
+
+  const handleToggleArticleVisibility = async (
+    article: ArticleRecord,
+    nextVisibility: ArticleVisibility
+  ): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const myUid = toMemberUid(activeUser.id);
+    if (article.authorUid !== myUid) {
+      return isEn
+        ? 'Only the author can change article visibility.'
+        : 'كاتب المقال فقط يمكنه تغيير الخصوصية.';
+    }
+
+    const isRemote = remoteArticles.some((a) => a.id === article.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await updateArticleVisibilityFirestore(article.id, nextVisibility);
+      } catch (err) {
+        console.error('updateArticleVisibilityFirestore error:', err);
+        return isEn
+          ? 'Could not update visibility right now.'
+          : 'تعذر تحديث الخصوصية حالياً.';
+      }
+    } else {
+      const nowIso = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        articles: (prev.articles ?? []).map((a) =>
+          a.id === article.id ? { ...a, visibility: nextVisibility, updatedAt: nowIso } : a
+        ),
+      }));
+    }
+    pushToast(
+      nextVisibility === 'public'
+        ? isEn
+          ? 'Article is now public for everyone.'
+          : 'أصبح المقال عاماً ومتاحاً للجميع.'
+        : isEn
+        ? 'Article is now private (only you).'
+        : 'أصبح المقال خاصاً بك فقط.',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleDeleteArticle = async (article: ArticleRecord): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const myUid = toMemberUid(activeUser.id);
+    const isGoogleSiteOwner =
+      activeUser.authProvider === 'google' &&
+      (auth.currentUser?.email || activeUser.email || '').toLowerCase() ===
+        OFFICIAL_CONTACT_EMAIL.toLowerCase();
+    const canDelete =
+      article.authorUid === myUid || Boolean(activeUser.isAdmin || isGoogleSiteOwner);
+    if (!canDelete) {
+      return isEn
+        ? 'You do not have permission to delete this article.'
+        : 'لا تملك صلاحية حذف هذا المقال.';
+    }
+
+    const isRemote = remoteArticles.some((a) => a.id === article.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await deleteArticleFirestore(article.id);
+      } catch (err) {
+        console.error('deleteArticleFirestore error:', err);
+        return isEn
+          ? 'Could not delete article right now.'
+          : 'تعذر حذف المقال حالياً.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        articles: (prev.articles ?? []).filter((a) => a.id !== article.id),
+      }));
+    }
+    pushToast(isEn ? 'Article deleted.' : 'تم حذف المقال.', 'positive');
     return null;
   };
 
@@ -4995,6 +5190,26 @@ export default function App() {
   });
   const pendingIncomingQuizCount = pendingIncomingQuizzes.length;
 
+  const mergedArticles: ArticleRecord[] = (() => {
+    const map = new Map<string, ArticleRecord>();
+    for (const a of store.articles ?? []) {
+      if (
+        isAdmin ||
+        isCurrentGoogleSiteOwner ||
+        a.visibility === 'public' ||
+        a.authorUid === currentMemberUid
+      ) {
+        map.set(a.id, a);
+      }
+    }
+    for (const a of remoteArticles) {
+      map.set(a.id, a);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  })();
+
   // Merged Groups, Members & Group Tasks
   const mergedGroups: GroupRecord[] = (() => {
     const map = new Map<string, GroupRecord>();
@@ -5058,10 +5273,16 @@ export default function App() {
         : 'المهام اليومية وتحديات العادات',
     },
     pomodoro: {
-      title: isEn ? 'Pomodoro & Study' : 'بومودورو ومذاكرة',
+      title: isEn ? 'Pomodoro (Work & Study)' : 'بومودورو (عمل ومذاكرة)',
       subtitle: isEn
-        ? 'Min 30m study = 25+ pts • Longer focus earns more • Min 20m break'
-        : 'أقل مذاكرة 30 دقيقة (+25 بوينت) • كل ما تذاكر أكتر تكسب أكتر • بريك أقل مدة 20 دقيقة',
+        ? 'Min 30m work/study = 25+ pts • Longer focus earns more • Min 20m break'
+        : 'أقل جلسة عمل أو مذاكرة 30 دقيقة (+25 بوينت) • كل ما تركز أكتر تكسب أكتر • بريك 20 دقيقة+',
+    },
+    articles: {
+      title: isEn ? 'Knowledge Articles' : 'مقالات المعرفة',
+      subtitle: isEn
+        ? 'Write what you learned in any field, earn U per word, keep private or share publicly'
+        : 'اكتب مقالاً عن اللي ذاكرته أو فهمته واكسب بوينتس على حسب عدد الكلمات — خاص أو عام',
     },
     quizzes: {
       title: isEn ? 'Quizzes' : 'كويزات',
@@ -5166,9 +5387,15 @@ export default function App() {
         },
         {
           id: 'pomodoro',
-          label: isEn ? 'Pomodoro & Study' : 'بومودورو ومذاكرة',
-          hint: isEn ? '30m+ focus = 25+ pts • 20m+ break' : 'مذاكرة 30د+ (+25 بوينت) وبريك 20د+',
+          label: isEn ? 'Pomodoro (Work & Study)' : 'بومودورو (عمل ومذاكرة)',
+          hint: isEn ? 'Work or study 30m+ (+25 pts) • 20m+ break' : 'عمل أو مذاكرة 30د+ (+25 بوينت) وبريك 20د+',
           icon: Timer,
+        },
+        {
+          id: 'articles',
+          label: isEn ? 'Articles' : 'مقالات المعرفة',
+          hint: isEn ? 'Write summaries & earn U' : 'اكتب مقالاً واكسب U',
+          icon: BookOpenText,
         },
         {
           id: 'quizzes',
@@ -5837,7 +6064,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Pomodoro & Study Section */}
+        {/* Pomodoro (Work & Study) Section */}
         {activeTab === 'pomodoro' && (
           <PomodoroModule
             userId={activeUser.id}
@@ -5847,6 +6074,20 @@ export default function App() {
             totalMinutes={activeUser.preferences?.pomodoroTotalMinutes ?? 0}
             completedCount={activeUser.preferences?.pomodoroCompletedCount ?? 0}
             onCompleteFocus={handleCompletePomodoro}
+          />
+        )}
+
+        {/* Knowledge Articles Section */}
+        {activeTab === 'articles' && (
+          <ArticlesModule
+            currentMemberUid={currentMemberUid}
+            isAdmin={isAdmin}
+            canModerate={isAdmin || isCurrentGoogleSiteOwner}
+            articles={mergedArticles}
+            lang={currentLang}
+            onCreateArticle={handleCreateArticle}
+            onToggleVisibility={handleToggleArticleVisibility}
+            onDeleteArticle={handleDeleteArticle}
           />
         )}
 
