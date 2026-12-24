@@ -1299,6 +1299,9 @@ service cloud.firestore {
           'authorName',
           'authorUsername',
           'authorAvatar',
+          'byline',
+          'coverImage',
+          'titleFont',
           'title',
           'category',
           'content',
@@ -1321,6 +1324,9 @@ service cloud.firestore {
         && data.authorUsername.size() <= 64
         && data.authorUsername.matches('^[a-zA-Z0-9_.\\-]+$')
         && (!('authorAvatar' in data) || (data.authorAvatar is string && data.authorAvatar.size() <= 32000))
+        && (!('byline' in data) || (data.byline is string && data.byline.size() <= 80))
+        && (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 48000 && (data.coverImage.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$') || data.coverImage.matches('^https://.{1,492}$'))))
+        && (!('titleFont' in data) || (data.titleFont is string && data.titleFont in ['default', 'amiri', 'kufi', 'ruqaa', 'changa', 'tajawal', 'pixel']))
         && data.title is string
         && data.title.size() >= 1
         && data.title.size() <= 120
@@ -1369,7 +1375,7 @@ service cloud.firestore {
         && incoming().reward == existing().reward
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'title', 'category', 'content', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'title', 'titleFont', 'byline', 'coverImage', 'category', 'content', 'updatedAt']);
       allow delete: if isValidId(articleId)
         && (isSiteOwner()
           || (isVerifiedUser() && existing().authorUid == request.auth.uid));

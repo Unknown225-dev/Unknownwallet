@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,10 +8,14 @@ import {
   Eye,
   FilePenLine,
   Globe,
+  ImagePlus,
   Lock,
+  PenTool,
   Search,
   Sparkles,
   Trash2,
+  Type,
+  X,
 } from 'lucide-react';
 import { formatTimestampLocalized } from '../i18n';
 import { formatU, roundU } from '../storage';
@@ -19,6 +23,7 @@ import {
   AppLanguage,
   ArticleCategory,
   ArticleRecord,
+  ArticleTitleFont,
   ArticleVisibility,
 } from '../types';
 import { UserAvatar } from './UserAvatar';
@@ -28,6 +33,165 @@ export const ARTICLE_MIN_UNIQUE_WORDS = 12;
 export const ARTICLE_MAX_WORDS = 5000;
 export const ARTICLE_MAX_REWARD = 500;
 export const ARTICLE_RATE_PER_WORD = 0.5;
+export const ARTICLE_MAX_COVER_LENGTH = 48000;
+export const ARTICLE_MAX_BYLINE_LENGTH = 80;
+
+export const ARTICLE_TITLE_FONTS: {
+  id: ArticleTitleFont;
+  ar: string;
+  en: string;
+  sampleAr: string;
+  sampleEn: string;
+  className: string;
+}[] = [
+  {
+    id: 'default',
+    ar: 'عادي أنيق',
+    en: 'Classic Cairo',
+    sampleAr: 'عنوان المقال',
+    sampleEn: 'Headline',
+    className: 'font-article-default',
+  },
+  {
+    id: 'amiri',
+    ar: 'أميري أدبي',
+    en: 'Amiri Serif',
+    sampleAr: 'عنوان المقال',
+    sampleEn: 'Editorial',
+    className: 'font-article-amiri',
+  },
+  {
+    id: 'kufi',
+    ar: 'ريم كوفي',
+    en: 'Reem Kufi',
+    sampleAr: 'عنوان المقال',
+    sampleEn: 'Geometric',
+    className: 'font-article-kufi',
+  },
+  {
+    id: 'ruqaa',
+    ar: 'رقعة فني',
+    en: 'Aref Ruqaa',
+    sampleAr: 'عنوان المقال',
+    sampleEn: 'Calligraphy',
+    className: 'font-article-ruqaa',
+  },
+  {
+    id: 'changa',
+    ar: 'شانجا عريض',
+    en: 'Changa Bold',
+    sampleAr: 'عنوان المقال',
+    sampleEn: 'Bold Impact',
+    className: 'font-article-changa',
+  },
+  {
+    id: 'tajawal',
+    ar: 'تجوال عصري',
+    en: 'Tajawal Modern',
+    sampleAr: 'عنوان المقال',
+    sampleEn: 'Modern Sans',
+    className: 'font-article-tajawal',
+  },
+  {
+    id: 'pixel',
+    ar: 'بكسل رقمي',
+    en: 'Pixel Retro',
+    sampleAr: 'عنوان رقمي',
+    sampleEn: 'PIXEL',
+    className: 'font-pixel',
+  },
+];
+
+export function getArticleTitleFontClass(font?: ArticleTitleFont): string {
+  const found = ARTICLE_TITLE_FONTS.find((f) => f.id === font);
+  return found ? found.className : 'font-article-default';
+}
+
+export function isValidArticleCoverImage(raw?: string | null): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > ARTICLE_MAX_COVER_LENGTH) return false;
+  if (trimmed.startsWith('data:image/')) {
+    return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed);
+  }
+  if (trimmed.startsWith('https://')) {
+    return trimmed.length <= 500;
+  }
+  return false;
+}
+
+/**
+ * Center-crops an uploaded cover image into a crisp 16:9 JPEG data URL
+ * compressed to fit safely inside localStorage and Firestore document bounds.
+ */
+export function compressArticleCoverImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowed.includes(file.type.toLowerCase())) {
+      reject(new Error('INVALID_TYPE'));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('READ_ERROR'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('DECODE_ERROR'));
+      img.onload = () => {
+        const targetRatio = 16 / 9;
+        const srcRatio = img.width / Math.max(1, img.height);
+        let sx = 0;
+        let sy = 0;
+        let sw = img.width;
+        let sh = img.height;
+
+        if (srcRatio > targetRatio) {
+          sw = img.height * targetRatio;
+          sx = Math.max(0, (img.width - sw) / 2);
+        } else {
+          sh = img.width / targetRatio;
+          sy = Math.max(0, (img.height - sh) / 2);
+        }
+
+        const attemptEncode = (width: number, height: number, startQ: number) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+          ctx.fillStyle = '#0a0a0a';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, width, height);
+
+          let q = startQ;
+          let url = canvas.toDataURL('image/jpeg', q);
+          while (url.length > 45000 && q > 0.36) {
+            q -= 0.1;
+            url = canvas.toDataURL('image/jpeg', q);
+          }
+          return url;
+        };
+
+        let dataUrl = attemptEncode(560, 315, 0.78);
+        if (!dataUrl) {
+          reject(new Error('CANVAS_ERROR'));
+          return;
+        }
+        if (dataUrl.length > 46500) {
+          const smaller = attemptEncode(420, 236, 0.72);
+          if (smaller) dataUrl = smaller;
+        }
+        if (dataUrl.length > ARTICLE_MAX_COVER_LENGTH - 500) {
+          reject(new Error('TOO_LARGE'));
+          return;
+        }
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 export function analyzeArticleText(raw: string): {
   wordCount: number;
@@ -83,6 +247,9 @@ export function getArticleCategoryLabel(
 
 export interface CreateArticleInput {
   title: string;
+  titleFont?: ArticleTitleFont;
+  byline?: string;
+  coverImage?: string;
   category: ArticleCategory;
   content: string;
   visibility: ArticleVisibility;
@@ -92,6 +259,7 @@ export interface CreateArticleInput {
 
 interface ArticlesModuleProps {
   currentMemberUid: string;
+  defaultAuthorName?: string;
   isAdmin: boolean;
   canModerate: boolean;
   articles: ArticleRecord[];
@@ -106,6 +274,7 @@ interface ArticlesModuleProps {
 
 export function ArticlesModule({
   currentMemberUid,
+  defaultAuthorName,
   isAdmin,
   canModerate,
   articles,
@@ -122,6 +291,13 @@ export function ArticlesModule({
 
   // Composer state
   const [title, setTitle] = useState('');
+  const [titleFont, setTitleFont] = useState<ArticleTitleFont>('amiri');
+  const [byline, setByline] = useState('');
+  const [coverImage, setCoverImage] = useState<string | undefined>(undefined);
+  const [coverError, setCoverError] = useState<string | null>(null);
+  const [isCompressingCover, setIsCompressingCover] = useState(false);
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
+
   const [category, setCategory] = useState<ArticleCategory>('science');
   const [visibility, setVisibility] = useState<ArticleVisibility>('public');
   const [content, setContent] = useState('');
@@ -151,6 +327,7 @@ export function ArticlesModule({
         return (
           a.title.toLowerCase().includes(q) ||
           a.content.toLowerCase().includes(q) ||
+          (a.byline ?? '').toLowerCase().includes(q) ||
           a.authorName.toLowerCase().includes(q) ||
           a.authorUsername.toLowerCase().includes(q)
         );
@@ -176,6 +353,42 @@ export function ArticlesModule({
     ? articles.find((a) => a.id === readingArticleId) ?? null
     : null;
 
+  const handleCoverFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setCoverError(null);
+    setIsCompressingCover(true);
+    try {
+      const compressed = await compressArticleCoverImage(file);
+      setCoverImage(compressed);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'INVALID_TYPE') {
+        setCoverError(
+          isEn
+            ? 'Please choose a JPG, PNG, or WebP image.'
+            : 'يرجى اختيار صورة بصيغة JPG أو PNG أو WebP فقط.'
+        );
+      } else if (code === 'TOO_LARGE') {
+        setCoverError(
+          isEn
+            ? 'Image is still too large after compression. Try a simpler image.'
+            : 'الصورة كبيرة جداً حتى بعد الضغط، جرّب صورة أخرى أصغر.'
+        );
+      } else {
+        setCoverError(
+          isEn
+            ? 'Could not process this image. Please try another one.'
+            : 'تعذر قراءة هذه الصورة، يرجى اختيار صورة أخرى.'
+        );
+      }
+    } finally {
+      setIsCompressingCover(false);
+    }
+  };
+
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -183,9 +396,7 @@ export function ArticlesModule({
 
     const cleanTitle = title.trim();
     if (!cleanTitle) {
-      setError(
-        isEn ? 'Enter a title for your article.' : 'اكتب عنواناً للمقال أولاً.'
-      );
+      setError(isEn ? 'Enter a title for your article.' : 'اكتب عنواناً للمقال أولاً.');
       return;
     }
 
@@ -208,10 +419,17 @@ export function ArticlesModule({
       return;
     }
 
+    const cleanByline = byline.trim().slice(0, ARTICLE_MAX_BYLINE_LENGTH);
+    const safeCover =
+      coverImage && isValidArticleCoverImage(coverImage) ? coverImage : undefined;
+
     setIsPublishing(true);
     try {
       const err = await onCreateArticle({
         title: cleanTitle.slice(0, 120),
+        titleFont,
+        byline: cleanByline || undefined,
+        coverImage: safeCover,
         category,
         content: cleanContent.slice(0, 20000),
         visibility,
@@ -227,6 +445,9 @@ export function ArticlesModule({
             : `تم نشر المقال (${visibility === 'public' ? 'عام للجميع' : 'خاص بك'}) وكسبت +${formatU(stats.reward)} U!`
         );
         setTitle('');
+        setByline('');
+        setCoverImage(undefined);
+        setCoverError(null);
         setContent('');
         setVisibility('public');
         setSubTab('mine');
@@ -265,6 +486,10 @@ export function ArticlesModule({
     const canManage =
       readingArticle.authorUid === currentMemberUid || isAdmin || canModerate;
     const isAuthor = readingArticle.authorUid === currentMemberUid;
+    const fontCls = getArticleTitleFontClass(readingArticle.titleFont);
+    const hasCover = isValidArticleCoverImage(readingArticle.coverImage);
+    const cleanByline = readingArticle.byline?.trim();
+
     return (
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -312,75 +537,117 @@ export function ArticlesModule({
           </div>
         </div>
 
-        <article className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-6 sm:p-8 space-y-5">
-          <div className="space-y-3 border-b border-zinc-200 dark:border-[#222222] pb-5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2.5 py-1 rounded-lg bg-zinc-200 dark:bg-[#1e1e1e] text-zinc-800 dark:text-zinc-200 text-[11px] font-bold">
-                {getArticleCategoryLabel(readingArticle.category, isEn)}
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                  readingArticle.visibility === 'public'
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                    : 'bg-zinc-200 dark:bg-[#222222] text-zinc-700 dark:text-zinc-300'
-                }`}
-              >
-                {readingArticle.visibility === 'public' ? (
-                  <Globe className="w-3 h-3" />
-                ) : (
-                  <Lock className="w-3 h-3" />
-                )}
-                <span>
-                  {readingArticle.visibility === 'public'
-                    ? isEn
-                      ? 'Public'
-                      : 'عام للجميع'
-                    : isEn
-                    ? 'Private'
-                    : 'خاص'}
-                </span>
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-[11px] font-mono-num font-bold">
-                <Sparkles className="w-3 h-3" />
-                +{formatU(readingArticle.reward)} U
-              </span>
+        <article className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl overflow-hidden">
+          {hasCover && (
+            <div className="relative w-full aspect-[16/9] max-h-[380px] bg-zinc-200 dark:bg-[#171717] overflow-hidden border-b border-zinc-200 dark:border-[#222222]">
+              <img
+                src={readingArticle.coverImage}
+                alt={readingArticle.title}
+                className="w-full h-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent" />
+              <div className="absolute bottom-4 inset-x-5 sm:inset-x-8 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-lg bg-white/90 text-zinc-950 text-[11px] font-bold">
+                    {getArticleCategoryLabel(readingArticle.category, isEn)}
+                  </span>
+                  {cleanByline && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/70 text-white text-[11px] font-bold backdrop-blur-sm">
+                      <PenTool className="w-3 h-3 text-emerald-400" />
+                      <span>
+                        {isEn ? 'By' : 'بقلم'} {cleanByline}
+                      </span>
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
+          )}
 
-            <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-950 dark:text-white leading-snug">
-              {readingArticle.title}
-            </h2>
-
-            <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500 dark:text-zinc-400">
-              <div className="flex items-center gap-2">
-                <UserAvatar
-                  avatar={readingArticle.authorAvatar}
-                  name={readingArticle.authorName}
-                  size="xs"
-                />
-                <span className="font-bold text-zinc-900 dark:text-white">
-                  {readingArticle.authorName}
+          <div className="p-6 sm:p-8 space-y-5">
+            <div className="space-y-3 border-b border-zinc-200 dark:border-[#222222] pb-5">
+              <div className="flex flex-wrap items-center gap-2">
+                {!hasCover && (
+                  <span className="px-2.5 py-1 rounded-lg bg-zinc-200 dark:bg-[#1e1e1e] text-zinc-800 dark:text-zinc-200 text-[11px] font-bold">
+                    {getArticleCategoryLabel(readingArticle.category, isEn)}
+                  </span>
+                )}
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                    readingArticle.visibility === 'public'
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                      : 'bg-zinc-200 dark:bg-[#222222] text-zinc-700 dark:text-zinc-300'
+                  }`}
+                >
+                  {readingArticle.visibility === 'public' ? (
+                    <Globe className="w-3 h-3" />
+                  ) : (
+                    <Lock className="w-3 h-3" />
+                  )}
+                  <span>
+                    {readingArticle.visibility === 'public'
+                      ? isEn
+                        ? 'Public'
+                        : 'عام للجميع'
+                      : isEn
+                      ? 'Private'
+                      : 'خاص'}
+                  </span>
                 </span>
-                <span dir="ltr" className="font-mono-num">
-                  @{readingArticle.authorUsername}
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-[11px] font-mono-num font-bold">
+                  <Sparkles className="w-3 h-3" />
+                  +{formatU(readingArticle.reward)} U
                 </span>
               </div>
-              <span>·</span>
-              <span className="font-mono-num">
-                {readingArticle.wordCount} {isEn ? 'words' : 'كلمة'}
-              </span>
-              <span>·</span>
-              <span className="inline-flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5" />
-                {Math.max(1, Math.ceil(readingArticle.wordCount / 180))}{' '}
-                {isEn ? 'min read' : 'د قراءة'}
-              </span>
-              <span>·</span>
-              <span>{formatTimestampLocalized(readingArticle.createdAt, lang)}</span>
-            </div>
-          </div>
 
-          <div className="text-sm sm:text-base text-zinc-800 dark:text-zinc-200 leading-8 whitespace-pre-wrap break-words">
-            {readingArticle.content}
+              <h2
+                className={`text-2xl sm:text-4xl font-extrabold text-zinc-950 dark:text-white tracking-tight ${fontCls}`}
+              >
+                {readingArticle.title}
+              </h2>
+
+              {cleanByline && (
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-zinc-200/70 dark:bg-[#181818] border border-zinc-300/70 dark:border-[#2a2a2a] text-sm font-bold text-zinc-900 dark:text-white">
+                  <PenTool className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="text-zinc-500 dark:text-zinc-400 font-semibold">
+                    {isEn ? 'Written by:' : 'بقلم:'}
+                  </span>
+                  <span>{cleanByline}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500 dark:text-zinc-400 pt-1">
+                <div className="flex items-center gap-2">
+                  <UserAvatar
+                    avatar={readingArticle.authorAvatar}
+                    name={readingArticle.authorName}
+                    size="xs"
+                  />
+                  <span className="font-bold text-zinc-900 dark:text-white">
+                    {readingArticle.authorName}
+                  </span>
+                  <span dir="ltr" className="font-mono-num">
+                    @{readingArticle.authorUsername}
+                  </span>
+                </div>
+                <span>·</span>
+                <span className="font-mono-num">
+                  {readingArticle.wordCount} {isEn ? 'words' : 'كلمة'}
+                </span>
+                <span>·</span>
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5" />
+                  {Math.max(1, Math.ceil(readingArticle.wordCount / 180))}{' '}
+                  {isEn ? 'min read' : 'د قراءة'}
+                </span>
+                <span>·</span>
+                <span>{formatTimestampLocalized(readingArticle.createdAt, lang)}</span>
+              </div>
+            </div>
+
+            <div className="text-sm sm:text-base text-zinc-800 dark:text-zinc-200 leading-8 whitespace-pre-wrap break-words">
+              {readingArticle.content}
+            </div>
           </div>
         </article>
       </div>
@@ -507,9 +774,7 @@ export function ArticlesModule({
             <div className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-8 text-center space-y-2">
               <BookOpenText className="w-8 h-8 mx-auto text-zinc-400" />
               <p className="text-sm font-bold text-zinc-900 dark:text-white">
-                {isEn
-                  ? 'No public articles yet'
-                  : 'لا توجد مقالات عامة بعد'}
+                {isEn ? 'No public articles yet' : 'لا توجد مقالات عامة بعد'}
               </p>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 {isEn
@@ -526,54 +791,90 @@ export function ArticlesModule({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {publicArticles.map((article) => (
-                <div
-                  key={article.id}
-                  className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 flex flex-col justify-between gap-4"
-                >
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="px-2 py-0.5 rounded-md bg-zinc-200 dark:bg-[#1e1e1e] text-zinc-800 dark:text-zinc-200 text-[10px] font-bold">
-                        {getArticleCategoryLabel(article.category, isEn)}
-                      </span>
-                      <span className="font-mono-num text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                        {article.wordCount} {isEn ? 'words' : 'كلمة'} · +
-                        {formatU(article.reward)} U
-                      </span>
+              {publicArticles.map((article) => {
+                const hasCover = isValidArticleCoverImage(article.coverImage);
+                const fontCls = getArticleTitleFontClass(article.titleFont);
+                const cleanByline = article.byline?.trim();
+                return (
+                  <div
+                    key={article.id}
+                    className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl overflow-hidden flex flex-col justify-between"
+                  >
+                    {hasCover && (
+                      <div className="relative w-full aspect-[16/9] bg-zinc-200 dark:bg-[#171717] overflow-hidden border-b border-zinc-200 dark:border-[#222222]">
+                        <img
+                          src={article.coverImage}
+                          alt={article.title}
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute top-3 start-3 px-2.5 py-0.5 rounded-md bg-black/70 text-white text-[10px] font-bold backdrop-blur-sm">
+                          {getArticleCategoryLabel(article.category, isEn)}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          {!hasCover ? (
+                            <span className="px-2 py-0.5 rounded-md bg-zinc-200 dark:bg-[#1e1e1e] text-zinc-800 dark:text-zinc-200 text-[10px] font-bold">
+                              {getArticleCategoryLabel(article.category, isEn)}
+                            </span>
+                          ) : (
+                            <span />
+                          )}
+                          <span className="font-mono-num text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                            {article.wordCount} {isEn ? 'words' : 'كلمة'} · +
+                            {formatU(article.reward)} U
+                          </span>
+                        </div>
+
+                        <h3
+                          className={`text-lg sm:text-xl font-extrabold text-zinc-950 dark:text-white line-clamp-2 ${fontCls}`}
+                        >
+                          {article.title}
+                        </h3>
+
+                        {cleanByline && (
+                          <p className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                            <PenTool className="w-3.5 h-3.5 shrink-0" />
+                            <span className="text-zinc-500 dark:text-zinc-400 font-semibold">
+                              {isEn ? 'By' : 'بقلم'}
+                            </span>
+                            <span className="truncate">{cleanByline}</span>
+                          </p>
+                        )}
+
+                        <p className="text-xs text-zinc-600 dark:text-zinc-400 line-clamp-3 leading-relaxed">
+                          {article.content}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-zinc-200 dark:border-[#222222]">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <UserAvatar
+                            avatar={article.authorAvatar}
+                            name={article.authorName}
+                            size="xs"
+                          />
+                          <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 truncate">
+                            {article.authorName}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setReadingArticleId(article.id)}
+                          className="min-h-[36px] px-3 rounded-lg bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Read' : 'قراءة'}</span>
+                        </button>
+                      </div>
                     </div>
-
-                    <h3 className="text-base font-bold text-zinc-950 dark:text-white line-clamp-2">
-                      {article.title}
-                    </h3>
-
-                    <p className="text-xs text-zinc-600 dark:text-zinc-400 line-clamp-3 leading-relaxed">
-                      {article.content}
-                    </p>
                   </div>
-
-                  <div className="flex items-center justify-between gap-2 pt-3 border-t border-zinc-200 dark:border-[#222222]">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <UserAvatar
-                        avatar={article.authorAvatar}
-                        name={article.authorName}
-                        size="xs"
-                      />
-                      <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 truncate">
-                        {article.authorName}
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setReadingArticleId(article.id)}
-                      className="min-h-[36px] px-3 rounded-lg bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Read' : 'قراءة'}</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -592,9 +893,7 @@ export function ArticlesModule({
             <div className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-8 text-center space-y-2">
               <FilePenLine className="w-8 h-8 mx-auto text-zinc-400" />
               <p className="text-sm font-bold text-zinc-900 dark:text-white">
-                {isEn
-                  ? 'You have not written any articles yet'
-                  : 'لم تكتب أي مقال بعد'}
+                {isEn ? 'You have not written any articles yet' : 'لم تكتب أي مقال بعد'}
               </p>
               <button
                 type="button"
@@ -605,112 +904,140 @@ export function ArticlesModule({
               </button>
             </div>
           ) : (
-            myArticles.map((article) => (
-              <div
-                key={article.id}
-                className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="space-y-1.5 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm sm:text-base font-bold text-zinc-950 dark:text-white truncate">
-                      {article.title}
-                    </h3>
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                        article.visibility === 'public'
-                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                          : 'bg-zinc-200 dark:bg-[#222222] text-zinc-700 dark:text-zinc-300'
-                      }`}
-                    >
-                      {article.visibility === 'public' ? (
-                        <Globe className="w-3 h-3" />
-                      ) : (
-                        <Lock className="w-3 h-3" />
-                      )}
-                      <span>
-                        {article.visibility === 'public'
-                          ? isEn
-                            ? 'Public'
-                            : 'للجميع'
-                          : isEn
-                          ? 'Private'
-                          : 'خاص'}
-                      </span>
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    {getArticleCategoryLabel(article.category, isEn)} ·{' '}
-                    <span className="font-mono-num">
-                      {article.wordCount} {isEn ? 'words' : 'كلمة'}
-                    </span>{' '}
-                    ·{' '}
-                    <span className="font-mono-num text-emerald-600 dark:text-emerald-400 font-bold">
-                      +{formatU(article.reward)} U
-                    </span>{' '}
-                    · {formatTimestampLocalized(article.createdAt, lang)}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setReadingArticleId(article.id)}
-                    className="min-h-[36px] px-3 rounded-lg bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>{isEn ? 'Read' : 'قراءة'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={busyId === article.id}
-                    onClick={() => handleToggle(article)}
-                    className="min-h-[36px] px-3 rounded-lg border border-zinc-300 dark:border-[#2c2c2c] text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:border-emerald-500 inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {article.visibility === 'public' ? (
-                      <>
-                        <Lock className="w-3.5 h-3.5" />
-                        <span>{isEn ? 'Private' : 'تحويل لخاص'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Globe className="w-3.5 h-3.5" />
-                        <span>{isEn ? 'Publish' : 'نشر للجميع'}</span>
-                      </>
+            myArticles.map((article) => {
+              const hasCover = isValidArticleCoverImage(article.coverImage);
+              const fontCls = getArticleTitleFontClass(article.titleFont);
+              const cleanByline = article.byline?.trim();
+              return (
+                <div
+                  key={article.id}
+                  className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                    {hasCover && (
+                      <div className="w-24 sm:w-28 aspect-[16/9] rounded-xl overflow-hidden bg-zinc-200 dark:bg-[#171717] border border-zinc-200 dark:border-[#2a2a2a] shrink-0">
+                        <img
+                          src={article.coverImage}
+                          alt={article.title}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
                     )}
-                  </button>
+                    <div className="space-y-1.5 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3
+                          className={`text-base sm:text-lg font-extrabold text-zinc-950 dark:text-white truncate ${fontCls}`}
+                        >
+                          {article.title}
+                        </h3>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                            article.visibility === 'public'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                              : 'bg-zinc-200 dark:bg-[#222222] text-zinc-700 dark:text-zinc-300'
+                          }`}
+                        >
+                          {article.visibility === 'public' ? (
+                            <Globe className="w-3 h-3" />
+                          ) : (
+                            <Lock className="w-3 h-3" />
+                          )}
+                          <span>
+                            {article.visibility === 'public'
+                              ? isEn
+                                ? 'Public'
+                                : 'للجميع'
+                              : isEn
+                              ? 'Private'
+                              : 'خاص'}
+                          </span>
+                        </span>
+                      </div>
 
-                  {confirmDeleteId === article.id ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={busyId === article.id}
-                        onClick={() => handleDelete(article)}
-                        className="min-h-[36px] px-3 rounded-lg bg-red-600 text-white text-xs font-bold cursor-pointer"
-                      >
-                        {isEn ? 'Confirm' : 'تأكيد'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="min-h-[36px] px-3 rounded-lg border border-zinc-300 dark:border-[#2c2c2c] text-xs font-bold text-zinc-700 dark:text-zinc-200 cursor-pointer"
-                      >
-                        {isEn ? 'Cancel' : 'إلغاء'}
-                      </button>
-                    </>
-                  ) : (
+                      {cleanByline && (
+                        <p className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                          <PenTool className="w-3 h-3 shrink-0" />
+                          <span>
+                            {isEn ? 'By' : 'بقلم'} {cleanByline}
+                          </span>
+                        </p>
+                      )}
+
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {getArticleCategoryLabel(article.category, isEn)} ·{' '}
+                        <span className="font-mono-num">
+                          {article.wordCount} {isEn ? 'words' : 'كلمة'}
+                        </span>{' '}
+                        ·{' '}
+                        <span className="font-mono-num text-emerald-600 dark:text-emerald-400 font-bold">
+                          +{formatU(article.reward)} U
+                        </span>{' '}
+                        · {formatTimestampLocalized(article.createdAt, lang)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteId(article.id)}
-                      className="min-h-[36px] px-3 rounded-lg border border-zinc-300 dark:border-[#2c2c2c] text-xs font-bold text-red-600 dark:text-red-400 hover:border-red-500 inline-flex items-center gap-1.5 cursor-pointer"
+                      onClick={() => setReadingArticleId(article.id)}
+                      className="min-h-[36px] px-3 rounded-lg bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Delete' : 'حذف'}</span>
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Read' : 'قراءة'}</span>
                     </button>
-                  )}
+
+                    <button
+                      type="button"
+                      disabled={busyId === article.id}
+                      onClick={() => handleToggle(article)}
+                      className="min-h-[36px] px-3 rounded-lg border border-zinc-300 dark:border-[#2c2c2c] text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:border-emerald-500 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {article.visibility === 'public' ? (
+                        <>
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Private' : 'تحويل لخاص'}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Globe className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Publish' : 'نشر للجميع'}</span>
+                        </>
+                      )}
+                    </button>
+
+                    {confirmDeleteId === article.id ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyId === article.id}
+                          onClick={() => handleDelete(article)}
+                          className="min-h-[36px] px-3 rounded-lg bg-red-600 text-white text-xs font-bold cursor-pointer"
+                        >
+                          {isEn ? 'Confirm' : 'تأكيد'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="min-h-[36px] px-3 rounded-lg border border-zinc-300 dark:border-[#2c2c2c] text-xs font-bold text-zinc-700 dark:text-zinc-200 cursor-pointer"
+                        >
+                          {isEn ? 'Cancel' : 'إلغاء'}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(article.id)}
+                        className="min-h-[36px] px-3 rounded-lg border border-zinc-300 dark:border-[#2c2c2c] text-xs font-bold text-red-600 dark:text-red-400 hover:border-red-500 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{isEn ? 'Delete' : 'حذف'}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
@@ -718,7 +1045,7 @@ export function ArticlesModule({
       {/* Write New Article Tab */}
       {subTab === 'write' && (
         <form onSubmit={handlePublish} className="space-y-5">
-          <div className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-4">
+          <div className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-base font-bold text-zinc-950 dark:text-white">
                 {isEn
@@ -733,10 +1060,113 @@ export function ArticlesModule({
               </span>
             </div>
 
+            {/* Cover Thumbnail Uploader */}
+            <div className="space-y-2">
+              <label className="flex items-center gap-1.5 text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                <ImagePlus className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>
+                  {isEn
+                    ? 'Article Thumbnail / Cover Image (optional)'
+                    : 'صورة مصغّرة للمقال (اختياري)'}
+                </span>
+              </label>
+
+              <input
+                ref={coverInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleCoverFileChange}
+                className="hidden"
+              />
+
+              {coverImage ? (
+                <div className="relative w-full aspect-[16/9] max-h-[280px] rounded-2xl overflow-hidden border border-zinc-300 dark:border-[#2c2c2c] bg-zinc-200 dark:bg-[#171717]">
+                  <img
+                    src={coverImage}
+                    alt={title || (isEn ? 'Cover preview' : 'معاينة الصورة المصغّرة')}
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent pointer-events-none" />
+                  <div className="absolute top-3 end-3 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => coverInputRef.current?.click()}
+                      className="min-h-[34px] px-3 rounded-lg bg-black/75 hover:bg-black text-white text-xs font-bold backdrop-blur-sm cursor-pointer"
+                    >
+                      {isEn ? 'Change' : 'تغيير الصورة'}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={isEn ? 'Remove thumbnail' : 'إزالة الصورة'}
+                      onClick={() => {
+                        setCoverImage(undefined);
+                        setCoverError(null);
+                      }}
+                      className="w-[34px] h-[34px] rounded-lg bg-red-600/90 hover:bg-red-600 text-white inline-flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="absolute bottom-3 inset-x-4 space-y-1 pointer-events-none">
+                    <p
+                      className={`text-lg sm:text-2xl font-extrabold text-white drop-shadow line-clamp-2 ${getArticleTitleFontClass(
+                        titleFont
+                      )}`}
+                    >
+                      {title.trim() ||
+                        (isEn
+                          ? 'Your eye-catching headline appears here'
+                          : 'عنوان مقالك الجاذب سيظهر هنا')}
+                    </p>
+                    {byline.trim() && (
+                      <p className="inline-flex items-center gap-1 text-xs font-bold text-emerald-300">
+                        <PenTool className="w-3 h-3" />
+                        <span>
+                          {isEn ? 'By' : 'بقلم'} {byline.trim()}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isCompressingCover}
+                  onClick={() => coverInputRef.current?.click()}
+                  className="w-full min-h-[120px] rounded-2xl border-2 border-dashed border-zinc-300 dark:border-[#303030] hover:border-emerald-500 dark:hover:border-emerald-500 bg-white dark:bg-[#141414] px-4 py-6 flex flex-col items-center justify-center gap-2 text-center transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 inline-flex items-center justify-center">
+                    <ImagePlus className="w-5 h-5" />
+                  </div>
+                  <p className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-white">
+                    {isCompressingCover
+                      ? isEn
+                        ? 'Processing image...'
+                        : 'جارٍ تجهيز وضغط الصورة...'
+                      : isEn
+                      ? 'Click to upload a thumbnail image (16:9)'
+                      : 'اضغط لرفع صورة مصغّرة للمقال (JPG / PNG / WebP)'}
+                  </p>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {isEn
+                      ? 'Automatically cropped & compressed for fast loading'
+                      : 'يتم قصها وضغطها تلقائياً لتظهر بشكل جذاب وسريع التحميل'}
+                  </p>
+                </button>
+              )}
+
+              {coverError && (
+                <p className="text-xs font-bold text-red-600 dark:text-red-400">
+                  {coverError}
+                </p>
+              )}
+            </div>
+
+            {/* Title & Field */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2 space-y-1.5">
                 <label className="block text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                  {isEn ? 'Article Title' : 'عنوان المقال'}
+                  {isEn ? 'Eye-Catching Article Title' : 'عنوان المقال الجاذب'}
                 </label>
                 <input
                   type="text"
@@ -748,7 +1178,9 @@ export function ArticlesModule({
                       ? 'e.g. How Newton’s Laws Explain Motion'
                       : 'مثال: ملخص فهمي لقوانين نيوتن للحركة'
                   }
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2c2c2c] text-sm text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                  className={`w-full min-h-[48px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2c2c2c] text-base sm:text-lg font-bold text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500 ${getArticleTitleFontClass(
+                    titleFont
+                  )}`}
                 />
               </div>
 
@@ -759,7 +1191,7 @@ export function ArticlesModule({
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value as ArticleCategory)}
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2c2c2c] text-sm text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                  className="w-full min-h-[48px] px-3 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2c2c2c] text-sm text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
                 >
                   {ARTICLE_CATEGORIES.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -767,6 +1199,82 @@ export function ArticlesModule({
                     </option>
                   ))}
                 </select>
+              </div>
+            </div>
+
+            {/* Title Font Selector */}
+            <div className="space-y-2">
+              <label className="flex items-center gap-1.5 text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                <Type className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>{isEn ? 'Headline Font Style' : 'اختر خط العنوان'}</span>
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                {ARTICLE_TITLE_FONTS.map((f) => {
+                  const selected = titleFont === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setTitleFont(f.id)}
+                      className={`p-2.5 rounded-xl border text-center transition-colors cursor-pointer space-y-0.5 ${
+                        selected
+                          ? 'border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : 'border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#141414] text-zinc-800 dark:text-zinc-200 hover:border-zinc-400 dark:hover:border-zinc-600'
+                      }`}
+                    >
+                      <span className={`block text-sm font-bold ${f.className}`}>
+                        {isEn ? f.sampleEn : f.sampleAr}
+                      </span>
+                      <span className="block text-[10px] text-zinc-500 dark:text-zinc-400">
+                        {isEn ? f.en : f.ar}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Byline ("بقلم") Field */}
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                  <PenTool className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>
+                    {isEn
+                      ? 'Written by / Pen Name (optional)'
+                      : 'بقلم / اسم الكاتب (اختياري)'}
+                  </span>
+                </label>
+                {defaultAuthorName && byline.trim() !== defaultAuthorName && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setByline(defaultAuthorName.slice(0, ARTICLE_MAX_BYLINE_LENGTH))
+                    }
+                    className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    {isEn
+                      ? `Use "${defaultAuthorName}"`
+                      : `استخدام اسمي: ${defaultAuthorName}`}
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <span className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                  {isEn ? 'By:' : 'بقلم:'}
+                </span>
+                <input
+                  type="text"
+                  maxLength={ARTICLE_MAX_BYLINE_LENGTH}
+                  value={byline}
+                  onChange={(e) => setByline(e.target.value)}
+                  placeholder={
+                    isEn
+                      ? 'Enter the author name to display on the article...'
+                      : 'اكتب اسم الشخص الذي سيظهر أسفل العنوان...'
+                  }
+                  className="w-full min-h-[44px] ps-14 pe-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2c2c2c] text-sm font-semibold text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                />
               </div>
             </div>
 
@@ -871,14 +1379,12 @@ export function ArticlesModule({
             </div>
 
             {error && (
-              <p className="text-xs font-bold text-red-600 dark:text-red-400">
-                {error}
-              </p>
+              <p className="text-xs font-bold text-red-600 dark:text-red-400">{error}</p>
             )}
 
             <button
               type="submit"
-              disabled={isPublishing}
+              disabled={isPublishing || isCompressingCover}
               className="w-full sm:w-auto min-h-[48px] px-6 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
             >
               {visibility === 'public' ? (

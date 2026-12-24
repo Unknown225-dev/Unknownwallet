@@ -48,6 +48,7 @@ import {
 import {
   ArticleCategory,
   ArticleRecord,
+  ArticleTitleFont,
   ArticleVisibility,
   CommunityPost,
   FeedbackCategory,
@@ -2083,11 +2084,42 @@ const VALID_ARTICLE_CATEGORIES: ArticleCategory[] = [
   'other',
 ];
 
+const VALID_ARTICLE_TITLE_FONTS: ArticleTitleFont[] = [
+  'default',
+  'amiri',
+  'kufi',
+  'ruqaa',
+  'changa',
+  'tajawal',
+  'pixel',
+];
+
+function isSafeArticleCoverUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 48000) return false;
+  return (
+    /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed) ||
+    /^https:\/\/.{1,492}$/.test(trimmed)
+  );
+}
+
 function mapArticleDoc(id: string, row: Record<string, unknown>): ArticleRecord {
   const rawCat = String(row.category || 'other') as ArticleCategory;
   const safeCat: ArticleCategory = VALID_ARTICLE_CATEGORIES.includes(rawCat)
     ? rawCat
     : 'other';
+  const rawFont = String(row.titleFont || 'default') as ArticleTitleFont;
+  const safeFont: ArticleTitleFont = VALID_ARTICLE_TITLE_FONTS.includes(rawFont)
+    ? rawFont
+    : 'default';
+  const safeByline =
+    typeof row.byline === 'string' && row.byline.trim()
+      ? row.byline.trim().slice(0, 80)
+      : undefined;
+  const safeCover = isSafeArticleCoverUrl(row.coverImage)
+    ? row.coverImage.trim()
+    : undefined;
   return {
     id: String(row.id || id),
     authorUid: String(row.authorUid || ''),
@@ -2097,6 +2129,9 @@ function mapArticleDoc(id: string, row: Record<string, unknown>): ArticleRecord 
       typeof row.authorAvatar === 'string' && row.authorAvatar.trim()
         ? row.authorAvatar.trim()
         : undefined,
+    byline: safeByline,
+    coverImage: safeCover,
+    titleFont: safeFont,
     title: String(row.title || ''),
     category: safeCat,
     content: String(row.content || ''),
@@ -2220,6 +2255,15 @@ export async function createArticleFirestore(article: ArticleRecord): Promise<vo
     article.authorAvatar.length <= 32000
   ) {
     payload.authorAvatar = article.authorAvatar.trim();
+  }
+  if (article.byline && article.byline.trim()) {
+    payload.byline = article.byline.trim().slice(0, 80);
+  }
+  if (isSafeArticleCoverUrl(article.coverImage)) {
+    payload.coverImage = article.coverImage.trim();
+  }
+  if (article.titleFont && VALID_ARTICLE_TITLE_FONTS.includes(article.titleFont)) {
+    payload.titleFont = article.titleFont;
   }
   try {
     await setDoc(doc(db, 'articles', safeId), payload);

@@ -49,10 +49,12 @@ import { ActivityFeed } from './components/ActivityFeed';
 import { AdminPanel } from './components/AdminPanel';
 import {
   analyzeArticleText,
+  ARTICLE_MAX_BYLINE_LENGTH,
   ARTICLE_MIN_UNIQUE_WORDS,
   ARTICLE_MIN_WORDS,
   ArticlesModule,
   CreateArticleInput,
+  isValidArticleCoverImage,
 } from './components/ArticlesModule';
 import { ApkAuthBridge } from './components/ApkAuthBridge';
 import { AuthGate } from './components/AuthGate';
@@ -2663,6 +2665,11 @@ export default function App() {
     const myUid = toMemberUid(activeUser.id);
     const nowIso = new Date().toISOString();
     const reward = analysis.reward;
+    const cleanByline = input.byline?.trim().slice(0, ARTICLE_MAX_BYLINE_LENGTH);
+    const safeCover =
+      input.coverImage && isValidArticleCoverImage(input.coverImage)
+        ? input.coverImage.trim()
+        : undefined;
     const newArticle: ArticleRecord = {
       id: `art-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       authorUid: myUid,
@@ -2672,6 +2679,9 @@ export default function App() {
         activeUser.avatar && activeUser.avatar.length <= 32000
           ? activeUser.avatar
           : undefined,
+      byline: cleanByline || undefined,
+      coverImage: safeCover,
+      titleFont: input.titleFont ?? 'default',
       title: cleanTitle,
       category: input.category,
       content: cleanContent,
@@ -6081,6 +6091,7 @@ export default function App() {
         {activeTab === 'articles' && (
           <ArticlesModule
             currentMemberUid={currentMemberUid}
+            defaultAuthorName={activeUser.name}
             isAdmin={isAdmin}
             canModerate={isAdmin || isCurrentGoogleSiteOwner}
             articles={mergedArticles}

@@ -413,12 +413,24 @@ export type ArticleCategory =
 
 export type ArticleVisibility = 'public' | 'private';
 
+export type ArticleTitleFont =
+  | 'default'
+  | 'amiri'
+  | 'kufi'
+  | 'ruqaa'
+  | 'changa'
+  | 'tajawal'
+  | 'pixel';
+
 export interface ArticleRecord {
   id: string;
   authorUid: string;
   authorName: string;
   authorUsername: string;
   authorAvatar?: string;
+  byline?: string;
+  coverImage?: string;
+  titleFont?: ArticleTitleFont;
   title: string;
   category: ArticleCategory;
   content: string;
