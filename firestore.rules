@@ -1278,6 +1278,29 @@ service cloud.firestore {
             && existing().status == 'pending'));
     }
 
+    function isValidArticleSourceItem(item) {
+      return item is map
+        && item.keys().hasAll(['title', 'url'])
+        && item.keys().hasOnly(['title', 'url'])
+        && item.title is string
+        && item.title.size() >= 1
+        && item.title.size() <= 80
+        && isValidSafeHttpsLink(item.url);
+    }
+
+    function isValidArticleSources(list) {
+      return list is list
+        && list.size() <= 8
+        && (list.size() < 1 || isValidArticleSourceItem(list[0]))
+        && (list.size() < 2 || isValidArticleSourceItem(list[1]))
+        && (list.size() < 3 || isValidArticleSourceItem(list[2]))
+        && (list.size() < 4 || isValidArticleSourceItem(list[3]))
+        && (list.size() < 5 || isValidArticleSourceItem(list[4]))
+        && (list.size() < 6 || isValidArticleSourceItem(list[5]))
+        && (list.size() < 7 || isValidArticleSourceItem(list[6]))
+        && (list.size() < 8 || isValidArticleSourceItem(list[7]));
+    }
+
     function isValidArticle(data, articleId) {
       return data.keys().hasAll([
           'id',
@@ -1305,6 +1328,7 @@ service cloud.firestore {
           'title',
           'category',
           'content',
+          'sources',
           'wordCount',
           'reward',
           'visibility',
@@ -1335,6 +1359,7 @@ service cloud.firestore {
         && data.content is string
         && data.content.size() >= 10
         && data.content.size() <= 20000
+        && (!('sources' in data) || isValidArticleSources(data.sources))
         && data.wordCount is int
         && data.wordCount >= 30
         && data.wordCount <= 5000
@@ -1375,7 +1400,7 @@ service cloud.firestore {
         && incoming().reward == existing().reward
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'title', 'titleFont', 'byline', 'coverImage', 'category', 'content', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'title', 'titleFont', 'byline', 'coverImage', 'category', 'content', 'sources', 'updatedAt']);
       allow delete: if isValidId(articleId)
         && (isSiteOwner()
           || (isVerifiedUser() && existing().authorUid == request.auth.uid));
@@ -1899,6 +1924,212 @@ service cloud.firestore {
         && isValidDigitalOrder(incoming(), orderId)
         && incoming().id == existing().id
         && incoming().productId == existing().productId
+        && incoming().buyerUid == existing().buyerUid
+        && incoming().sellerUid == existing().sellerUid
+        && incoming().participantUids == existing().participantUids
+        && incoming().priceUollar == existing().priceUollar
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().sellerPaid == false
+        && request.auth.uid == existing().sellerUid
+        && incoming().sellerPaid == true
+        && incoming().diff(existing()).affectedKeys().hasOnly(['sellerPaid', 'updatedAt']);
+      allow delete: if isValidId(orderId) && isSiteOwner();
+    }
+
+    // === USER-CODED LIGHTWEIGHT GAMES MARKETPLACE ===
+    function isValidDevGameLanguage(lang) {
+      return lang is string && lang in ['html_js', 'typescript', 'python', 'lua', 'gdscript', 'csharp', 'cpp', 'scratch', 'other'];
+    }
+
+    function isValidDevGamePriceForLang(lang, price) {
+      return price is number && price >= 1 && (
+        (lang == 'scratch' && price <= 40)
+        || (lang == 'html_js' && price <= 60)
+        || (lang == 'typescript' && price <= 100)
+        || (lang == 'python' && price <= 120)
+        || (lang == 'lua' && price <= 150)
+        || (lang == 'gdscript' && price <= 180)
+        || (lang == 'csharp' && price <= 250)
+        || (lang == 'cpp' && price <= 300)
+        || (lang == 'other' && price <= 100)
+      );
+    }
+
+    function isValidDevGame(data, gameId) {
+      return data.keys().hasAll([
+          'id', 'sellerUid', 'sellerName', 'sellerUsername', 'title', 'language',
+          'description', 'priceUollar', 'hasInlineCode', 'hasDownloadLink',
+          'active', 'salesCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'sellerUid', 'sellerName', 'sellerUsername', 'sellerAvatar',
+          'title', 'language', 'description', 'controlsNote', 'priceUollar',
+          'coverImage', 'demoUrl', 'hasInlineCode', 'hasDownloadLink',
+          'hasApk', 'apkFileName', 'apkSizeBytes', 'apkVersion',
+          'apkPackageName', 'apkSha256',
+          'active', 'salesCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == gameId
+        && data.sellerUid is string && isValidId(data.sellerUid)
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 100
+        && data.sellerUsername is string && data.sellerUsername.size() >= 1 && data.sellerUsername.size() <= 64
+        && data.sellerUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && (!('sellerAvatar' in data) || (data.sellerAvatar is string && data.sellerAvatar.size() <= 32000))
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 100
+        && isValidDevGameLanguage(data.language)
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1000
+        && (!('controlsNote' in data) || (data.controlsNote is string && data.controlsNote.size() <= 500))
+        && isValidDevGamePriceForLang(data.language, data.priceUollar)
+        && (!('coverImage' in data) || isValidPreviewImageData(data.coverImage))
+        && (!('demoUrl' in data) || isValidSafeHttpsLink(data.demoUrl))
+        && data.hasInlineCode is bool
+        && data.hasDownloadLink is bool
+        && (!('hasApk' in data) || data.hasApk is bool)
+        && (!('apkFileName' in data) || (data.apkFileName is string && data.apkFileName.size() >= 1 && data.apkFileName.size() <= 120))
+        && (!('apkSizeBytes' in data) || (data.apkSizeBytes is int && data.apkSizeBytes >= 1 && data.apkSizeBytes <= 2097152000))
+        && (!('apkVersion' in data) || (data.apkVersion is string && data.apkVersion.size() >= 1 && data.apkVersion.size() <= 32))
+        && (!('apkPackageName' in data) || (data.apkPackageName is string && data.apkPackageName.size() >= 3 && data.apkPackageName.size() <= 120 && data.apkPackageName.matches('^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$')))
+        && (!('apkSha256' in data) || (data.apkSha256 is string && data.apkSha256.size() == 64 && data.apkSha256.matches('^[a-fA-F0-9]{64}$')))
+        && (data.hasInlineCode == true || data.hasDownloadLink == true || (('hasApk' in data) && data.hasApk == true))
+        && data.active is bool
+        && data.salesCount is int && data.salesCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDevGameSecret(data, gameId) {
+      return data.keys().hasAll(['gameId', 'sellerUid', 'updatedAt'])
+        && data.keys().hasOnly(['gameId', 'sellerUid', 'sourceCode', 'downloadUrl', 'apkUrl', 'accessNote', 'updatedAt'])
+        && data.gameId is string && isValidId(data.gameId) && data.gameId == gameId
+        && data.sellerUid is string && isValidId(data.sellerUid)
+        && (!('sourceCode' in data) || (data.sourceCode is string && data.sourceCode.size() >= 10 && data.sourceCode.size() <= 60000))
+        && (!('downloadUrl' in data) || isValidSafeHttpsLink(data.downloadUrl))
+        && (!('apkUrl' in data) || isValidSafeHttpsLink(data.apkUrl))
+        && (('sourceCode' in data) || ('downloadUrl' in data) || ('apkUrl' in data))
+        && (!('accessNote' in data) || (data.accessNote is string && data.accessNote.size() <= 500))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDevGameOrder(data, orderId) {
+      return data.keys().hasAll([
+          'id', 'gameId', 'title', 'language', 'buyerUid', 'buyerName',
+          'buyerUsername', 'sellerUid', 'sellerName', 'sellerUsername',
+          'participantUids', 'priceUollar', 'sellerPaid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'gameId', 'title', 'language', 'buyerUid', 'buyerName',
+          'buyerUsername', 'sellerUid', 'sellerName', 'sellerUsername',
+          'participantUids', 'priceUollar', 'sellerPaid', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == orderId
+        && data.gameId is string && isValidId(data.gameId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && isValidDevGameLanguage(data.language)
+        && data.buyerUid is string && isValidId(data.buyerUid)
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 100
+        && data.buyerUsername is string && data.buyerUsername.size() >= 1 && data.buyerUsername.size() <= 64
+        && data.buyerUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.sellerUid is string && isValidId(data.sellerUid)
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 100
+        && data.sellerUsername is string && data.sellerUsername.size() >= 1 && data.sellerUsername.size() <= 64
+        && data.sellerUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.buyerUid != data.sellerUid
+        && data.id == data.buyerUid + '_' + data.gameId
+        && data.participantUids is list && data.participantUids.size() == 2
+        && data.participantUids[0] is string && data.participantUids[1] is string
+        && data.buyerUid in data.participantUids
+        && data.sellerUid in data.participantUids
+        && isValidDevGamePriceForLang(data.language, data.priceUollar)
+        && data.sellerPaid is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /dev_games/{gameId} {
+      allow get: if isValidId(gameId) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+      allow create: if isValidId(gameId)
+        && isVerifiedUser()
+        && isValidDevGame(incoming(), gameId)
+        && incoming().sellerUid == request.auth.uid
+        && incoming().salesCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(gameId)
+        && isVerifiedUser()
+        && isValidDevGame(incoming(), gameId)
+        && incoming().id == existing().id
+        && incoming().sellerUid == existing().sellerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          ((existing().sellerUid == request.auth.uid || isSiteOwner())
+            && incoming().salesCount == existing().salesCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'language', 'description', 'controlsNote', 'priceUollar',
+              'coverImage', 'demoUrl', 'hasInlineCode', 'hasDownloadLink',
+              'hasApk', 'apkFileName', 'apkSizeBytes', 'apkVersion',
+              'apkPackageName', 'apkSha256',
+              'active', 'updatedAt'
+            ]))
+          || (incoming().salesCount == existing().salesCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['salesCount', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/dev_game_orders/$(request.auth.uid + '_' + gameId)))
+        );
+      allow delete: if isValidId(gameId)
+        && (isSiteOwner() || (isVerifiedUser() && existing().sellerUid == request.auth.uid));
+
+      match /secret/{docId} {
+        allow get: if isValidId(gameId) && docId == 'source'
+          && isVerifiedUser()
+          && (isSiteOwner()
+            || existing().sellerUid == request.auth.uid
+            || exists(/databases/$(database)/documents/dev_game_orders/$(request.auth.uid + '_' + gameId)));
+        allow list: if false;
+        allow create: if isValidId(gameId) && docId == 'source'
+          && isVerifiedUser()
+          && isValidDevGameSecret(incoming(), gameId)
+          && incoming().sellerUid == request.auth.uid
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/dev_games/$(gameId))
+          && getAfter(/databases/$(database)/documents/dev_games/$(gameId)).data.sellerUid == request.auth.uid;
+        allow update: if isValidId(gameId) && docId == 'source'
+          && isVerifiedUser()
+          && isValidDevGameSecret(incoming(), gameId)
+          && existing().sellerUid == request.auth.uid
+          && incoming().sellerUid == existing().sellerUid
+          && incoming().gameId == existing().gameId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['sourceCode', 'downloadUrl', 'apkUrl', 'accessNote', 'updatedAt']);
+        allow delete: if isValidId(gameId) && docId == 'source'
+          && (isSiteOwner() || (isVerifiedUser() && existing().sellerUid == request.auth.uid));
+      }
+    }
+
+    match /dev_game_orders/{orderId} {
+      allow get: if isValidId(orderId)
+        && (isSiteOwner() || (isVerifiedUser() && request.auth.uid in existing().participantUids));
+      allow list: if isSiteOwner()
+        || (isVerifiedUser() && request.auth.uid in resource.data.participantUids);
+      allow create: if isValidId(orderId)
+        && isVerifiedUser()
+        && isValidDevGameOrder(incoming(), orderId)
+        && incoming().buyerUid == request.auth.uid
+        && incoming().sellerPaid == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/dev_games/$(incoming().gameId))
+        && get(/databases/$(database)/documents/dev_games/$(incoming().gameId)).data.active == true
+        && get(/databases/$(database)/documents/dev_games/$(incoming().gameId)).data.sellerUid == incoming().sellerUid
+        && get(/databases/$(database)/documents/dev_games/$(incoming().gameId)).data.priceUollar == incoming().priceUollar
+        && get(/databases/$(database)/documents/dev_games/$(incoming().gameId)).data.title == incoming().title
+        && get(/databases/$(database)/documents/dev_games/$(incoming().gameId)).data.language == incoming().language;
+      allow update: if isValidId(orderId)
+        && isVerifiedUser()
+        && isValidDevGameOrder(incoming(), orderId)
+        && incoming().id == existing().id
+        && incoming().gameId == existing().gameId
         && incoming().buyerUid == existing().buyerUid
         && incoming().sellerUid == existing().sellerUid
         && incoming().participantUids == existing().participantUids

@@ -888,6 +888,17 @@
         "title": { "type": "string" },
         "category": { "type": "string", "enum": ["science", "programming", "math", "physics", "history", "religion", "self_dev", "other"] },
         "content": { "type": "string" },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": { "type": "string", "maxLength": 80 },
+              "url": { "type": "string", "maxLength": 400 }
+            },
+            "required": ["title", "url"]
+          }
+        },
         "wordCount": { "type": "integer" },
         "reward": { "type": "number" },
         "visibility": { "type": "string", "enum": ["public", "private"] },
@@ -1078,6 +1089,76 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "productId", "title", "category", "buyerUid", "buyerName", "buyerUsername", "sellerUid", "sellerName", "sellerUsername", "participantUids", "priceUollar", "sellerPaid", "createdAt", "updatedAt"]
+    },
+    "DevGame": {
+      "title": "DevGame",
+      "description": "Public listing for a user-coded lightweight game priced according to its programming language.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sellerUid": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "maxLength": 100 },
+        "sellerUsername": { "type": "string", "maxLength": 64 },
+        "sellerAvatar": { "type": "string", "maxLength": 32000 },
+        "title": { "type": "string", "maxLength": 100 },
+        "language": { "type": "string", "enum": ["html_js", "typescript", "python", "lua", "gdscript", "csharp", "cpp", "scratch", "other"] },
+        "description": { "type": "string", "maxLength": 1000 },
+        "controlsNote": { "type": "string", "maxLength": 500 },
+        "priceUollar": { "type": "number" },
+        "coverImage": { "type": "string", "maxLength": 48000 },
+        "demoUrl": { "type": "string", "maxLength": 400 },
+        "hasInlineCode": { "type": "boolean" },
+        "hasDownloadLink": { "type": "boolean" },
+        "hasApk": { "type": "boolean" },
+        "apkFileName": { "type": "string", "maxLength": 120 },
+        "apkSizeBytes": { "type": "integer" },
+        "apkVersion": { "type": "string", "maxLength": 32 },
+        "apkPackageName": { "type": "string", "maxLength": 120 },
+        "apkSha256": { "type": "string", "maxLength": 64, "pattern": "^[a-fA-F0-9]{64}$" },
+        "active": { "type": "boolean" },
+        "salesCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sellerUid", "sellerName", "sellerUsername", "title", "language", "description", "priceUollar", "hasInlineCode", "hasDownloadLink", "active", "salesCount", "createdAt", "updatedAt"]
+    },
+    "DevGameSecret": {
+      "title": "DevGameSecret",
+      "description": "Protected source code, download link, and Android APK link for a user-coded game, readable only by seller, site owner, or verified buyers.",
+      "type": "object",
+      "properties": {
+        "gameId": { "type": "string", "maxLength": 128 },
+        "sellerUid": { "type": "string", "maxLength": 128 },
+        "sourceCode": { "type": "string", "maxLength": 60000 },
+        "downloadUrl": { "type": "string", "maxLength": 400 },
+        "apkUrl": { "type": "string", "maxLength": 400 },
+        "accessNote": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["gameId", "sellerUid", "updatedAt"]
+    },
+    "DevGameOrder": {
+      "title": "DevGameOrder",
+      "description": "Verified purchase order for a user-coded game keyed deterministically by buyerUid_gameId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "gameId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 100 },
+        "language": { "type": "string", "enum": ["html_js", "typescript", "python", "lua", "gdscript", "csharp", "cpp", "scratch", "other"] },
+        "buyerUid": { "type": "string", "maxLength": 128 },
+        "buyerName": { "type": "string", "maxLength": 100 },
+        "buyerUsername": { "type": "string", "maxLength": 64 },
+        "sellerUid": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "maxLength": 100 },
+        "sellerUsername": { "type": "string", "maxLength": 64 },
+        "participantUids": { "type": "array", "items": { "type": "string" } },
+        "priceUollar": { "type": "number" },
+        "sellerPaid": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "gameId", "title", "language", "buyerUid", "buyerName", "buyerUsername", "sellerUid", "sellerName", "sellerUsername", "participantUids", "priceUollar", "sellerPaid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1168,6 +1249,18 @@
     "/digital_orders/{orderId}": {
       "schema": { "$ref": "#/entities/DigitalOrder" },
       "description": "Scoped digital product purchase records keyed by buyerUid_productId"
+    },
+    "/dev_games/{gameId}": {
+      "schema": { "$ref": "#/entities/DevGame" },
+      "description": "Public storefront catalog of user-coded lightweight games priced by programming language"
+    },
+    "/dev_games/{gameId}/secret/{docId}": {
+      "schema": { "$ref": "#/entities/DevGameSecret" },
+      "description": "Protected source code and download link unlocked only after purchase"
+    },
+    "/dev_game_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/DevGameOrder" },
+      "description": "Scoped dev game purchase records keyed by buyerUid_gameId"
     }
   }
 }

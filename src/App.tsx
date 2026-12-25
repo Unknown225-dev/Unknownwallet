@@ -79,6 +79,10 @@ import {
   normalizeWhatsappInput,
   SubmitFreelanceBidInput,
 } from './components/FreelanceModule';
+import {
+  CreateDevGameInput,
+  getDevGameLanguageMeta,
+} from './components/DevGamesMarketplace';
 import { FriendsHub } from './components/FriendsHub';
 import { GamesModule } from './components/GamesModule';
 import { GroupsHub } from './components/GroupsHub';
@@ -128,6 +132,7 @@ import {
   claimLimitedDropToFirestore,
   completeGroupTaskFirestore,
   createArticleFirestore,
+  createDevGameFirestore,
   createDigitalProductFirestore,
   createFreelanceOrderFirestore,
   createFreelanceRequestFirestore,
@@ -138,6 +143,7 @@ import {
   createQuizFirestore,
   db,
   deleteArticleFirestore,
+  deleteDevGameFirestore,
   deleteDigitalProductFirestore,
   deleteFreelanceRequestFirestore,
   deleteFreelanceServiceFirestore,
@@ -146,6 +152,7 @@ import {
   deleteQuizFirestore,
   claimBroadcastQuizFirestore,
   extractAuthResultFromDeepLink,
+  fetchDevGameSecretFirestore,
   fetchDigitalProductSecretFirestore,
   fetchMemberProfilesFromFirestore,
   fetchQuizByIdFirestore,
@@ -154,8 +161,10 @@ import {
   incrementFreelanceServiceCompletedFirestore,
   isNativeApp,
   loadOrCreateGoogleWallet,
+  markDevGameOrderSellerPaidFirestore,
   markDigitalOrderSellerPaidFirestore,
   publishCommunityPostToFirestore,
+  purchaseDevGameFirestore,
   purchaseDigitalProductFirestore,
   removeFriendshipFirestore,
   removeGroupMemberFirestore,
@@ -169,6 +178,8 @@ import {
   signOutFirebase,
   submitFreelanceBidFirestore,
   subscribeArticlesForUser,
+  subscribeDevGameOrdersForUser,
+  subscribeDevGames,
   subscribeDigitalOrdersForUser,
   subscribeDigitalProducts,
   subscribeFreelanceOrdersForUser,
@@ -186,6 +197,7 @@ import {
   submitTargetedQuizFirestore,
   syncMemberProfileToFirestore,
   syncWalletToFirestore,
+  toggleDevGameActiveFirestore,
   toggleDigitalProductActiveFirestore,
   toggleFreelanceServiceActiveFirestore,
   toggleGroupTaskActiveFirestore,
@@ -255,6 +267,9 @@ import {
   CommunityPost,
   CommunityState,
   ConditionalTransfer,
+  DevGameOrderRecord,
+  DevGameRecord,
+  DevGameSecret,
   DigitalOrderRecord,
   DigitalProductRecord,
   DigitalProductSecret,
@@ -410,6 +425,10 @@ export default function App() {
   const [remoteDigitalOrders, setRemoteDigitalOrders] = useState<
     DigitalOrderRecord[]
   >([]);
+  const [remoteDevGames, setRemoteDevGames] = useState<DevGameRecord[]>([]);
+  const [remoteDevGameOrders, setRemoteDevGameOrders] = useState<
+    DevGameOrderRecord[]
+  >([]);
   const [externalQuizToOpen, setExternalQuizToOpen] = useState<QuizRecord | null>(null);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
 
@@ -419,6 +438,7 @@ export default function App() {
   const reconciledChallengeIdsRef = useRef<Set<string>>(new Set());
   const reconciledFreelanceOrderIdsRef = useRef<Set<string>>(new Set());
   const reconciledDigitalOrderIdsRef = useRef<Set<string>>(new Set());
+  const reconciledDevGameOrderIdsRef = useRef<Set<string>>(new Set());
   const lastAdminActivityRef = useRef<number>(Date.now());
 
   useEffect(() => {
@@ -766,6 +786,11 @@ export default function App() {
       fbUid,
       setRemoteDigitalOrders
     );
+    const unsubDevGames = subscribeDevGames(setRemoteDevGames);
+    const unsubDevGameOrders = subscribeDevGameOrdersForUser(
+      fbUid,
+      setRemoteDevGameOrders
+    );
 
     return () => {
       unsubFriendships();
@@ -778,6 +803,8 @@ export default function App() {
       unsubFreelanceOrders();
       unsubDigitalProducts();
       unsubDigitalOrders();
+      unsubDevGames();
+      unsubDevGameOrders();
     };
   }, [activeUser?.id, activeUser?.authProvider, activeUser?.email]);
 
@@ -1080,6 +1107,59 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remoteDigitalOrders, activeUser?.id]);
 
+  // Auto-reconcile seller payouts for Dev Games Marketplace orders
+  useEffect(() => {
+    if (activeUser?.authProvider !== 'google') return;
+    const fbUid = auth.currentUser?.uid;
+    if (!fbUid || activeUser.id !== `google-${fbUid}`) return;
+
+    const pendingSales = remoteDevGameOrders.filter(
+      (o) =>
+        o.sellerUid === fbUid &&
+        !o.sellerPaid &&
+        !reconciledDevGameOrderIdsRef.current.has(o.id)
+    );
+    if (pendingSales.length === 0) return;
+
+    let uollarDelta = 0;
+    const txs: TransactionRecord[] = [];
+    for (const o of pendingSales) {
+      reconciledDevGameOrderIdsRef.current.add(o.id);
+      const amt = roundU(o.priceUollar);
+      uollarDelta = roundU(uollarDelta + amt);
+      txs.push(
+        makeTransaction({
+          title: isEn
+            ? `Game sale: ${o.title} (+${formatU(amt)} uollar)`
+            : `بيع لعبة: ${o.title} (+${formatU(amt)} uollar)`,
+          type: 'transfer_in',
+          amount: amt,
+          note: 'uollar',
+          counterparty: o.buyerUsername,
+        })
+      );
+      void markDevGameOrderSellerPaidFirestore(o.id).catch(console.error);
+    }
+
+    if (uollarDelta > 0) {
+      const nextUser: UserAccount = {
+        ...activeUser,
+        uollarBalance: roundU((activeUser.uollarBalance ?? 0) + uollarDelta),
+        transactions: [...txs, ...activeUser.transactions],
+      };
+      updateActiveUser(() => nextUser);
+      syncGoogleUser(nextUser, txs);
+      playSoundEffect('reward', activeUser.preferences?.soundEnabled ?? true);
+      pushToast(
+        isEn
+          ? `Earned +${formatU(uollarDelta)} uollar from your game sales!`
+          : `مبروك! تم إضافة +${formatU(uollarDelta)} uollar من مبيعات ألعابك!`,
+        'positive'
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteDevGameOrders, activeUser?.id]);
+
   const updateActiveUser = (updater: (user: UserAccount) => UserAccount) => {
     if (adminSession) {
       setAdminSession((prev) => {
@@ -1150,116 +1230,9 @@ export default function App() {
       return null;
     }
 
-    const clean = username.trim().toLowerCase();
-    const match = Object.values(store.users).find(
-      (u) => u.username.toLowerCase() === clean
-    );
-    if (!match) {
-      return isEn
-        ? 'Username not found. Please create a new account first.'
-        : 'اسم المستخدم غير موجود. يرجى إنشاء حساب جديد أولاً.';
-    }
-    if (match.authProvider === 'google') {
-      return isEn
-        ? 'This account uses Google Sign-In. Please use the Google button below.'
-        : 'هذا الحساب مسجل عبر جوجل. استخدم زر تسجيل الدخول بحساب جوجل.';
-    }
-    if (match.password !== password) {
-      playSoundEffect('penalty', userPrefs.soundEnabled);
-      return isEn ? 'Incorrect password.' : 'كلمة المرور غير صحيحة.';
-    }
-    setAdminSession(null);
-    setStore((prev) => ({ ...prev, activeUserId: match.id }));
-    setActiveTab('overview');
-    playSoundEffect('notify', match.preferences?.soundEnabled ?? userPrefs.soundEnabled);
-    pushToast(isEn ? `Welcome back, ${match.name}` : `أهلاً بعودتك، ${match.name}`, 'positive');
-    return null;
-  };
-
-  const handleSignup = (
-    name: string,
-    username: string,
-    password: string,
-    email?: string
-  ): string | null => {
-    const cleanUsername = username.trim().replace(/^@/, '').toLowerCase();
-    const cleanEmail = email?.trim() || '';
-    if (!name.trim() || !cleanUsername || !password) {
-      return isEn
-        ? 'Please enter your name, username, and password.'
-        : 'يرجى إدخال الاسم واسم المستخدم وكلمة المرور.';
-    }
-    if (!cleanEmail || !isValidEmailAddress(cleanEmail)) {
-      return isEn
-        ? 'A valid email address is required to create an account.'
-        : 'البريد الإلكتروني إجباري لإنشاء الحساب. يرجى إدخال بريد إلكتروني صحيح.';
-    }
-    if (isAdminUsername(cleanUsername)) {
-      return isEn
-        ? 'This username is reserved for Admin.'
-        : 'اسم المستخدم هذا محجوز لحساب الأدمن.';
-    }
-    const exists = Object.values(store.users).some(
-      (u) => u.username.toLowerCase() === cleanUsername
-    );
-    if (exists) {
-      return isEn
-        ? 'Username already exists. Choose another or sign in.'
-        : 'اسم المستخدم مستخدم بالفعل. اختر اسماً آخر أو سجل الدخول.';
-    }
-
-    const newUser = buildNewUser({
-      name,
-      username: cleanUsername,
-      password,
-      email: cleanEmail || undefined,
-    });
-
-    const matchingPendingDirect = store.pendingDirectTransfers.filter(
-      (p) => p.toUsername.toLowerCase() === cleanUsername
-    );
-    const bonusBalance = matchingPendingDirect.reduce((acc, p) => acc + p.amount, 0);
-    const incomingTxs = matchingPendingDirect.map((p) =>
-      makeTransaction({
-        title: p.note
-          ? `استلام من @${p.fromUsername} (${p.note})`
-          : `استلام U من @${p.fromUsername}`,
-        type: 'transfer_in',
-        amount: p.amount,
-        counterparty: p.fromUsername,
-      })
-    );
-
-    const hydratedUser: UserAccount = {
-      ...newUser,
-      balance: roundU(newUser.balance + bonusBalance),
-      transactions: [...incomingTxs, ...newUser.transactions],
-    };
-
-    setAdminSession(null);
-    setStore((prev) => ({
-      ...prev,
-      users: { ...prev.users, [hydratedUser.id]: hydratedUser },
-      activeUserId: hydratedUser.id,
-      pendingDirectTransfers: prev.pendingDirectTransfers.filter(
-        (p) => p.toUsername.toLowerCase() !== cleanUsername
-      ),
-      conditionalTransfers: prev.conditionalTransfers.map((ct) =>
-        ct.toUsername.toLowerCase() === cleanUsername && !ct.toUserId
-          ? { ...ct, toUserId: hydratedUser.id, toName: hydratedUser.name }
-          : ct
-      ),
-    }));
-
-    setActiveTab('overview');
-    playSoundEffect('notify', hydratedUser.preferences?.soundEnabled ?? userPrefs.soundEnabled);
-    pushToast(
-      isEn
-        ? `Account created! You received +${formatU(hydratedUser.balance)} U`
-        : `تم إنشاء حسابك وحصلت على +${formatU(hydratedUser.balance)} U`,
-      'positive'
-    );
-    return null;
+    return isEn
+      ? 'Sign-in and account creation are available exclusively with Google.'
+      : 'تسجيل الدخول وإنشاء الحساب متاح عبر جوجل فقط.';
   };
 
   const handleGoogleSignIn = async (): Promise<string | null> => {
@@ -2952,6 +2925,15 @@ export default function App() {
       input.coverImage && isValidArticleCoverImage(input.coverImage)
         ? input.coverImage.trim()
         : undefined;
+    const safeSources = Array.isArray(input.sources)
+      ? input.sources
+          .filter((s) => s && isValidSafeHttpsUrl(s.url) && s.url.trim().startsWith('https://'))
+          .slice(0, 8)
+          .map((s) => ({
+            title: s.title.trim().slice(0, 80) || 'Source',
+            url: s.url.trim(),
+          }))
+      : [];
     const newArticle: ArticleRecord = {
       id: `art-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       authorUid: myUid,
@@ -2967,6 +2949,7 @@ export default function App() {
       title: cleanTitle,
       category: input.category,
       content: cleanContent,
+      sources: safeSources.length > 0 ? safeSources : undefined,
       wordCount: analysis.wordCount,
       reward,
       visibility: input.visibility === 'private' ? 'private' : 'public',
@@ -4336,6 +4319,325 @@ export default function App() {
       }
     }
     return storeRef.current.digitalProductSecrets?.[productId] ?? null;
+  };
+
+  // Developer Games Marketplace Handlers
+  const handleCreateDevGame = async (
+    input: CreateDevGameInput
+  ): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const langMeta = getDevGameLanguageMeta(input.language);
+    const price = roundU(input.priceUollar);
+    if (!Number.isFinite(price) || price < 1 || price > langMeta.maxUollar) {
+      return isEn
+        ? `Price for ${langMeta.en} must be between 1 and ${langMeta.maxUollar} uollar.`
+        : `السعر للغة ${langMeta.ar} يجب أن يكون بين 1 و ${langMeta.maxUollar} uollar.`;
+    }
+    const cleanCode = input.sourceCode?.trim() || '';
+    const cleanDownload = input.downloadUrl?.trim() || '';
+    const cleanApkUrl = input.apkUrl?.trim() || '';
+    if (!cleanCode && !cleanDownload && !cleanApkUrl) {
+      return isEn
+        ? 'Provide inline source code, a protected download link, or an Android APK link.'
+        : 'يجب إدخال الكود المصدري أو رابط تحميل محمي أو رابط ملف APK للأندرويد.';
+    }
+    if (cleanCode && (cleanCode.length < 10 || cleanCode.length > 60000)) {
+      return isEn
+        ? 'Source code length must be between 10 and 60,000 characters.'
+        : 'طول الكود يجب أن يكون بين 10 و 60,000 حرف.';
+    }
+    if (cleanDownload && !isValidSafeHttpsUrl(cleanDownload)) {
+      return isEn
+        ? 'Protected download link must start with https://'
+        : 'رابط التحميل المحمي يجب أن يبدأ بـ https://';
+    }
+    if (cleanApkUrl && !isValidSafeHttpsUrl(cleanApkUrl)) {
+      return isEn
+        ? 'Protected APK download link must start with https://'
+        : 'رابط تحميل ملف APK يجب أن يبدأ بـ https://';
+    }
+    if (
+      input.apkPackageName &&
+      !/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(input.apkPackageName.trim())
+    ) {
+      return isEn
+        ? 'Invalid Android package ID (example: com.studio.mygame).'
+        : 'معرّف الحزمة غير صالح (مثال: com.studio.mygame).';
+    }
+    if (input.demoUrl && !isValidSafeHttpsUrl(input.demoUrl)) {
+      return isEn
+        ? 'Demo link must start with https://'
+        : 'رابط التجربة يجب أن يبدأ بـ https://';
+    }
+    if (input.coverImage && input.coverImage.length > 48000) {
+      return isEn ? 'Cover image is too large.' : 'حجم صورة الغلاف كبير جداً.';
+    }
+
+    const myUid = toMemberUid(activeUser.id);
+    const nowIso = new Date().toISOString();
+    const gameId = `dgam-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const game: DevGameRecord = {
+      id: gameId,
+      sellerUid: myUid,
+      sellerName: activeUser.name,
+      sellerUsername: activeUser.username,
+      sellerAvatar:
+        activeUser.avatar && activeUser.avatar.length <= 32000
+          ? activeUser.avatar
+          : undefined,
+      title: input.title.trim().slice(0, 100),
+      language: input.language,
+      description: input.description.trim().slice(0, 1000),
+      controlsNote: input.controlsNote?.trim().slice(0, 240) || undefined,
+      priceUollar: price,
+      coverImage: input.coverImage,
+      demoUrl: input.demoUrl?.trim() || undefined,
+      hasInlineCode: Boolean(cleanCode),
+      hasDownloadLink: Boolean(cleanDownload),
+      hasApk: Boolean(cleanApkUrl),
+      apkFileName: cleanApkUrl ? input.apkFileName?.trim().slice(0, 120) || undefined : undefined,
+      apkSizeBytes: cleanApkUrl && input.apkSizeBytes ? Math.floor(input.apkSizeBytes) : undefined,
+      apkVersion: cleanApkUrl ? input.apkVersion?.trim().slice(0, 32) || undefined : undefined,
+      apkPackageName: cleanApkUrl
+        ? input.apkPackageName?.trim().slice(0, 120) || undefined
+        : undefined,
+      apkSha256:
+        cleanApkUrl && input.apkSha256 && /^[a-fA-F0-9]{64}$/.test(input.apkSha256)
+          ? input.apkSha256.toLowerCase()
+          : undefined,
+      active: true,
+      salesCount: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    const secret: DevGameSecret = {
+      gameId,
+      sellerUid: myUid,
+      sourceCode: cleanCode || undefined,
+      downloadUrl: cleanDownload || undefined,
+      apkUrl: cleanApkUrl || undefined,
+      accessNote: input.accessNote?.trim().slice(0, 500) || undefined,
+      updatedAt: nowIso,
+    };
+
+    if (activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await createDevGameFirestore(game, secret);
+      } catch (err) {
+        console.error('createDevGameFirestore error:', err);
+        return isEn
+          ? 'Could not publish game right now.'
+          : 'تعذر نشر اللعبة حالياً.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        devGames: [game, ...(prev.devGames ?? [])].slice(0, 100),
+        devGameSecrets: {
+          ...(prev.devGameSecrets ?? {}),
+          [gameId]: secret,
+        },
+      }));
+    }
+    pushToast(
+      isEn ? 'Your game is now live in the store!' : 'تم نشر لعبتك في سوق ألعاب المبرمجين!',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleToggleDevGameActive = async (
+    game: DevGameRecord,
+    active: boolean
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteDevGames.some((g) => g.id === game.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await toggleDevGameActiveFirestore(game.id, active);
+      } catch (err) {
+        console.error('toggleDevGameActiveFirestore error:', err);
+        return isEn ? 'Could not update game.' : 'تعذر تحديث حالة اللعبة.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        devGames: (prev.devGames ?? []).map((g) =>
+          g.id === game.id ? { ...g, active, updatedAt: new Date().toISOString() } : g
+        ),
+      }));
+    }
+    pushToast(
+      active
+        ? isEn
+          ? 'Game listing activated.'
+          : 'تم تفعيل عرض اللعبة.'
+        : isEn
+        ? 'Game listing paused.'
+        : 'تم إيقاف عرض اللعبة مؤقتاً.',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleDeleteDevGame = async (game: DevGameRecord): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteDevGames.some((g) => g.id === game.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await deleteDevGameFirestore(game.id);
+      } catch (err) {
+        console.error('deleteDevGameFirestore error:', err);
+        return isEn ? 'Could not delete game.' : 'تعذر حذف اللعبة.';
+      }
+    } else {
+      setStore((prev) => {
+        const nextSecrets = { ...(prev.devGameSecrets ?? {}) };
+        delete nextSecrets[game.id];
+        return {
+          ...prev,
+          devGames: (prev.devGames ?? []).filter((g) => g.id !== game.id),
+          devGameSecrets: nextSecrets,
+        };
+      });
+    }
+    pushToast(isEn ? 'Game removed from store.' : 'تم حذف اللعبة من السوق.', 'positive');
+    return null;
+  };
+
+  const handlePurchaseDevGame = async (game: DevGameRecord): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const myUid = toMemberUid(activeUser.id);
+    if (game.sellerUid === myUid) {
+      return isEn
+        ? 'You cannot buy your own game.'
+        : 'لا يمكنك شراء لعبتك بنفسك.';
+    }
+    const orderId = `${myUid}_${game.id}`;
+    const alreadyOwned =
+      remoteDevGameOrders.some((o) => o.id === orderId) ||
+      (storeRef.current.devGameOrders ?? []).some((o) => o.id === orderId);
+    if (alreadyOwned) {
+      return isEn ? 'You already own this game.' : 'أنت تمتلك هذه اللعبة بالفعل.';
+    }
+    const price = roundU(game.priceUollar);
+    const curUollar = roundU(activeUser.uollarBalance ?? 0);
+    if (!activeUser.isAdmin && curUollar < price) {
+      return isEn
+        ? `Insufficient uollar balance (need ${formatU(price)} uollar).`
+        : `رصيد uollar غير كافٍ (تحتاج ${formatU(price)} uollar).`;
+    }
+
+    const nowIso = new Date().toISOString();
+    const order: DevGameOrderRecord = {
+      id: orderId,
+      gameId: game.id,
+      title: game.title,
+      language: game.language,
+      buyerUid: myUid,
+      buyerName: activeUser.name,
+      buyerUsername: activeUser.username,
+      sellerUid: game.sellerUid,
+      sellerName: game.sellerName,
+      sellerUsername: game.sellerUsername,
+      participantUids: [myUid, game.sellerUid],
+      priceUollar: price,
+      sellerPaid: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const isRemote =
+      activeUser.authProvider === 'google' &&
+      Boolean(auth.currentUser?.uid) &&
+      remoteDevGames.some((g) => g.id === game.id);
+
+    if (isRemote) {
+      try {
+        await purchaseDevGameFirestore(order);
+      } catch (err) {
+        console.error('purchaseDevGameFirestore error:', err);
+        return isEn
+          ? 'Could not complete purchase right now.'
+          : 'تعذر إتمام شراء اللعبة حالياً.';
+      }
+    } else {
+      setStore((prev) => {
+        const nextUsers = { ...prev.users };
+        const sellerAcc = Object.values(nextUsers).find(
+          (u) => toMemberUid(u.id) === game.sellerUid
+        );
+        if (sellerAcc && !sellerAcc.isAdmin) {
+          const saleTx = makeTransaction({
+            title: isEn
+              ? `Game sale: ${game.title} (+${formatU(price)} uollar)`
+              : `بيع لعبة: ${game.title} (+${formatU(price)} uollar)`,
+            type: 'transfer_in',
+            amount: price,
+            note: 'uollar',
+            counterparty: activeUser.username,
+          });
+          nextUsers[sellerAcc.id] = {
+            ...sellerAcc,
+            uollarBalance: roundU((sellerAcc.uollarBalance ?? 0) + price),
+            transactions: [saleTx, ...sellerAcc.transactions],
+          };
+        }
+        return {
+          ...prev,
+          users: nextUsers,
+          devGames: (prev.devGames ?? []).map((g) =>
+            g.id === game.id
+              ? { ...g, salesCount: g.salesCount + 1, updatedAt: nowIso }
+              : g
+          ),
+          devGameOrders: [{ ...order, sellerPaid: true }, ...(prev.devGameOrders ?? [])].slice(
+            0,
+            120
+          ),
+        };
+      });
+    }
+
+    const buyTx = makeTransaction({
+      title: isEn
+        ? `Bought game: ${game.title} (-${formatU(price)} uollar)`
+        : `شراء لعبة: ${game.title} (-${formatU(price)} uollar)`,
+      type: 'transfer_out',
+      amount: -price,
+      note: 'uollar',
+      counterparty: game.sellerUsername,
+    });
+    const nextUser: UserAccount = {
+      ...activeUser,
+      uollarBalance: activeUser.isAdmin ? curUollar : roundU(curUollar - price),
+      transactions: [buyTx, ...activeUser.transactions],
+    };
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser, [buyTx]);
+    playSoundEffect('reward', activeUser.preferences?.soundEnabled ?? true);
+    pushToast(
+      isEn
+        ? 'Game purchased! Unlocked in your library.'
+        : 'تم شراء اللعبة! الكود والتشغيل الفوري متاحان في مكتبتك.',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleFetchDevGameSecret = async (
+    gameId: string
+  ): Promise<DevGameSecret | null> => {
+    const isRemote = remoteDevGames.some((g) => g.id === gameId);
+    if (isRemote && activeUser?.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        return await fetchDevGameSecretFirestore(gameId);
+      } catch (err) {
+        console.error('fetchDevGameSecretFirestore error:', err);
+        return null;
+      }
+    }
+    return storeRef.current.devGameSecrets?.[gameId] ?? null;
   };
 
   // Transfer Handler
@@ -6422,7 +6724,6 @@ export default function App() {
             }))
           }
           onLogin={handleLogin}
-          onSignup={handleSignup}
           onGoogleSignIn={handleGoogleSignIn}
           onQuickSwitch={handleQuickSwitch}
         />
@@ -6792,6 +7093,28 @@ export default function App() {
       }
     }
     for (const o of remoteDigitalOrders) map.set(o.id, o);
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  })();
+
+  const mergedDevGames: DevGameRecord[] = (() => {
+    const map = new Map<string, DevGameRecord>();
+    for (const g of store.devGames ?? []) map.set(g.id, g);
+    for (const g of remoteDevGames) map.set(g.id, g);
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  })();
+
+  const mergedDevGameOrders: DevGameOrderRecord[] = (() => {
+    const map = new Map<string, DevGameOrderRecord>();
+    for (const o of store.devGameOrders ?? []) {
+      if (isAdmin || isCurrentGoogleSiteOwner || o.participantUids.includes(currentMemberUid)) {
+        map.set(o.id, o);
+      }
+    }
+    for (const o of remoteDevGameOrders) map.set(o.id, o);
     return Array.from(map.values()).sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
@@ -7757,6 +8080,20 @@ export default function App() {
             ownedItems={activeCosmetics.ownedItems}
             onOpenStore={() => navigateToTab('store')}
             onWinGame={handleWinGame}
+            devGamesProps={{
+              currentMemberUid,
+              uollarBalance: activeUser?.uollarBalance ?? 0,
+              isAdmin,
+              canModerate: isAdmin || isCurrentGoogleSiteOwner,
+              games: mergedDevGames,
+              orders: mergedDevGameOrders,
+              onOpenConvertUollar: () => setIsConvertOpen(true),
+              onCreateGame: handleCreateDevGame,
+              onToggleGameActive: handleToggleDevGameActive,
+              onDeleteGame: handleDeleteDevGame,
+              onPurchaseGame: handlePurchaseDevGame,
+              onFetchSecret: handleFetchDevGameSecret,
+            }}
           />
         )}
 

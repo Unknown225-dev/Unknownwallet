@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Code2,
   Crosshair,
   Flame,
+  Gamepad2,
   Lock,
   Maximize2,
   Minimize2,
   RotateCcw,
   ShoppingBag,
   Sparkles,
+  Terminal,
   Trophy,
 } from 'lucide-react';
 import { formatU, GAME_WIN_REWARD, playSoundEffect } from '../storage';
 import { getStoreItemById, KILLERMAN_GAME_ID } from '../storeCatalog';
-import { AppLanguage } from '../types';
+import { AppLanguage, DevGameLanguage } from '../types';
+import {
+  DevGamesMarketplace,
+  DevGamesMarketplaceProps,
+} from './DevGamesMarketplace';
+import { GameCodeStudio, StudioPublishDraft } from './GameCodeStudio';
 import { KillermanGame } from './KillermanGame';
 import { StickmanFightGame } from './StickmanFightGame';
 
@@ -24,6 +32,7 @@ interface GamesModuleProps {
   ownedItems?: string[];
   onOpenStore?: () => void;
   onWinGame: (gameName: string) => void;
+  devGamesProps?: Omit<DevGamesMarketplaceProps, 'lang'>;
 }
 
 type CellValue = 'X' | 'O' | null;
@@ -369,8 +378,16 @@ export function GamesModule({
   ownedItems = [],
   onOpenStore,
   onWinGame,
+  devGamesProps,
 }: GamesModuleProps) {
   const isEn = lang === 'en';
+  const [sectionMode, setSectionMode] = useState<'mini' | 'studio' | 'store'>('mini');
+  const [studioDraft, setStudioDraft] = useState<{
+    nonce: number;
+    title: string;
+    language: DevGameLanguage;
+    sourceCode: string;
+  } | null>(null);
   const [activeGame, setActiveGame] = useState<'xo' | 'rps' | 'stickman' | 'killerman'>('rps');
   const hasKillerman = ownedItems.includes(KILLERMAN_GAME_ID);
   const killermanItem = getStoreItemById(KILLERMAN_GAME_ID);
@@ -639,9 +656,101 @@ export function GamesModule({
   };
 
   const isActionFullscreen =
-    isFullscreen && (activeGame === 'stickman' || (activeGame === 'killerman' && hasKillerman));
+    sectionMode === 'mini' &&
+    isFullscreen &&
+    (activeGame === 'stickman' || (activeGame === 'killerman' && hasKillerman));
   const isPortraitViewport = hostSize.h > hostSize.w;
   const isActionLandscapeRotated = isActionFullscreen && isPortraitViewport;
+
+  const modeSwitcher = devGamesProps ? (
+    <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-zinc-200/80 dark:bg-[#171717] border border-zinc-200 dark:border-[#262626] w-fit">
+      <button
+        type="button"
+        onClick={() => setSectionMode('mini')}
+        className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+          sectionMode === 'mini'
+            ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
+            : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+        }`}
+      >
+        <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
+        <span>{isEn ? 'Mini-Games' : 'الألعاب المصغّرة'}</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          if (isFullscreen) exitFullscreenMode();
+          setSectionMode('studio');
+        }}
+        className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+          sectionMode === 'studio'
+            ? 'bg-[#0e639c] text-white'
+            : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+        }`}
+      >
+        <Terminal className="w-3.5 h-3.5 shrink-0" />
+        <span>{isEn ? 'Code Studio' : 'محرر الأكواد'}</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          if (isFullscreen) exitFullscreenMode();
+          setSectionMode('store');
+        }}
+        className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+          sectionMode === 'store'
+            ? 'bg-emerald-600 text-white'
+            : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+        }`}
+      >
+        <Code2 className="w-3.5 h-3.5 shrink-0" />
+        <span>{isEn ? 'Dev Games Store' : 'سوق ألعاب المبرمجين'}</span>
+        {devGamesProps.games.filter((g) => g.active).length > 0 && (
+          <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-black/15 dark:bg-white/15">
+            {devGamesProps.games.filter((g) => g.active).length}
+          </span>
+        )}
+      </button>
+    </div>
+  ) : null;
+
+  const handlePublishFromStudio = (draft: StudioPublishDraft) => {
+    setStudioDraft({
+      nonce: Date.now(),
+      title: draft.title,
+      language: draft.language,
+      sourceCode: draft.sourceCode,
+    });
+    setSectionMode('store');
+  };
+
+  if (sectionMode === 'studio' && devGamesProps) {
+    return (
+      <section className="w-full min-w-0 overflow-hidden bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-3 sm:p-5 space-y-4 transition-colors">
+        {modeSwitcher}
+        <GameCodeStudio
+          currentMemberUid={devGamesProps.currentMemberUid}
+          lang={lang}
+          onPublishToStore={handlePublishFromStudio}
+        />
+      </section>
+    );
+  }
+
+  if (sectionMode === 'store' && devGamesProps) {
+    return (
+      <section className="w-full min-w-0 overflow-hidden bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-5 transition-colors">
+        {modeSwitcher}
+        <DevGamesMarketplace
+          lang={lang}
+          {...devGamesProps}
+          draftToOpen={studioDraft}
+          onConsumeDraft={() => setStudioDraft(null)}
+          onOpenCodeStudio={() => setSectionMode('studio')}
+        />
+      </section>
+    );
+  }
 
   return (
     <section
@@ -670,6 +779,7 @@ export function GamesModule({
             : 'w-full min-w-0 space-y-5'
         }
       >
+        {!isActionFullscreen && !isFullscreen && modeSwitcher}
         {!isActionFullscreen && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">

@@ -49,9 +49,14 @@ import {
 import {
   ArticleCategory,
   ArticleRecord,
+  ArticleSource,
   ArticleTitleFont,
   ArticleVisibility,
   CommunityPost,
+  DevGameLanguage,
+  DevGameOrderRecord,
+  DevGameRecord,
+  DevGameSecret,
   DigitalOrderRecord,
   DigitalProductCategory,
   DigitalProductRecord,
@@ -2116,6 +2121,28 @@ function isSafeArticleCoverUrl(raw: unknown): raw is string {
   );
 }
 
+function sanitizeArticleSources(raw: unknown): ArticleSource[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ArticleSource[] = [];
+  for (const item of raw) {
+    if (out.length >= 8) break;
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const url = sanitizeHttpsUrl(obj.url);
+    if (!url) continue;
+    const rawTitle = typeof obj.title === 'string' ? obj.title.trim().slice(0, 80) : '';
+    const title = rawTitle || (() => {
+      try {
+        return new URL(url).hostname.replace(/^www\./i, '').slice(0, 80);
+      } catch {
+        return 'Source';
+      }
+    })();
+    out.push({ title, url });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function mapArticleDoc(id: string, row: Record<string, unknown>): ArticleRecord {
   const rawCat = String(row.category || 'other') as ArticleCategory;
   const safeCat: ArticleCategory = VALID_ARTICLE_CATEGORIES.includes(rawCat)
@@ -2132,6 +2159,7 @@ function mapArticleDoc(id: string, row: Record<string, unknown>): ArticleRecord 
   const safeCover = isSafeArticleCoverUrl(row.coverImage)
     ? row.coverImage.trim()
     : undefined;
+  const safeSources = sanitizeArticleSources(row.sources);
   return {
     id: String(row.id || id),
     authorUid: String(row.authorUid || ''),
@@ -2147,6 +2175,7 @@ function mapArticleDoc(id: string, row: Record<string, unknown>): ArticleRecord 
     title: String(row.title || ''),
     category: safeCat,
     content: String(row.content || ''),
+    sources: safeSources,
     wordCount: typeof row.wordCount === 'number' ? Math.round(row.wordCount) : 0,
     reward: typeof row.reward === 'number' ? roundU(row.reward) : 0,
     visibility: row.visibility === 'private' ? 'private' : 'public',
@@ -2276,6 +2305,10 @@ export async function createArticleFirestore(article: ArticleRecord): Promise<vo
   }
   if (article.titleFont && VALID_ARTICLE_TITLE_FONTS.includes(article.titleFont)) {
     payload.titleFont = article.titleFont;
+  }
+  const safeSources = sanitizeArticleSources(article.sources);
+  if (safeSources && safeSources.length > 0) {
+    payload.sources = safeSources;
   }
   try {
     await setDoc(doc(db, 'articles', safeId), payload);
@@ -3241,6 +3274,376 @@ export async function markDigitalOrderSellerPaidFirestore(
   const path = `digital_orders/${safeId}`;
   try {
     await updateDoc(doc(db, 'digital_orders', safeId), {
+      sellerPaid: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// === USER-CODED LIGHTWEIGHT GAMES MARKETPLACE ===
+
+const DEV_GAME_MAX_PRICE_BY_LANG: Record<DevGameLanguage, number> = {
+  scratch: 40,
+  html_js: 60,
+  typescript: 100,
+  python: 120,
+  lua: 150,
+  gdscript: 180,
+  csharp: 250,
+  cpp: 300,
+  other: 100,
+};
+
+function sanitizeDevGameLanguage(raw: unknown): DevGameLanguage {
+  return typeof raw === 'string' && raw in DEV_GAME_MAX_PRICE_BY_LANG
+    ? (raw as DevGameLanguage)
+    : 'other';
+}
+
+function clampDevGamePrice(lang: DevGameLanguage, raw: unknown): number {
+  const max = DEV_GAME_MAX_PRICE_BY_LANG[lang] ?? 100;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 1;
+  return roundU(Math.max(1, Math.min(max, n)));
+}
+
+const APK_PACKAGE_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
+const APK_SHA256_REGEX = /^[a-fA-F0-9]{64}$/;
+const MAX_APK_SIZE_BYTES = 2097152000;
+
+function sanitizeApkFileName(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const clean = raw.trim().slice(0, 120);
+  return clean.length >= 1 ? clean : undefined;
+}
+
+function sanitizeApkSizeBytes(raw: unknown): number | undefined {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n) || n < 1 || n > MAX_APK_SIZE_BYTES) return undefined;
+  return n;
+}
+
+function sanitizeApkVersion(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const clean = raw.trim().slice(0, 32);
+  return clean.length >= 1 ? clean : undefined;
+}
+
+function sanitizeApkPackageName(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const clean = raw.trim().slice(0, 120);
+  return clean.length >= 3 && APK_PACKAGE_REGEX.test(clean) ? clean : undefined;
+}
+
+function sanitizeApkSha256(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const clean = raw.trim().toLowerCase();
+  return APK_SHA256_REGEX.test(clean) ? clean : undefined;
+}
+
+function mapDevGameDoc(id: string, row: Record<string, unknown>): DevGameRecord {
+  const language = sanitizeDevGameLanguage(row.language);
+  const apkSizeBytes = sanitizeApkSizeBytes(row.apkSizeBytes);
+  return {
+    id,
+    sellerUid: typeof row.sellerUid === 'string' ? row.sellerUid : '',
+    sellerName: typeof row.sellerName === 'string' ? row.sellerName : 'Dev',
+    sellerUsername:
+      typeof row.sellerUsername === 'string' ? row.sellerUsername : 'dev',
+    sellerAvatar:
+      typeof row.sellerAvatar === 'string' && row.sellerAvatar.length <= 32000
+        ? row.sellerAvatar
+        : undefined,
+    title: typeof row.title === 'string' ? row.title : '',
+    language,
+    description: typeof row.description === 'string' ? row.description : '',
+    controlsNote:
+      typeof row.controlsNote === 'string' && row.controlsNote.trim()
+        ? row.controlsNote.trim().slice(0, 500)
+        : undefined,
+    priceUollar: clampDevGamePrice(language, row.priceUollar),
+    coverImage: sanitizePreviewImageData(row.coverImage),
+    demoUrl: sanitizeHttpsUrl(row.demoUrl),
+    hasInlineCode: Boolean(row.hasInlineCode),
+    hasDownloadLink: Boolean(row.hasDownloadLink),
+    hasApk: Boolean(row.hasApk),
+    apkFileName: sanitizeApkFileName(row.apkFileName),
+    apkSizeBytes,
+    apkVersion: sanitizeApkVersion(row.apkVersion),
+    apkPackageName: sanitizeApkPackageName(row.apkPackageName),
+    apkSha256: sanitizeApkSha256(row.apkSha256),
+    active: row.active !== false,
+    salesCount: Math.max(0, Math.floor(Number(row.salesCount) || 0)),
+    createdAt: tsToIso(row.createdAt),
+    updatedAt: tsToIso(row.updatedAt),
+  };
+}
+
+function mapDevGameOrderDoc(
+  id: string,
+  row: Record<string, unknown>
+): DevGameOrderRecord {
+  const buyerUid = typeof row.buyerUid === 'string' ? row.buyerUid : '';
+  const sellerUid = typeof row.sellerUid === 'string' ? row.sellerUid : '';
+  const language = sanitizeDevGameLanguage(row.language);
+  return {
+    id,
+    gameId: typeof row.gameId === 'string' ? row.gameId : '',
+    title: typeof row.title === 'string' ? row.title : '',
+    language,
+    buyerUid,
+    buyerName: typeof row.buyerName === 'string' ? row.buyerName : 'Buyer',
+    buyerUsername:
+      typeof row.buyerUsername === 'string' ? row.buyerUsername : 'buyer',
+    sellerUid,
+    sellerName: typeof row.sellerName === 'string' ? row.sellerName : 'Dev',
+    sellerUsername:
+      typeof row.sellerUsername === 'string' ? row.sellerUsername : 'dev',
+    participantUids: [buyerUid, sellerUid],
+    priceUollar: clampDevGamePrice(language, row.priceUollar),
+    sellerPaid: Boolean(row.sellerPaid),
+    createdAt: tsToIso(row.createdAt),
+    updatedAt: tsToIso(row.updatedAt),
+  };
+}
+
+export function subscribeDevGames(
+  onUpdate: (games: DevGameRecord[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'dev_games'), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapDevGameDoc(d.id, d.data()))
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('Dev games subscription warning:', error);
+    }
+  );
+}
+
+export function subscribeDevGameOrdersForUser(
+  uid: string,
+  onUpdate: (orders: DevGameOrderRecord[]) => void
+): Unsubscribe {
+  const safeUid = sanitizeSafeId(uid);
+  const q = query(
+    collection(db, 'dev_game_orders'),
+    where('participantUids', 'array-contains', safeUid),
+    limit(60)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapDevGameOrderDoc(d.id, d.data()))
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('Dev game orders subscription warning:', error);
+    }
+  );
+}
+
+export async function createDevGameFirestore(
+  game: DevGameRecord,
+  secret: DevGameSecret
+): Promise<void> {
+  const safeId = sanitizeSafeId(game.id);
+  const safeSellerUid = sanitizeSafeId(game.sellerUid);
+  const language = sanitizeDevGameLanguage(game.language);
+  const cleanSource =
+    typeof secret.sourceCode === 'string' && secret.sourceCode.trim().length >= 10
+      ? secret.sourceCode.slice(0, 60000)
+      : undefined;
+  const safeDownloadUrl = sanitizeHttpsUrl(secret.downloadUrl);
+  const safeApkUrl = sanitizeHttpsUrl(secret.apkUrl);
+  if (!cleanSource && !safeDownloadUrl && !safeApkUrl) {
+    throw new Error('Provide source code, download URL, or Android APK URL.');
+  }
+
+  const path = `dev_games/${safeId}`;
+  const gamePayload: Record<string, unknown> = {
+    id: safeId,
+    sellerUid: safeSellerUid,
+    sellerName: game.sellerName.trim().slice(0, 100) || 'Dev',
+    sellerUsername: sanitizeSafeUsername(game.sellerUsername),
+    title: game.title.trim().slice(0, 100),
+    language,
+    description: game.description.trim().slice(0, 1000),
+    priceUollar: clampDevGamePrice(language, game.priceUollar),
+    hasInlineCode: Boolean(cleanSource),
+    hasDownloadLink: Boolean(safeDownloadUrl),
+    hasApk: Boolean(safeApkUrl),
+    active: true,
+    salesCount: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (game.sellerAvatar && game.sellerAvatar.trim().length <= 32000) {
+    gamePayload.sellerAvatar = game.sellerAvatar.trim();
+  }
+  if (game.controlsNote && game.controlsNote.trim()) {
+    gamePayload.controlsNote = game.controlsNote.trim().slice(0, 500);
+  }
+  const safeCover = sanitizePreviewImageData(game.coverImage);
+  if (safeCover) gamePayload.coverImage = safeCover;
+  const safeDemo = sanitizeHttpsUrl(game.demoUrl);
+  if (safeDemo) gamePayload.demoUrl = safeDemo;
+  if (safeApkUrl) {
+    const safeApkFile = sanitizeApkFileName(game.apkFileName);
+    if (safeApkFile) gamePayload.apkFileName = safeApkFile;
+    const safeApkSize = sanitizeApkSizeBytes(game.apkSizeBytes);
+    if (safeApkSize) gamePayload.apkSizeBytes = safeApkSize;
+    const safeApkVer = sanitizeApkVersion(game.apkVersion);
+    if (safeApkVer) gamePayload.apkVersion = safeApkVer;
+    const safeApkPkg = sanitizeApkPackageName(game.apkPackageName);
+    if (safeApkPkg) gamePayload.apkPackageName = safeApkPkg;
+    const safeApkHash = sanitizeApkSha256(game.apkSha256);
+    if (safeApkHash) gamePayload.apkSha256 = safeApkHash;
+  }
+
+  const secretPayload: Record<string, unknown> = {
+    gameId: safeId,
+    sellerUid: safeSellerUid,
+    updatedAt: serverTimestamp(),
+  };
+  if (cleanSource) secretPayload.sourceCode = cleanSource;
+  if (safeDownloadUrl) secretPayload.downloadUrl = safeDownloadUrl;
+  if (safeApkUrl) secretPayload.apkUrl = safeApkUrl;
+  if (secret.accessNote && secret.accessNote.trim()) {
+    secretPayload.accessNote = secret.accessNote.trim().slice(0, 500);
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'dev_games', safeId), gamePayload);
+    batch.set(doc(db, 'dev_games', safeId, 'secret', 'source'), secretPayload);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function toggleDevGameActiveFirestore(
+  gameId: string,
+  active: boolean
+): Promise<void> {
+  const safeId = sanitizeSafeId(gameId);
+  const path = `dev_games/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'dev_games', safeId), {
+      active,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteDevGameFirestore(gameId: string): Promise<void> {
+  const safeId = sanitizeSafeId(gameId);
+  const path = `dev_games/${safeId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'dev_games', safeId, 'secret', 'source'));
+    batch.delete(doc(db, 'dev_games', safeId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function purchaseDevGameFirestore(
+  order: DevGameOrderRecord
+): Promise<void> {
+  const safeGameId = sanitizeSafeId(order.gameId);
+  const safeBuyerUid = sanitizeSafeId(order.buyerUid);
+  const safeSellerUid = sanitizeSafeId(order.sellerUid);
+  const orderId = sanitizeSafeId(`${safeBuyerUid}_${safeGameId}`);
+  const language = sanitizeDevGameLanguage(order.language);
+  const path = `dev_game_orders/${orderId}`;
+
+  const orderPayload: Record<string, unknown> = {
+    id: orderId,
+    gameId: safeGameId,
+    title: order.title.trim().slice(0, 100),
+    language,
+    buyerUid: safeBuyerUid,
+    buyerName: order.buyerName.trim().slice(0, 100) || 'Buyer',
+    buyerUsername: sanitizeSafeUsername(order.buyerUsername),
+    sellerUid: safeSellerUid,
+    sellerName: order.sellerName.trim().slice(0, 100) || 'Dev',
+    sellerUsername: sanitizeSafeUsername(order.sellerUsername),
+    participantUids: [safeBuyerUid, safeSellerUid],
+    priceUollar: clampDevGamePrice(language, order.priceUollar),
+    sellerPaid: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'dev_game_orders', orderId), orderPayload);
+    batch.update(doc(db, 'dev_games', safeGameId), {
+      salesCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchDevGameSecretFirestore(
+  gameId: string
+): Promise<DevGameSecret | null> {
+  const safeId = sanitizeSafeId(gameId);
+  const path = `dev_games/${safeId}/secret/source`;
+  try {
+    const snap = await getDoc(doc(db, 'dev_games', safeId, 'secret', 'source'));
+    if (!snap.exists()) return null;
+    const row = snap.data();
+    return {
+      gameId: safeId,
+      sellerUid: typeof row.sellerUid === 'string' ? row.sellerUid : '',
+      sourceCode:
+        typeof row.sourceCode === 'string' && row.sourceCode.length > 0
+          ? row.sourceCode.slice(0, 60000)
+          : undefined,
+      downloadUrl: sanitizeHttpsUrl(row.downloadUrl),
+      apkUrl: sanitizeHttpsUrl(row.apkUrl),
+      accessNote:
+        typeof row.accessNote === 'string' && row.accessNote.trim()
+          ? row.accessNote.trim().slice(0, 500)
+          : undefined,
+      updatedAt: tsToIso(row.updatedAt),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+}
+
+export async function markDevGameOrderSellerPaidFirestore(
+  orderId: string
+): Promise<void> {
+  const safeId = sanitizeSafeId(orderId);
+  const path = `dev_game_orders/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'dev_game_orders', safeId), {
       sellerPaid: true,
       updatedAt: serverTimestamp(),
     });

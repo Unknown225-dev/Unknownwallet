@@ -5,12 +5,15 @@ import {
   Award,
   BookOpenText,
   Clock,
+  ExternalLink,
   Eye,
   FilePenLine,
   Globe,
   ImagePlus,
+  Link2,
   Lock,
   PenTool,
+  Plus,
   Search,
   Sparkles,
   Trash2,
@@ -23,6 +26,7 @@ import {
   AppLanguage,
   ArticleCategory,
   ArticleRecord,
+  ArticleSource,
   ArticleTitleFont,
   ArticleVisibility,
 } from '../types';
@@ -35,6 +39,67 @@ export const ARTICLE_MAX_REWARD = 500;
 export const ARTICLE_RATE_PER_WORD = 0.5;
 export const ARTICLE_MAX_COVER_LENGTH = 48000;
 export const ARTICLE_MAX_BYLINE_LENGTH = 80;
+export const ARTICLE_MAX_SOURCES = 8;
+export const ARTICLE_MAX_SOURCE_TITLE = 80;
+export const ARTICLE_MAX_SOURCE_URL = 400;
+
+export function isValidArticleSourceUrl(raw?: string | null): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > ARTICLE_MAX_SOURCE_URL || /\s/.test(trimmed)) return false;
+  if (!trimmed.startsWith('https://')) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      parsed.protocol === 'https:' &&
+      Boolean(parsed.hostname) &&
+      parsed.hostname.includes('.') &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function getSourceHostname(raw: string): string {
+  try {
+    return new URL(raw).hostname.replace(/^www\./i, '');
+  } catch {
+    return raw.slice(0, 40);
+  }
+}
+
+export function detectArticleSourceLabel(raw: string, isEn: boolean): string {
+  const host = getSourceHostname(raw).toLowerCase();
+  if (host === 'bbc.com' || host.endsWith('.bbc.com') || host === 'bbc.co.uk' || host.endsWith('.bbc.co.uk')) {
+    return 'BBC News';
+  }
+  if (host === 'aljazeera.net' || host.endsWith('.aljazeera.net') || host === 'aljazeera.com' || host.endsWith('.aljazeera.com')) {
+    return isEn ? 'Al Jazeera' : 'الجزيرة';
+  }
+  if (host === 'wikipedia.org' || host.endsWith('.wikipedia.org')) {
+    return isEn ? 'Wikipedia' : 'ويكيبيديا';
+  }
+  if (host === 'reuters.com' || host.endsWith('.reuters.com')) return 'Reuters';
+  if (host === 'apnews.com' || host.endsWith('.apnews.com')) return 'AP News';
+  if (host === 'nature.com' || host.endsWith('.nature.com')) return 'Nature';
+  if (host === 'arxiv.org' || host.endsWith('.arxiv.org')) return 'arXiv';
+  if (host === 'who.int' || host.endsWith('.who.int')) return 'WHO';
+  if (host === 'nasa.gov' || host.endsWith('.nasa.gov')) return 'NASA';
+  if (host === 'theguardian.com' || host.endsWith('.theguardian.com')) return 'The Guardian';
+  if (host === 'nytimes.com' || host.endsWith('.nytimes.com')) return 'NY Times';
+  if (host === 'cnn.com' || host.endsWith('.cnn.com')) return 'CNN';
+  if (host === 'alarabiya.net' || host.endsWith('.alarabiya.net')) {
+    return isEn ? 'Al Arabiya' : 'العربية';
+  }
+  if (host === 'skynewsarabia.com' || host.endsWith('.skynewsarabia.com')) {
+    return isEn ? 'Sky News Arabia' : 'سكاي نيوز عربية';
+  }
+  if (host === 'github.com' || host.endsWith('.github.com')) return 'GitHub';
+  if (host === 'developer.mozilla.org') return 'MDN';
+  return host.slice(0, ARTICLE_MAX_SOURCE_TITLE);
+}
 
 export const ARTICLE_TITLE_FONTS: {
   id: ArticleTitleFont;
@@ -253,6 +318,7 @@ export interface CreateArticleInput {
   category: ArticleCategory;
   content: string;
   visibility: ArticleVisibility;
+  sources?: ArticleSource[];
   wordCount: number;
   reward: number;
 }
@@ -301,6 +367,10 @@ export function ArticlesModule({
   const [category, setCategory] = useState<ArticleCategory>('science');
   const [visibility, setVisibility] = useState<ArticleVisibility>('public');
   const [content, setContent] = useState('');
+  const [sources, setSources] = useState<ArticleSource[]>([]);
+  const [sourceUrlInput, setSourceUrlInput] = useState('');
+  const [sourceTitleInput, setSourceTitleInput] = useState('');
+  const [sourceError, setSourceError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isPublishing, setIsPublishing] = useState(false);
@@ -389,6 +459,49 @@ export function ArticlesModule({
     }
   };
 
+  const handleAddSource = () => {
+    setSourceError(null);
+    if (sources.length >= ARTICLE_MAX_SOURCES) {
+      setSourceError(
+        isEn
+          ? `You can attach up to ${ARTICLE_MAX_SOURCES} sources per article.`
+          : `الحد الأقصى للمصادر هو ${ARTICLE_MAX_SOURCES} روابط لكل مقال.`
+      );
+      return;
+    }
+
+    const rawUrl = sourceUrlInput.trim();
+    if (!isValidArticleSourceUrl(rawUrl)) {
+      setSourceError(
+        isEn
+          ? 'Enter a valid https:// link (e.g. https://www.bbc.com/...).'
+          : 'أدخل رابطاً صحيحاً يبدأ بـ https:// (مثل رابط BBC أو الجزيرة أو ويكيبيديا).'
+      );
+      return;
+    }
+
+    const normalizedUrl = rawUrl.toLowerCase();
+    if (sources.some((s) => s.url.toLowerCase() === normalizedUrl)) {
+      setSourceError(
+        isEn ? 'This source link is already added.' : 'تمت إضافة رابط المصدر هذا بالفعل.'
+      );
+      return;
+    }
+
+    const label = (
+      sourceTitleInput.trim() || detectArticleSourceLabel(rawUrl, isEn)
+    ).slice(0, ARTICLE_MAX_SOURCE_TITLE);
+
+    setSources((prev) => [...prev, { title: label, url: rawUrl }]);
+    setSourceUrlInput('');
+    setSourceTitleInput('');
+  };
+
+  const handleRemoveSource = (index: number) => {
+    setSources((prev) => prev.filter((_, i) => i !== index));
+    setSourceError(null);
+  };
+
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -433,6 +546,7 @@ export function ArticlesModule({
         category,
         content: cleanContent.slice(0, 20000),
         visibility,
+        sources: sources.length > 0 ? sources : undefined,
         wordCount: stats.wordCount,
         reward: stats.reward,
       });
@@ -449,6 +563,10 @@ export function ArticlesModule({
         setCoverImage(undefined);
         setCoverError(null);
         setContent('');
+        setSources([]);
+        setSourceUrlInput('');
+        setSourceTitleInput('');
+        setSourceError(null);
         setVisibility('public');
         setSubTab('mine');
       }
@@ -648,6 +766,54 @@ export function ArticlesModule({
             <div className="text-sm sm:text-base text-zinc-800 dark:text-zinc-200 leading-8 whitespace-pre-wrap break-words">
               {readingArticle.content}
             </div>
+
+            {readingArticle.sources && readingArticle.sources.length > 0 && (
+              <section className="pt-5 border-t border-zinc-200 dark:border-[#222222] space-y-3">
+                <div className="flex items-center gap-2">
+                  <Link2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <h3 className="text-sm font-extrabold text-zinc-950 dark:text-white">
+                    {isEn ? 'Sources & References' : 'المصادر والمراجع'}
+                  </h3>
+                  <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-zinc-200 dark:bg-[#1e1e1e] text-zinc-700 dark:text-zinc-300">
+                    {readingArticle.sources.length}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {readingArticle.sources.map((src, idx) => {
+                    if (!isValidArticleSourceUrl(src.url)) return null;
+                    const host = getSourceHostname(src.url);
+                    return (
+                      <a
+                        key={`${src.url}-${idx}`}
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="group p-3 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626] hover:border-emerald-500/70 transition-colors flex items-center justify-between gap-3 min-w-0"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-6 h-6 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-mono-num text-[11px] font-extrabold inline-flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-zinc-950 dark:text-white truncate group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors">
+                              {src.title}
+                            </p>
+                            <p
+                              dir="ltr"
+                              className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate text-start"
+                            >
+                              {host}
+                            </p>
+                          </div>
+                        </div>
+                        <ExternalLink className="w-3.5 h-3.5 text-zinc-400 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 shrink-0" />
+                      </a>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
           </div>
         </article>
       </div>
@@ -848,6 +1014,22 @@ export function ArticlesModule({
                         <p className="text-xs text-zinc-600 dark:text-zinc-400 line-clamp-3 leading-relaxed">
                           {article.content}
                         </p>
+
+                        {article.sources && article.sources.length > 0 && (
+                          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-600 dark:text-zinc-400">
+                            <Link2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <span className="font-mono-num">
+                              {article.sources.length}{' '}
+                              {isEn
+                                ? article.sources.length === 1
+                                  ? 'source'
+                                  : 'sources'
+                                : article.sources.length === 1
+                                ? 'مصدر'
+                                : 'مصادر'}
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between gap-2 pt-3 border-t border-zinc-200 dark:border-[#222222]">
@@ -972,6 +1154,22 @@ export function ArticlesModule({
                         <span className="font-mono-num text-emerald-600 dark:text-emerald-400 font-bold">
                           +{formatU(article.reward)} U
                         </span>{' '}
+                        {article.sources && article.sources.length > 0 && (
+                          <>
+                            ·{' '}
+                            <span className="inline-flex items-center gap-1 font-semibold text-zinc-600 dark:text-zinc-300">
+                              <Link2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                              <span className="font-mono-num">{article.sources.length}</span>{' '}
+                              {isEn
+                                ? article.sources.length === 1
+                                  ? 'source'
+                                  : 'sources'
+                                : article.sources.length === 1
+                                ? 'مصدر'
+                                : 'مصادر'}
+                            </span>{' '}
+                          </>
+                        )}
                         · {formatTimestampLocalized(article.createdAt, lang)}
                       </p>
                     </div>
@@ -1328,6 +1526,123 @@ export function ArticlesModule({
                 }
                 className="w-full p-4 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2c2c2c] text-sm text-zinc-950 dark:text-white leading-7 focus:outline-none focus:border-emerald-500 resize-y"
               />
+            </div>
+
+            {/* Sources & References Editor */}
+            <div className="p-4 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-xs font-bold text-zinc-800 dark:text-zinc-200">
+                  <Link2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>
+                    {isEn
+                      ? 'Sources & References (optional)'
+                      : 'المصادر والمراجع (اختياري)'}
+                  </span>
+                </label>
+                <span className="font-mono-num text-[11px] font-bold text-zinc-500 dark:text-zinc-400">
+                  {sources.length}/{ARTICLE_MAX_SOURCES}
+                </span>
+              </div>
+
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                {isEn
+                  ? 'Add credible https:// links such as BBC News, Al Jazeera, Wikipedia, Reuters, Nature, etc.'
+                  : 'أضف روابط مصادر موثوقة تبدأ بـ https:// مثل BBC News أو الجزيرة أو ويكيبيديا أو غيرها.'}
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <input
+                  type="url"
+                  dir="ltr"
+                  maxLength={ARTICLE_MAX_SOURCE_URL}
+                  value={sourceUrlInput}
+                  onChange={(e) => {
+                    setSourceUrlInput(e.target.value);
+                    if (sourceError) setSourceError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddSource();
+                    }
+                  }}
+                  placeholder="https://www.bbc.com/..."
+                  className="sm:col-span-6 min-h-[42px] px-3 rounded-xl bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-300 dark:border-[#2c2c2c] text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                />
+                <input
+                  type="text"
+                  maxLength={ARTICLE_MAX_SOURCE_TITLE}
+                  value={sourceTitleInput}
+                  onChange={(e) => setSourceTitleInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddSource();
+                    }
+                  }}
+                  placeholder={
+                    isEn
+                      ? 'Label (optional, auto-detected)'
+                      : 'اسم المصدر (اختياري — يُكتشف تلقائياً)'
+                  }
+                  className="sm:col-span-4 min-h-[42px] px-3 rounded-xl bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-300 dark:border-[#2c2c2c] text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  disabled={sources.length >= ARTICLE_MAX_SOURCES}
+                  onClick={handleAddSource}
+                  className="sm:col-span-2 min-h-[42px] px-3 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isEn ? 'Add' : 'إضافة'}</span>
+                </button>
+              </div>
+
+              {sourceError && (
+                <p className="text-[11px] font-bold text-red-600 dark:text-red-400">
+                  {sourceError}
+                </p>
+              )}
+
+              {sources.length > 0 && (
+                <div className="space-y-2 pt-1">
+                  {sources.map((src, idx) => (
+                    <div
+                      key={`${src.url}-${idx}`}
+                      className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424]"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-6 h-6 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-mono-num text-[11px] font-extrabold inline-flex items-center justify-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-zinc-950 dark:text-white truncate">
+                            {src.title}
+                          </p>
+                          <a
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            dir="ltr"
+                            className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400 hover:underline truncate max-w-full"
+                          >
+                            <span className="truncate">{getSourceHostname(src.url)}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                          </a>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={isEn ? 'Remove source' : 'حذف المصدر'}
+                        onClick={() => handleRemoveSource(idx)}
+                        className="w-7 h-7 rounded-lg border border-zinc-300 dark:border-[#2c2c2c] text-zinc-500 hover:text-red-600 hover:border-red-400 dark:hover:text-red-400 inline-flex items-center justify-center shrink-0 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Live Word Counter & Reward Preview */}

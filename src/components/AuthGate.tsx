@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Globe, Moon, Sun, UserCheck, UserPlus } from 'lucide-react';
-import { AboutProjectFooter } from './AboutProjectCard';
+import { ArrowLeft, ChevronDown, ChevronUp, Globe, Info, Moon, Shield, Sun } from 'lucide-react';
+import { AboutProjectFooter, AboutSiteModal } from './AboutProjectCard';
 import { BrandMark } from './BrandMark';
 import { Coin3D } from './Coin3D';
 import { UserAvatar } from './UserAvatar';
@@ -14,7 +14,6 @@ interface AuthGateProps {
   onToggleLanguage: () => void;
   onToggleTheme: () => void;
   onLogin: (username: string, password: string) => string | null;
-  onSignup: (name: string, username: string, password: string, email?: string) => string | null;
   onGoogleSignIn: () => Promise<string | null>;
   onQuickSwitch: (userId: string) => void;
 }
@@ -26,36 +25,24 @@ export function AuthGate({
   onToggleLanguage,
   onToggleTheme,
   onLogin,
-  onSignup,
   onGoogleSignIn,
   onQuickSwitch,
 }: AuthGateProps) {
   const isEn = lang === 'en';
-  const [mode, setMode] = useState<'login' | 'signup'>(
-    existingUsers.length === 0 ? 'signup' : 'login'
-  );
-  const [name, setName] = useState('');
-  const [username, setUsername] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [showAdminLogin, setShowAdminLogin] = useState(false);
+  const [showAboutModal, setShowAboutModal] = useState(false);
+  const [adminUsername, setAdminUsername] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [adminError, setAdminError] = useState<string | null>(null);
   const [googleLoading, setGoogleLoading] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    if (mode === 'login') {
-      const err = onLogin(username, password);
-      if (err) setError(err);
-    } else {
-      const err = onSignup(name, username, password, email.trim());
-      if (err) setError(err);
-    }
-  };
+  const savedGoogleUsers = existingUsers.filter((u) => u.authProvider === 'google');
 
   const handleGoogleClick = async () => {
     if (googleLoading) return;
     setError(null);
+    setAdminError(null);
     setGoogleLoading(true);
     try {
       const err = await onGoogleSignIn();
@@ -65,12 +52,28 @@ export function AuthGate({
     }
   };
 
+  const handleAdminSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminError(null);
+    const err = onLogin(adminUsername, adminPassword);
+    if (err) setAdminError(err);
+  };
+
   return (
     <div className="min-h-screen bg-white text-zinc-950 dark:bg-black dark:text-white flex flex-col justify-between bg-dotted-grid transition-colors">
       {/* Minimal Top Bar */}
       <header className="w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 flex items-center justify-between gap-4 sm:gap-8">
         <BrandMark size="lg" />
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowAboutModal(true)}
+            className="min-h-[44px] px-3.5 rounded-xl bg-zinc-100 dark:bg-[#141414] border border-zinc-200 dark:border-[#2a2a2a] hover:border-zinc-500 text-xs font-bold text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Info className="w-3.5 h-3.5" />
+            <span>{isEn ? 'About' : 'حول الموقع'}</span>
+          </button>
+
           <button
             type="button"
             onClick={onToggleLanguage}
@@ -117,9 +120,19 @@ export function AuthGate({
             </h1>
             <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-lg mx-auto lg:mx-0">
               {isEn
-                ? 'Create your personal account to start: track prayers, tasbih, and mini-games, and send U directly or with video watch conditions.'
-                : 'أنشئ حسابك الشخصي للبدء: تابع صلواتك والسبحة والألعاب، وأرسل عملة U مباشرة أو بشرط مشاهدة فيديو للمستلم.'}
+                ? 'Sign in or create your account using Google only: track prayers, tasbih, quizzes, freelance, digital goods, and conditional U transfers synced across devices.'
+                : 'سجّل الدخول أو أنشئ حسابك عبر جوجل فقط: تابع صلواتك والسبحة والكويزات والفري لانس والمنتجات الرقمية وتحويلات U بأمان عبر جميع أجهزتك.'}
             </p>
+            <div className="pt-1 flex justify-center lg:justify-start">
+              <button
+                type="button"
+                onClick={() => setShowAboutModal(true)}
+                className="min-h-[42px] px-4 rounded-xl bg-zinc-100 dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] hover:border-zinc-950 dark:hover:border-white/70 text-xs sm:text-sm font-bold text-zinc-900 dark:text-white inline-flex items-center gap-2 cursor-pointer transition-colors"
+              >
+                <Info className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>{isEn ? 'Explore Features & About the Site' : 'تعرّف على مزايا ومعلومات الموقع'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="py-2">
@@ -127,169 +140,36 @@ export function AuthGate({
           </div>
         </div>
 
-        {/* Auth Card Column */}
+        {/* Auth Card Column (Google Only) */}
         <div className="lg:col-span-6 w-full max-w-md mx-auto">
           <div className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#262626] rounded-2xl p-6 sm:p-8 space-y-6 transition-colors">
-            {/* Mode Switcher */}
-            <div className="grid grid-cols-2 gap-1 p-1 bg-zinc-200/80 dark:bg-[#171717] rounded-xl border border-zinc-200 dark:border-[#262626]">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('login');
-                  setError(null);
-                }}
-                className={`min-h-[44px] rounded-lg text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                  mode === 'login'
-                    ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
-                    : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
-                }`}
-              >
-                {isEn ? 'Sign In' : 'تسجيل الدخول'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('signup');
-                  setError(null);
-                }}
-                className={`min-h-[44px] rounded-lg text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                  mode === 'signup'
-                    ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
-                    : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
-                }`}
-              >
-                {isEn ? 'Create Account' : 'إنشاء حساب جديد'}
-              </button>
+            <div className="space-y-2 text-center">
+              <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-950 dark:text-white">
+                {isEn ? 'Sign In or Create Account' : 'تسجيل الدخول أو إنشاء حساب'}
+              </h2>
+              <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                {isEn
+                  ? 'Accounts are created and accessed exclusively with Google. New members receive 250 U automatically.'
+                  : 'التسجيل وإنشاء الحساب يتم عبر حساب جوجل فقط. يحصل كل عضو جديد تلقائياً على 250 U.'}
+              </p>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {mode === 'signup' && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="auth-name"
-                    className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
-                  >
-                    {isEn ? 'Full Name' : 'الاسم الكامل'}
-                  </label>
-                  <input
-                    id="auth-name"
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder={isEn ? 'e.g., Ahmed Mohamed' : 'مثال: أحمد محمد'}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors text-sm"
-                  />
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="auth-username"
-                  className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
-                >
-                  {isEn ? 'Username' : 'اسم المستخدم'}
-                </label>
-                <input
-                  id="auth-username"
-                  type="text"
-                  required
-                  dir="ltr"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="username"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors text-sm text-left font-mono-num"
-                />
-              </div>
-
-              {mode === 'signup' && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="auth-email"
-                    className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
-                  >
-                    {isEn ? 'Email Address *' : 'البريد الإلكتروني *'}
-                  </label>
-                  <input
-                    id="auth-email"
-                    type="email"
-                    required
-                    dir="ltr"
-                    maxLength={160}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@example.com"
-                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors text-sm text-left font-mono-num"
-                  />
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="auth-password"
-                  className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
-                >
-                  {isEn ? 'Password' : 'كلمة المرور'}
-                </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  required
-                  dir="ltr"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors text-sm text-left"
-                />
-              </div>
-
-              {error && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-300 dark:border-red-800/70 text-red-700 dark:text-red-300 text-xs font-semibold"
-                >
-                  {error}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                className="w-full min-h-[48px] px-5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black font-bold text-sm hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            {error && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-300 dark:border-red-800/70 text-red-700 dark:text-red-300 text-xs font-semibold"
               >
-                {mode === 'login' ? (
-                  <>
-                    <UserCheck className="w-4 h-4" />
-                    <span>{isEn ? 'Enter Wallet' : 'دخول إلى المحفظة'}</span>
-                  </>
-                ) : (
-                  <>
-                    <UserPlus className="w-4 h-4" />
-                    <span>
-                      {isEn
-                        ? 'Create Account & Get 250 U'
-                        : 'إنشاء الحساب والحصول على 250 U'}
-                    </span>
-                  </>
-                )}
-              </button>
-            </form>
-
-            {/* Google Sign-In Option */}
-            <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="h-px flex-1 bg-zinc-200 dark:bg-[#222222]" />
-                <span className="text-xs font-medium text-zinc-500">
-                  {isEn ? 'or' : 'أو'}
-                </span>
-                <div className="h-px flex-1 bg-zinc-200 dark:bg-[#222222]" />
+                {error}
               </div>
+            )}
 
-              <button
-                type="button"
-                onClick={handleGoogleClick}
-                disabled={googleLoading}
-                className="w-full min-h-[48px] px-5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2e2e2e] hover:border-zinc-950 dark:hover:border-white/70 hover:bg-zinc-100 dark:hover:bg-[#1a1a1a] disabled:opacity-60 disabled:cursor-not-allowed text-zinc-950 dark:text-white font-bold text-sm transition-colors flex items-center justify-center gap-3 cursor-pointer"
-              >
+            <button
+              type="button"
+              onClick={handleGoogleClick}
+              disabled={googleLoading}
+              className="w-full min-h-[52px] px-5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-60 disabled:cursor-not-allowed font-bold text-sm sm:text-base transition-colors flex items-center justify-center gap-3 cursor-pointer"
+            >
+              <span className="w-7 h-7 rounded-full bg-white flex items-center justify-center shrink-0">
                 <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path
                     fill="#EA4335"
@@ -308,26 +188,35 @@ export function AuthGate({
                     d="M12 23.4c3.24 0 5.96-1.07 7.95-2.91l-3.71-2.88c-1.08.72-2.45 1.15-4.24 1.15-3.24 0-5.98-2.19-6.96-5.13l-3.73 2.9C3.35 20.74 7.36 23.4 12 23.4z"
                   />
                 </svg>
-                <span>
-                  {googleLoading
-                    ? isEn
-                      ? 'Signing in with Google...'
-                      : 'جاري تسجيل الدخول بحساب جوجل...'
-                    : isEn
-                    ? 'Continue with Google'
-                    : 'تسجيل الدخول بحساب جوجل'}
-                </span>
-              </button>
+              </span>
+              <span>
+                {googleLoading
+                  ? isEn
+                    ? 'Connecting to Google...'
+                    : 'جاري الاتصال بحساب جوجل...'
+                  : isEn
+                  ? 'Continue with Google'
+                  : 'المتابعة بحساب جوجل'}
+              </span>
+            </button>
+
+            <div className="flex items-center justify-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+              <Shield className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {isEn
+                  ? 'Protected by Google Sign-In · Cross-device cloud sync'
+                  : 'حماية كاملة بحساب جوجل · مزامنة تلقائية عبر أجهزتك'}
+              </span>
             </div>
 
-            {/* Registered Accounts */}
-            {existingUsers.length > 0 && (
-              <div className="pt-3 border-t border-zinc-200 dark:border-[#222222] space-y-2.5">
+            {/* Saved Google Accounts */}
+            {savedGoogleUsers.length > 0 && (
+              <div className="pt-4 border-t border-zinc-200 dark:border-[#222222] space-y-2.5">
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  {isEn ? 'Saved accounts:' : 'الحسابات المسجلة:'}
+                  {isEn ? 'Saved Google accounts:' : 'حسابات جوجل المسجلة:'}
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  {existingUsers.map((u) => (
+                  {savedGoogleUsers.map((u) => (
                     <button
                       key={u.id}
                       type="button"
@@ -355,6 +244,62 @@ export function AuthGate({
                 </div>
               </div>
             )}
+
+            {/* Discreet Admin Sign-In Trigger */}
+            <div className="pt-3 border-t border-zinc-200/80 dark:border-[#222222]">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAdminLogin((prev) => !prev);
+                  setAdminError(null);
+                }}
+                className="w-full min-h-[34px] text-[11px] font-semibold text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-300 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <span>{isEn ? 'Admin Access' : 'دخول الإدارة'}</span>
+                {showAdminLogin ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+
+              {showAdminLogin && (
+                <form onSubmit={handleAdminSubmit} className="mt-3 space-y-3">
+                  <input
+                    type="text"
+                    required
+                    dir="ltr"
+                    value={adminUsername}
+                    onChange={(e) => setAdminUsername(e.target.value)}
+                    placeholder={isEn ? 'Admin username' : 'اسم مستخدم الإدارة'}
+                    className="w-full min-h-[40px] px-3 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-xs sm:text-sm text-zinc-950 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-zinc-950 dark:focus:border-white text-left font-mono-num"
+                  />
+                  <input
+                    type="password"
+                    required
+                    dir="ltr"
+                    value={adminPassword}
+                    onChange={(e) => setAdminPassword(e.target.value)}
+                    placeholder="••••••"
+                    className="w-full min-h-[40px] px-3 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-xs sm:text-sm text-zinc-950 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-zinc-950 dark:focus:border-white text-left"
+                  />
+                  {adminError && (
+                    <p
+                      role="alert"
+                      className="text-[11px] font-semibold text-red-600 dark:text-red-400"
+                    >
+                      {adminError}
+                    </p>
+                  )}
+                  <button
+                    type="submit"
+                    className="w-full min-h-[40px] rounded-xl border border-zinc-300 dark:border-[#333333] bg-zinc-100 dark:bg-[#1a1a1a] hover:bg-zinc-200 dark:hover:bg-[#242424] text-xs font-bold text-zinc-900 dark:text-white transition-colors cursor-pointer"
+                  >
+                    {isEn ? 'Sign In as Admin' : 'تسجيل دخول الإدارة'}
+                  </button>
+                </form>
+              )}
+            </div>
           </div>
         </div>
       </main>
@@ -362,6 +307,12 @@ export function AuthGate({
       <AboutProjectFooter
         lang={lang}
         className="w-full max-w-6xl mx-auto px-4 sm:px-8 py-5"
+      />
+
+      <AboutSiteModal
+        isOpen={showAboutModal}
+        lang={lang}
+        onClose={() => setShowAboutModal(false)}
       />
     </div>
   );

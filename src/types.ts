@@ -422,6 +422,11 @@ export type ArticleTitleFont =
   | 'tajawal'
   | 'pixel';
 
+export interface ArticleSource {
+  title: string;
+  url: string;
+}
+
 export interface ArticleRecord {
   id: string;
   authorUid: string;
@@ -434,6 +439,7 @@ export interface ArticleRecord {
   title: string;
   category: ArticleCategory;
   content: string;
+  sources?: ArticleSource[];
   wordCount: number;
   reward: number;
   visibility: ArticleVisibility;
@@ -579,6 +585,75 @@ export interface WalletStore {
   digitalProducts?: DigitalProductRecord[];
   digitalProductSecrets?: Record<string, DigitalProductSecret>;
   digitalOrders?: DigitalOrderRecord[];
+  devGames?: DevGameRecord[];
+  devGameSecrets?: Record<string, DevGameSecret>;
+  devGameOrders?: DevGameOrderRecord[];
+}
+
+export type DevGameLanguage =
+  | 'html_js'
+  | 'typescript'
+  | 'python'
+  | 'lua'
+  | 'gdscript'
+  | 'csharp'
+  | 'cpp'
+  | 'scratch'
+  | 'other';
+
+export interface DevGameRecord {
+  id: string;
+  sellerUid: string;
+  sellerName: string;
+  sellerUsername: string;
+  sellerAvatar?: string;
+  title: string;
+  language: DevGameLanguage;
+  description: string;
+  controlsNote?: string;
+  priceUollar: number; // Bounded by programming language max
+  coverImage?: string; // Compressed JPEG data URL (<= 48000 chars)
+  demoUrl?: string; // Optional safe https:// live demo link
+  hasInlineCode: boolean; // True when playable/viewable code is stored inside secret doc
+  hasDownloadLink: boolean; // True when external download link is stored inside secret doc
+  hasApk?: boolean; // True when a protected Android APK download link is attached
+  apkFileName?: string; // Verified .apk filename (<= 120 chars)
+  apkSizeBytes?: number; // File size in bytes
+  apkVersion?: string; // Optional version label (e.g. 1.0.0)
+  apkPackageName?: string; // Optional Android package ID (e.g. com.dev.game)
+  apkSha256?: string; // SHA-256 integrity hash (64 hex chars)
+  active: boolean;
+  salesCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DevGameSecret {
+  gameId: string;
+  sellerUid: string;
+  sourceCode?: string; // Up to 60000 chars (protected until purchased)
+  downloadUrl?: string; // Safe https:// download link (protected until purchased)
+  apkUrl?: string; // Safe https:// Android APK download link (protected until purchased)
+  accessNote?: string; // Setup/run instructions (<= 500 chars)
+  updatedAt: string;
+}
+
+export interface DevGameOrderRecord {
+  id: string; // Deterministic: `${buyerUid}_${gameId}`
+  gameId: string;
+  title: string;
+  language: DevGameLanguage;
+  buyerUid: string;
+  buyerName: string;
+  buyerUsername: string;
+  sellerUid: string;
+  sellerName: string;
+  sellerUsername: string;
+  participantUids: [string, string];
+  priceUollar: number;
+  sellerPaid: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type DigitalProductCategory =
