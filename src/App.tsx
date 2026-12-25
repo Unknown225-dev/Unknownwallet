@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { deleteDoc, doc } from 'firebase/firestore';
 import {
@@ -7,6 +7,7 @@ import {
   ArrowRight,
   BookOpen,
   BookOpenText,
+  Briefcase,
   CheckSquare,
   ClipboardCheck,
   Gamepad2,
@@ -66,6 +67,18 @@ import { ConvertUollarModal } from './components/ConvertUollarModal';
 import { EgyptianFoodBankCard } from './components/EgyptianFoodBankCard';
 import { FeedbackModule } from './components/FeedbackModule';
 import { Figure67ThreeD } from './components/Figure67ThreeD';
+import {
+  CreateFreelanceRequestInput,
+  CreateFreelanceServiceInput,
+  DeliverFreelanceOrderInput,
+  FREELANCE_MAX_UOLLAR,
+  FREELANCE_MIN_UOLLAR,
+  FreelanceModule,
+  isValidSafeHttpsUrl,
+  normalizeTelegramInput,
+  normalizeWhatsappInput,
+  SubmitFreelanceBidInput,
+} from './components/FreelanceModule';
 import { FriendsHub } from './components/FriendsHub';
 import { GamesModule } from './components/GamesModule';
 import { GroupsHub } from './components/GroupsHub';
@@ -97,6 +110,11 @@ import {
 import { SettingsModule } from './components/SettingsModule';
 import { verifyPasskeyCredential, verifySaltedSecret } from './securityUtils';
 import { StoreCommunityHub } from './components/StoreCommunityHub';
+import {
+  CreateDigitalProductInput,
+  DIGITAL_PRODUCT_MAX_UOLLAR,
+  DIGITAL_PRODUCT_MIN_UOLLAR,
+} from './components/DigitalProductsPanel';
 import { TasbihModule } from './components/TasbihModule';
 import { TasksModule } from './components/TasksModule';
 import { TransferModal, TransferPayload } from './components/TransferModal';
@@ -110,24 +128,35 @@ import {
   claimLimitedDropToFirestore,
   completeGroupTaskFirestore,
   createArticleFirestore,
+  createDigitalProductFirestore,
+  createFreelanceOrderFirestore,
+  createFreelanceRequestFirestore,
+  createFreelanceServiceFirestore,
   createFriendChallengeFirestore,
   createGroupFirestore,
   createGroupTaskFirestore,
   createQuizFirestore,
   db,
   deleteArticleFirestore,
+  deleteDigitalProductFirestore,
+  deleteFreelanceRequestFirestore,
+  deleteFreelanceServiceFirestore,
   deleteGroupFirestore,
   deleteGroupTaskFirestore,
   deleteQuizFirestore,
   claimBroadcastQuizFirestore,
   extractAuthResultFromDeepLink,
+  fetchDigitalProductSecretFirestore,
   fetchMemberProfilesFromFirestore,
   fetchQuizByIdFirestore,
   fetchSharedCommunityData,
   getPendingLaunchAuthUrl,
+  incrementFreelanceServiceCompletedFirestore,
   isNativeApp,
   loadOrCreateGoogleWallet,
+  markDigitalOrderSellerPaidFirestore,
   publishCommunityPostToFirestore,
+  purchaseDigitalProductFirestore,
   removeFriendshipFirestore,
   removeGroupMemberFirestore,
   respondFriendRequestFirestore,
@@ -138,7 +167,14 @@ import {
   signInWithGoogleIdToken,
   signInWithGoogleNativeOrWeb,
   signOutFirebase,
+  submitFreelanceBidFirestore,
   subscribeArticlesForUser,
+  subscribeDigitalOrdersForUser,
+  subscribeDigitalProducts,
+  subscribeFreelanceOrdersForUser,
+  subscribeFreelanceRequestBids,
+  subscribeFreelanceRequests,
+  subscribeFreelanceServices,
   subscribeFriendChallengesForUser,
   subscribeFriendMessages,
   subscribeFriendshipsForUser,
@@ -150,9 +186,14 @@ import {
   submitTargetedQuizFirestore,
   syncMemberProfileToFirestore,
   syncWalletToFirestore,
+  toggleDigitalProductActiveFirestore,
+  toggleFreelanceServiceActiveFirestore,
   toggleGroupTaskActiveFirestore,
   topUpGroupTreasuryFirestore,
   updateArticleVisibilityFirestore,
+  updateFreelanceBidStatusFirestore,
+  updateFreelanceOrderFirestore,
+  updateFreelanceRequestStatusFirestore,
   updateFriendChallengeStatusFirestore,
 } from './firebase';
 import {
@@ -214,7 +255,14 @@ import {
   CommunityPost,
   CommunityState,
   ConditionalTransfer,
+  DigitalOrderRecord,
+  DigitalProductRecord,
+  DigitalProductSecret,
   PomodoroSessionRecord,
+  FreelanceBidRecord,
+  FreelanceOrderRecord,
+  FreelanceRequestRecord,
+  FreelanceServiceRecord,
   FriendChallengeKind,
   FriendChallengeRecord,
   FriendMessageRecord,
@@ -243,6 +291,44 @@ import {
   WalletStore,
 } from './types';
 import { saveVideoBlob } from './videoStore';
+
+const UNLOCKED_SESSIONS_KEY = 'uwallet_unlocked_sessions_v1';
+
+function loadUnlockedWalletIds(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(UNLOCKED_SESSIONS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (v === true && k && !k.startsWith('admin')) {
+        out[k] = true;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveUnlockedWalletIds(map: Record<string, boolean>, adminId?: string | null) {
+  try {
+    const out: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(map)) {
+      if (v === true && k && !k.startsWith('admin') && k !== adminId) {
+        out[k] = true;
+      }
+    }
+    if (Object.keys(out).length === 0) {
+      window.localStorage.removeItem(UNLOCKED_SESSIONS_KEY);
+    } else {
+      window.localStorage.setItem(UNLOCKED_SESSIONS_KEY, JSON.stringify(out));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function getNavItems(
   lang: AppLanguage,
@@ -288,7 +374,9 @@ export default function App() {
   const [pendingOath, setPendingOath] = useState<PendingOathAction | null>(null);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
   const [isConvertOpen, setIsConvertOpen] = useState(false);
-  const [unlockedWalletIds, setUnlockedWalletIds] = useState<Record<string, boolean>>({});
+  const [unlockedWalletIds, setUnlockedWalletIds] = useState<Record<string, boolean>>(() =>
+    loadUnlockedWalletIds()
+  );
   const [dismissedPinnedId, setDismissedPinnedId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
@@ -307,6 +395,21 @@ export default function App() {
   const [remoteGroupTasks, setRemoteGroupTasks] = useState<GroupTaskRecord[]>([]);
   const [remoteQuizzes, setRemoteQuizzes] = useState<QuizRecord[]>([]);
   const [remoteArticles, setRemoteArticles] = useState<ArticleRecord[]>([]);
+  const [remoteFreelanceServices, setRemoteFreelanceServices] = useState<
+    FreelanceServiceRecord[]
+  >([]);
+  const [remoteFreelanceRequests, setRemoteFreelanceRequests] = useState<
+    FreelanceRequestRecord[]
+  >([]);
+  const [remoteFreelanceOrders, setRemoteFreelanceOrders] = useState<
+    FreelanceOrderRecord[]
+  >([]);
+  const [remoteDigitalProducts, setRemoteDigitalProducts] = useState<
+    DigitalProductRecord[]
+  >([]);
+  const [remoteDigitalOrders, setRemoteDigitalOrders] = useState<
+    DigitalOrderRecord[]
+  >([]);
   const [externalQuizToOpen, setExternalQuizToOpen] = useState<QuizRecord | null>(null);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
 
@@ -314,12 +417,18 @@ export default function App() {
   const googleAuthBusyRef = useRef(false);
   const tasbihSyncTimerRef = useRef<number | null>(null);
   const reconciledChallengeIdsRef = useRef<Set<string>>(new Set());
+  const reconciledFreelanceOrderIdsRef = useRef<Set<string>>(new Set());
+  const reconciledDigitalOrderIdsRef = useRef<Set<string>>(new Set());
   const lastAdminActivityRef = useRef<number>(Date.now());
 
   useEffect(() => {
     storeRef.current = store;
     saveStore(store);
   }, [store]);
+
+  useEffect(() => {
+    saveUnlockedWalletIds(unlockedWalletIds, adminSession?.id ?? null);
+  }, [unlockedWalletIds, adminSession?.id]);
 
   useEffect(() => {
     if (!adminSession?.isAdmin || adminSecurity.autoLockMinutes <= 0) return;
@@ -572,7 +681,12 @@ export default function App() {
         try {
           const fbUser = await signInWithGoogleIdToken(idToken);
           setAdminSession(null);
-          await hydrateGoogleAccount(fbUser);
+          const account = await hydrateGoogleAccount(fbUser);
+          setUnlockedWalletIds((prev) => {
+            const next = { ...prev };
+            delete next[account.id];
+            return next;
+          });
           setActiveTab('overview');
         } catch (err) {
           console.error('Failed to restore APK launch Google auth:', err);
@@ -613,6 +727,9 @@ export default function App() {
       setRemoteGroupTasks([]);
       setRemoteQuizzes([]);
       setRemoteArticles([]);
+      setRemoteFreelanceServices([]);
+      setRemoteFreelanceRequests([]);
+      setRemoteFreelanceOrders([]);
       return;
     }
     const fbUid = auth.currentUser?.uid;
@@ -637,6 +754,18 @@ export default function App() {
       isGoogleSiteOwner,
       setRemoteArticles
     );
+    const unsubFreelanceServices = subscribeFreelanceServices(setRemoteFreelanceServices);
+    const unsubFreelanceRequests = subscribeFreelanceRequests(setRemoteFreelanceRequests);
+    const unsubFreelanceOrders = subscribeFreelanceOrdersForUser(
+      fbUid,
+      isGoogleSiteOwner,
+      setRemoteFreelanceOrders
+    );
+    const unsubDigitalProducts = subscribeDigitalProducts(setRemoteDigitalProducts);
+    const unsubDigitalOrders = subscribeDigitalOrdersForUser(
+      fbUid,
+      setRemoteDigitalOrders
+    );
 
     return () => {
       unsubFriendships();
@@ -644,6 +773,11 @@ export default function App() {
       unsubGroups();
       unsubQuizzes();
       unsubArticles();
+      unsubFreelanceServices();
+      unsubFreelanceRequests();
+      unsubFreelanceOrders();
+      unsubDigitalProducts();
+      unsubDigitalOrders();
     };
   }, [activeUser?.id, activeUser?.authProvider, activeUser?.email]);
 
@@ -797,6 +931,154 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remoteFriendChallenges, activeUser?.id]);
+
+  // Auto-reconcile escrow refunds & completed payouts for remote Freelance orders
+  useEffect(() => {
+    if (activeUser?.authProvider !== 'google') return;
+    const fbUid = auth.currentUser?.uid;
+    if (!fbUid || activeUser.id !== `google-${fbUid}`) return;
+
+    const pendingRefunds = remoteFreelanceOrders.filter(
+      (o) =>
+        o.clientUid === fbUid &&
+        (o.status === 'cancelled' ||
+          (o.status === 'completed' && o.paymentMethod === 'real_money')) &&
+        !o.clientRefunded &&
+        !reconciledFreelanceOrderIdsRef.current.has(`refund_${o.id}`)
+    );
+    const pendingPayouts = remoteFreelanceOrders.filter(
+      (o) =>
+        o.freelancerUid === fbUid &&
+        o.status === 'completed' &&
+        (!o.paymentMethod || o.paymentMethod === 'uollar') &&
+        !o.freelancerPaid &&
+        !reconciledFreelanceOrderIdsRef.current.has(`payout_${o.id}`)
+    );
+    if (pendingRefunds.length === 0 && pendingPayouts.length === 0) return;
+
+    let uollarDelta = 0;
+    const txs: TransactionRecord[] = [];
+
+    for (const o of pendingRefunds) {
+      reconciledFreelanceOrderIdsRef.current.add(`refund_${o.id}`);
+      const amt = roundU(o.priceUollar);
+      uollarDelta = roundU(uollarDelta + amt);
+      const isRealMoneyRefund =
+        o.status === 'completed' && o.paymentMethod === 'real_money';
+      txs.push(
+        makeTransaction({
+          title: isRealMoneyRefund
+            ? isEn
+              ? `Freelance escrow refund (paid via real money): ${o.title} (+${formatU(amt)} uollar)`
+              : `استرداد ضمان فري لانس (تم الدفع بفلوس حقيقية): ${o.title} (+${formatU(amt)} uollar)`
+            : isEn
+            ? `Freelance refund: ${o.title} (+${formatU(amt)} uollar)`
+            : `استرداد فري لانس: ${o.title} (+${formatU(amt)} uollar)`,
+          type: 'transfer_in',
+          amount: amt,
+          note: 'uollar',
+          counterparty: o.freelancerUsername,
+        })
+      );
+      void updateFreelanceOrderFirestore(o.id, { clientRefunded: true }).catch(
+        console.error
+      );
+    }
+
+    for (const o of pendingPayouts) {
+      reconciledFreelanceOrderIdsRef.current.add(`payout_${o.id}`);
+      const amt = roundU(o.priceUollar);
+      uollarDelta = roundU(uollarDelta + amt);
+      txs.push(
+        makeTransaction({
+          title: isEn
+            ? `Freelance payout: ${o.title} (+${formatU(amt)} uollar)`
+            : `أرباح فري لانس: ${o.title} (+${formatU(amt)} uollar)`,
+          type: 'transfer_in',
+          amount: amt,
+          note: 'uollar',
+          counterparty: o.clientUsername,
+        })
+      );
+      void updateFreelanceOrderFirestore(o.id, { freelancerPaid: true }).catch(
+        console.error
+      );
+      if (o.serviceId) {
+        void incrementFreelanceServiceCompletedFirestore(o.serviceId);
+      }
+    }
+
+    if (uollarDelta > 0) {
+      const nextUser: UserAccount = {
+        ...activeUser,
+        uollarBalance: roundU((activeUser.uollarBalance ?? 0) + uollarDelta),
+        transactions: [...txs, ...activeUser.transactions],
+      };
+      updateActiveUser(() => nextUser);
+      syncGoogleUser(nextUser, txs);
+      playSoundEffect('reward', activeUser.preferences?.soundEnabled ?? true);
+      pushToast(
+        isEn
+          ? `Credited +${formatU(uollarDelta)} uollar from Freelance orders!`
+          : `تم إضافة +${formatU(uollarDelta)} uollar من طلبات فري لانس!`,
+        'positive'
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteFreelanceOrders, activeUser?.id]);
+
+  // Auto-reconcile seller payouts for Digital Products orders
+  useEffect(() => {
+    if (activeUser?.authProvider !== 'google') return;
+    const fbUid = auth.currentUser?.uid;
+    if (!fbUid || activeUser.id !== `google-${fbUid}`) return;
+
+    const pendingSales = remoteDigitalOrders.filter(
+      (o) =>
+        o.sellerUid === fbUid &&
+        !o.sellerPaid &&
+        !reconciledDigitalOrderIdsRef.current.has(o.id)
+    );
+    if (pendingSales.length === 0) return;
+
+    let uollarDelta = 0;
+    const txs: TransactionRecord[] = [];
+    for (const o of pendingSales) {
+      reconciledDigitalOrderIdsRef.current.add(o.id);
+      const amt = roundU(o.priceUollar);
+      uollarDelta = roundU(uollarDelta + amt);
+      txs.push(
+        makeTransaction({
+          title: isEn
+            ? `Digital product sale: ${o.title} (+${formatU(amt)} uollar)`
+            : `بيع منتج رقمي: ${o.title} (+${formatU(amt)} uollar)`,
+          type: 'transfer_in',
+          amount: amt,
+          note: 'uollar',
+          counterparty: o.buyerUsername,
+        })
+      );
+      void markDigitalOrderSellerPaidFirestore(o.id).catch(console.error);
+    }
+
+    if (uollarDelta > 0) {
+      const nextUser: UserAccount = {
+        ...activeUser,
+        uollarBalance: roundU((activeUser.uollarBalance ?? 0) + uollarDelta),
+        transactions: [...txs, ...activeUser.transactions],
+      };
+      updateActiveUser(() => nextUser);
+      syncGoogleUser(nextUser, txs);
+      playSoundEffect('reward', activeUser.preferences?.soundEnabled ?? true);
+      pushToast(
+        isEn
+          ? `Earned +${formatU(uollarDelta)} uollar from digital product sales!`
+          : `مبروك! تم إضافة +${formatU(uollarDelta)} uollar من مبيعات منتجاتك الرقمية!`,
+        'positive'
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteDigitalOrders, activeUser?.id]);
 
   const updateActiveUser = (updater: (user: UserAccount) => UserAccount) => {
     if (adminSession) {
@@ -2819,6 +3101,1241 @@ export default function App() {
     }
     pushToast(isEn ? 'Article deleted.' : 'تم حذف المقال.', 'positive');
     return null;
+  };
+
+  // Freelance Marketplace Handlers (Khamsat + Mostaql style, max 100 uollar)
+  const handleSubscribeFreelanceBids = useCallback(
+    (requestId: string, onUpdate: (bids: FreelanceBidRecord[]) => void) => {
+      if (activeUser?.authProvider === 'google' && auth.currentUser?.uid) {
+        return subscribeFreelanceRequestBids(requestId, onUpdate);
+      }
+      onUpdate(
+        (storeRef.current.freelanceBids ?? []).filter((b) => b.requestId === requestId)
+      );
+      return () => {};
+    },
+    [activeUser?.authProvider]
+  );
+
+  const handleCreateFreelanceService = async (
+    input: CreateFreelanceServiceInput
+  ): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const price = roundU(input.priceUollar);
+    const days = Math.round(input.deliveryDays);
+    if (price < FREELANCE_MIN_UOLLAR || price > FREELANCE_MAX_UOLLAR) {
+      return isEn
+        ? `Service price must be between 1 and ${FREELANCE_MAX_UOLLAR} uollar.`
+        : `سعر الخدمة يجب أن يكون بين 1 و ${FREELANCE_MAX_UOLLAR} uollar.`;
+    }
+    if (input.portfolioUrl && !isValidSafeHttpsUrl(input.portfolioUrl)) {
+      return isEn
+        ? 'Portfolio link must start with https://'
+        : 'رابط الأعمال يجب أن يبدأ بـ https://';
+    }
+    const cleanTelegram = normalizeTelegramInput(input.telegramUrl);
+    if (input.telegramUrl?.trim() && !cleanTelegram) {
+      return isEn
+        ? 'Please enter a valid Telegram link or @username.'
+        : 'يرجى إدخال رابط تيليجرام أو @username صحيح.';
+    }
+    const cleanWhatsapp = normalizeWhatsappInput(input.whatsappUrl);
+    if (input.whatsappUrl?.trim() && !cleanWhatsapp) {
+      return isEn
+        ? 'Please enter a valid WhatsApp link or phone number.'
+        : 'يرجى إدخال رابط واتساب أو رقم هاتف صحيح.';
+    }
+    if (!cleanTelegram && !cleanWhatsapp) {
+      return isEn
+        ? 'Please add at least a Telegram or WhatsApp contact link.'
+        : 'يرجى إضافة رابط تواصل تيليجرام أو واتساب على الأقل.';
+    }
+    const cleanWallet = input.walletUrl.trim();
+    if (!cleanWallet || !isValidSafeHttpsUrl(cleanWallet)) {
+      return isEn
+        ? 'A valid wallet link starting with https:// is required.'
+        : 'رابط محفظتك مطلوب ويجب أن يبدأ بـ https://.';
+    }
+
+    const myUid = toMemberUid(activeUser.id);
+    const nowIso = new Date().toISOString();
+    const newSrv: FreelanceServiceRecord = {
+      id: `fsrv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      sellerUid: myUid,
+      sellerName: activeUser.name,
+      sellerUsername: activeUser.username,
+      sellerAvatar:
+        activeUser.avatar && activeUser.avatar.length <= 32000
+          ? activeUser.avatar
+          : undefined,
+      title: input.title.trim().slice(0, 100),
+      category: input.category,
+      description: input.description.trim().slice(0, 1000),
+      priceUollar: price,
+      deliveryDays: Math.max(1, Math.min(30, days)),
+      portfolioUrl: input.portfolioUrl?.trim() || undefined,
+      telegramUrl: cleanTelegram ?? undefined,
+      whatsappUrl: cleanWhatsapp ?? undefined,
+      walletUrl: cleanWallet,
+      active: true,
+      completedCount: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    if (activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await createFreelanceServiceFirestore(newSrv);
+      } catch (err) {
+        console.error('createFreelanceServiceFirestore error:', err);
+        return isEn ? 'Could not publish service right now.' : 'تعذر نشر الخدمة حالياً.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        freelanceServices: [newSrv, ...(prev.freelanceServices ?? [])].slice(0, 100),
+      }));
+    }
+    pushToast(isEn ? 'Service published!' : 'تم نشر خدمتك في فري لانس!', 'positive');
+    return null;
+  };
+
+  const handleToggleFreelanceServiceActive = async (
+    service: FreelanceServiceRecord,
+    active: boolean
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteFreelanceServices.some((s) => s.id === service.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await toggleFreelanceServiceActiveFirestore(service.id, active);
+      } catch (err) {
+        console.error('toggleFreelanceServiceActiveFirestore error:', err);
+        return isEn ? 'Could not update service.' : 'تعذر تحديث الخدمة.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        freelanceServices: (prev.freelanceServices ?? []).map((s) =>
+          s.id === service.id ? { ...s, active, updatedAt: new Date().toISOString() } : s
+        ),
+      }));
+    }
+    pushToast(
+      active
+        ? isEn
+          ? 'Service activated.'
+          : 'تم تفعيل الخدمة.'
+        : isEn
+        ? 'Service paused.'
+        : 'تم إيقاف الخدمة مؤقتاً.',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleDeleteFreelanceService = async (
+    service: FreelanceServiceRecord
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteFreelanceServices.some((s) => s.id === service.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await deleteFreelanceServiceFirestore(service.id);
+      } catch (err) {
+        console.error('deleteFreelanceServiceFirestore error:', err);
+        return isEn ? 'Could not delete service.' : 'تعذر حذف الخدمة.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        freelanceServices: (prev.freelanceServices ?? []).filter((s) => s.id !== service.id),
+      }));
+    }
+    pushToast(isEn ? 'Service deleted.' : 'تم حذف الخدمة.', 'positive');
+    return null;
+  };
+
+  const handleOrderFreelanceService = async (
+    service: FreelanceServiceRecord,
+    brief: string,
+    clientTelegramUrl?: string,
+    clientWhatsappUrl?: string
+  ): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const myUid = toMemberUid(activeUser.id);
+    if (service.sellerUid === myUid) {
+      return isEn ? 'You cannot order your own service.' : 'لا يمكنك طلب خدمتك بنفسك.';
+    }
+    const price = roundU(service.priceUollar);
+    if (price < FREELANCE_MIN_UOLLAR || price > FREELANCE_MAX_UOLLAR) {
+      return isEn ? 'Invalid service price.' : 'سعر الخدمة غير صالح.';
+    }
+    const cleanClientTg = normalizeTelegramInput(clientTelegramUrl);
+    if (clientTelegramUrl?.trim() && !cleanClientTg) {
+      return isEn
+        ? 'Please enter a valid Telegram link or @username.'
+        : 'يرجى إدخال رابط تيليجرام أو @username صحيح.';
+    }
+    const cleanClientWa = normalizeWhatsappInput(clientWhatsappUrl);
+    if (clientWhatsappUrl?.trim() && !cleanClientWa) {
+      return isEn
+        ? 'Please enter a valid WhatsApp link or phone number.'
+        : 'يرجى إدخال رابط واتساب أو رقم هاتف صحيح.';
+    }
+    const curUollar = roundU(activeUser.uollarBalance ?? 0);
+    if (!activeUser.isAdmin && curUollar < price) {
+      return isEn
+        ? `Insufficient uollar balance (need ${formatU(price)} uollar). Convert U points first!`
+        : `رصيد uollar غير كافٍ (تحتاج ${formatU(price)} uollar). حوّل نقاط U إلى uollar أولاً!`;
+    }
+
+    const nowIso = new Date().toISOString();
+    const order: FreelanceOrderRecord = {
+      id: `ford-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      serviceId: service.id,
+      title: service.title,
+      category: service.category,
+      clientUid: myUid,
+      clientName: activeUser.name,
+      clientUsername: activeUser.username,
+      freelancerUid: service.sellerUid,
+      freelancerName: service.sellerName,
+      freelancerUsername: service.sellerUsername,
+      participantUids: [myUid, service.sellerUid],
+      priceUollar: price,
+      deliveryDays: service.deliveryDays,
+      brief: brief.trim().slice(0, 1000),
+      clientTelegramUrl: cleanClientTg ?? undefined,
+      clientWhatsappUrl: cleanClientWa ?? undefined,
+      freelancerTelegramUrl: service.telegramUrl,
+      freelancerWhatsappUrl: service.whatsappUrl,
+      freelancerWalletUrl: service.walletUrl,
+      status: 'pending',
+      clientRefunded: false,
+      freelancerPaid: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const isRemote =
+      activeUser.authProvider === 'google' &&
+      Boolean(auth.currentUser?.uid) &&
+      remoteFreelanceServices.some((s) => s.id === service.id);
+
+    if (isRemote) {
+      try {
+        await createFreelanceOrderFirestore(order);
+      } catch (err) {
+        console.error('createFreelanceOrderFirestore error:', err);
+        return isEn ? 'Could not create order right now.' : 'تعذر إنشاء الطلب حالياً.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        freelanceOrders: [order, ...(prev.freelanceOrders ?? [])].slice(0, 100),
+      }));
+    }
+
+    const tx = makeTransaction({
+      title: isEn
+        ? `Freelance order: ${service.title} (-${formatU(price)} uollar)`
+        : `طلب خدمة فري لانس: ${service.title} (-${formatU(price)} uollar)`,
+      type: 'transfer_out',
+      amount: -price,
+      note: 'uollar',
+      counterparty: service.sellerUsername,
+    });
+    const nextUser: UserAccount = {
+      ...activeUser,
+      uollarBalance: activeUser.isAdmin ? curUollar : roundU(curUollar - price),
+      transactions: [tx, ...activeUser.transactions],
+    };
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser, [tx]);
+    pushToast(
+      isEn ? 'Order placed in escrow!' : 'تم حجز المبلغ وإرسال طلبك للمستقل!',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleCreateFreelanceRequest = async (
+    input: CreateFreelanceRequestInput
+  ): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const budget = roundU(input.budgetUollar);
+    if (budget < FREELANCE_MIN_UOLLAR || budget > FREELANCE_MAX_UOLLAR) {
+      return isEn
+        ? `Budget must be between 1 and ${FREELANCE_MAX_UOLLAR} uollar.`
+        : `الميزانية يجب أن تكون بين 1 و ${FREELANCE_MAX_UOLLAR} uollar.`;
+    }
+    const cleanTelegram = normalizeTelegramInput(input.telegramUrl);
+    if (input.telegramUrl?.trim() && !cleanTelegram) {
+      return isEn
+        ? 'Please enter a valid Telegram link or @username.'
+        : 'يرجى إدخال رابط تيليجرام أو @username صحيح.';
+    }
+    const cleanWhatsapp = normalizeWhatsappInput(input.whatsappUrl);
+    if (input.whatsappUrl?.trim() && !cleanWhatsapp) {
+      return isEn
+        ? 'Please enter a valid WhatsApp link or phone number.'
+        : 'يرجى إدخال رابط واتساب أو رقم هاتف صحيح.';
+    }
+    if (!cleanTelegram && !cleanWhatsapp) {
+      return isEn
+        ? 'Please add at least a Telegram or WhatsApp contact link.'
+        : 'يرجى إضافة رابط تواصل تيليجرام أو واتساب على الأقل.';
+    }
+    const myUid = toMemberUid(activeUser.id);
+    const nowIso = new Date().toISOString();
+    const newReq: FreelanceRequestRecord = {
+      id: `freq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      clientUid: myUid,
+      clientName: activeUser.name,
+      clientUsername: activeUser.username,
+      clientAvatar:
+        activeUser.avatar && activeUser.avatar.length <= 32000
+          ? activeUser.avatar
+          : undefined,
+      title: input.title.trim().slice(0, 100),
+      category: input.category,
+      description: input.description.trim().slice(0, 1000),
+      budgetUollar: budget,
+      deliveryDays: Math.max(1, Math.min(30, Math.round(input.deliveryDays))),
+      telegramUrl: cleanTelegram ?? undefined,
+      whatsappUrl: cleanWhatsapp ?? undefined,
+      status: 'open',
+      bidCount: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    if (activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await createFreelanceRequestFirestore(newReq);
+      } catch (err) {
+        console.error('createFreelanceRequestFirestore error:', err);
+        return isEn ? 'Could not post project right now.' : 'تعذر نشر المشروع حالياً.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        freelanceRequests: [newReq, ...(prev.freelanceRequests ?? [])].slice(0, 100),
+      }));
+    }
+    pushToast(isEn ? 'Project posted!' : 'تم نشر مشروعك بنجاح!', 'positive');
+    return null;
+  };
+
+  const handleDeleteFreelanceRequest = async (
+    reqItem: FreelanceRequestRecord
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteFreelanceRequests.some((r) => r.id === reqItem.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await deleteFreelanceRequestFirestore(reqItem.id);
+      } catch (err) {
+        console.error('deleteFreelanceRequestFirestore error:', err);
+        return isEn ? 'Could not delete project.' : 'تعذر حذف المشروع.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        freelanceRequests: (prev.freelanceRequests ?? []).filter((r) => r.id !== reqItem.id),
+      }));
+    }
+    pushToast(isEn ? 'Project deleted.' : 'تم حذف المشروع.', 'positive');
+    return null;
+  };
+
+  const handleSubmitFreelanceBid = async (
+    input: SubmitFreelanceBidInput
+  ): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const myUid = toMemberUid(activeUser.id);
+    if (input.request.clientUid === myUid) {
+      return isEn ? 'You cannot bid on your own request.' : 'لا يمكنك التقديم على مشروعك.';
+    }
+    const price = roundU(input.priceUollar);
+    if (price < FREELANCE_MIN_UOLLAR || price > FREELANCE_MAX_UOLLAR) {
+      return isEn
+        ? `Price must be 1–${FREELANCE_MAX_UOLLAR} uollar.`
+        : `السعر بين 1 و ${FREELANCE_MAX_UOLLAR} uollar.`;
+    }
+
+    const cleanTelegram = normalizeTelegramInput(input.telegramUrl);
+    if (input.telegramUrl?.trim() && !cleanTelegram) {
+      return isEn
+        ? 'Please enter a valid Telegram link or @username.'
+        : 'يرجى إدخال رابط تيليجرام أو @username صحيح.';
+    }
+    const cleanWhatsapp = normalizeWhatsappInput(input.whatsappUrl);
+    if (input.whatsappUrl?.trim() && !cleanWhatsapp) {
+      return isEn
+        ? 'Please enter a valid WhatsApp link or phone number.'
+        : 'يرجى إدخال رابط واتساب أو رقم هاتف صحيح.';
+    }
+    const cleanWallet = input.walletUrl.trim();
+    if (!cleanWallet || !isValidSafeHttpsUrl(cleanWallet)) {
+      return isEn
+        ? 'A valid wallet link starting with https:// is required.'
+        : 'رابط محفظتك مطلوب ويجب أن يبدأ بـ https://.';
+    }
+
+    const bid: FreelanceBidRecord = {
+      id: myUid,
+      requestId: input.request.id,
+      freelancerUid: myUid,
+      freelancerName: activeUser.name,
+      freelancerUsername: activeUser.username,
+      priceUollar: price,
+      deliveryDays: Math.max(1, Math.min(30, Math.round(input.deliveryDays))),
+      message: input.message.trim().slice(0, 500),
+      telegramUrl: cleanTelegram ?? undefined,
+      whatsappUrl: cleanWhatsapp ?? undefined,
+      walletUrl: cleanWallet,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+
+    const isRemote =
+      activeUser.authProvider === 'google' &&
+      Boolean(auth.currentUser?.uid) &&
+      remoteFreelanceRequests.some((r) => r.id === input.request.id);
+
+    if (isRemote) {
+      try {
+        await submitFreelanceBidFirestore(bid);
+      } catch (err) {
+        console.error('submitFreelanceBidFirestore error:', err);
+        return isEn ? 'Could not submit proposal.' : 'تعذر إرسال العرض حالياً.';
+      }
+    } else {
+      setStore((prev) => {
+        const prevBids = prev.freelanceBids ?? [];
+        const exists = prevBids.some(
+          (b) => b.requestId === bid.requestId && b.id === bid.id
+        );
+        const nextBids = exists
+          ? prevBids.map((b) =>
+              b.requestId === bid.requestId && b.id === bid.id ? bid : b
+            )
+          : [bid, ...prevBids];
+        return {
+          ...prev,
+          freelanceBids: nextBids.slice(0, 200),
+          freelanceRequests: (prev.freelanceRequests ?? []).map((r) =>
+            r.id === bid.requestId && !exists ? { ...r, bidCount: r.bidCount + 1 } : r
+          ),
+        };
+      });
+    }
+    pushToast(isEn ? 'Proposal submitted!' : 'تم إرسال عرضك للعميل!', 'positive');
+    return null;
+  };
+
+  const handleAcceptFreelanceBid = async (
+    reqItem: FreelanceRequestRecord,
+    bid: FreelanceBidRecord
+  ): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const myUid = toMemberUid(activeUser.id);
+    if (reqItem.clientUid !== myUid) {
+      return isEn ? 'Only the project owner can accept bids.' : 'صاحب المشروع فقط يقبل العروض.';
+    }
+    const price = roundU(bid.priceUollar);
+    const curUollar = roundU(activeUser.uollarBalance ?? 0);
+    if (!activeUser.isAdmin && curUollar < price) {
+      return isEn
+        ? `Insufficient uollar balance (need ${formatU(price)} uollar).`
+        : `رصيد uollar غير كافٍ (تحتاج ${formatU(price)} uollar).`;
+    }
+
+    const nowIso = new Date().toISOString();
+    const order: FreelanceOrderRecord = {
+      id: `ford-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      requestId: reqItem.id,
+      title: reqItem.title,
+      category: reqItem.category,
+      clientUid: myUid,
+      clientName: activeUser.name,
+      clientUsername: activeUser.username,
+      freelancerUid: bid.freelancerUid,
+      freelancerName: bid.freelancerName,
+      freelancerUsername: bid.freelancerUsername,
+      participantUids: [myUid, bid.freelancerUid],
+      priceUollar: price,
+      deliveryDays: bid.deliveryDays,
+      brief: reqItem.description,
+      clientTelegramUrl: reqItem.telegramUrl,
+      clientWhatsappUrl: reqItem.whatsappUrl,
+      freelancerTelegramUrl: bid.telegramUrl,
+      freelancerWhatsappUrl: bid.whatsappUrl,
+      freelancerWalletUrl: bid.walletUrl,
+      status: 'pending',
+      clientRefunded: false,
+      freelancerPaid: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const isRemote =
+      activeUser.authProvider === 'google' &&
+      Boolean(auth.currentUser?.uid) &&
+      remoteFreelanceRequests.some((r) => r.id === reqItem.id);
+
+    if (isRemote) {
+      try {
+        await createFreelanceOrderFirestore(order);
+        await updateFreelanceBidStatusFirestore(reqItem.id, bid.id, 'accepted');
+        await updateFreelanceRequestStatusFirestore(reqItem.id, 'assigned');
+      } catch (err) {
+        console.error('handleAcceptFreelanceBid error:', err);
+        return isEn ? 'Could not accept proposal right now.' : 'تعذر قبول العرض حالياً.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        freelanceOrders: [order, ...(prev.freelanceOrders ?? [])].slice(0, 100),
+        freelanceRequests: (prev.freelanceRequests ?? []).map((r) =>
+          r.id === reqItem.id ? { ...r, status: 'assigned', updatedAt: nowIso } : r
+        ),
+        freelanceBids: (prev.freelanceBids ?? []).map((b) =>
+          b.requestId === reqItem.id && b.id === bid.id ? { ...b, status: 'accepted' } : b
+        ),
+      }));
+    }
+
+    const tx = makeTransaction({
+      title: isEn
+        ? `Freelance project: ${reqItem.title} (-${formatU(price)} uollar)`
+        : `ترسية مشروع فري لانس: ${reqItem.title} (-${formatU(price)} uollar)`,
+      type: 'transfer_out',
+      amount: -price,
+      note: 'uollar',
+      counterparty: bid.freelancerUsername,
+    });
+    const nextUser: UserAccount = {
+      ...activeUser,
+      uollarBalance: activeUser.isAdmin ? curUollar : roundU(curUollar - price),
+      transactions: [tx, ...activeUser.transactions],
+    };
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser, [tx]);
+    pushToast(isEn ? 'Bid accepted & funds reserved!' : 'تم قبول العرض وحجز المبلغ بأمان!', 'positive');
+    return null;
+  };
+
+  const handleFreelancerAcceptOrder = async (
+    order: FreelanceOrderRecord
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteFreelanceOrders.some((o) => o.id === order.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await updateFreelanceOrderFirestore(order.id, { status: 'in_progress' });
+      } catch (err) {
+        console.error('accept order error:', err);
+        return isEn ? 'Could not accept order.' : 'تعذر قبول الطلب.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        freelanceOrders: (prev.freelanceOrders ?? []).map((o) =>
+          o.id === order.id
+            ? { ...o, status: 'in_progress', updatedAt: new Date().toISOString() }
+            : o
+        ),
+      }));
+    }
+    return null;
+  };
+
+  const handleCancelFreelanceOrder = async (
+    order: FreelanceOrderRecord
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteFreelanceOrders.some((o) => o.id === order.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await updateFreelanceOrderFirestore(order.id, { status: 'cancelled' });
+      } catch (err) {
+        console.error('cancel order error:', err);
+        return isEn ? 'Could not cancel order.' : 'تعذر إلغاء الطلب.';
+      }
+    } else {
+      setStore((prev) => {
+        const nextUsers = { ...prev.users };
+        const clientAcc = Object.values(nextUsers).find(
+          (u) => toMemberUid(u.id) === order.clientUid
+        );
+        if (clientAcc && !clientAcc.isAdmin) {
+          const amt = roundU(order.priceUollar);
+          const refundTx = makeTransaction({
+            title: isEn
+              ? `Freelance refund: ${order.title} (+${formatU(amt)} uollar)`
+              : `استرداد فري لانس: ${order.title} (+${formatU(amt)} uollar)`,
+            type: 'transfer_in',
+            amount: amt,
+            note: 'uollar',
+            counterparty: order.freelancerUsername,
+          });
+          nextUsers[clientAcc.id] = {
+            ...clientAcc,
+            uollarBalance: roundU((clientAcc.uollarBalance ?? 0) + amt),
+            transactions: [refundTx, ...clientAcc.transactions],
+          };
+        }
+        return {
+          ...prev,
+          users: nextUsers,
+          freelanceOrders: (prev.freelanceOrders ?? []).map((o) =>
+            o.id === order.id
+              ? {
+                  ...o,
+                  status: 'cancelled',
+                  clientRefunded: true,
+                  updatedAt: new Date().toISOString(),
+                }
+              : o
+          ),
+        };
+      });
+    }
+    return null;
+  };
+
+  const handleDeliverFreelanceOrder = async (
+    input: DeliverFreelanceOrderInput
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    if (!input.watermarkConfirmed) {
+      return isEn
+        ? 'You must confirm the delivered preview carries a watermark.'
+        : 'يجب التأكيد أن النسخة المرسلة للمعاينة تحتوي على علامة مائية.';
+    }
+    const cleanPreviewLink = input.previewLink?.trim() || undefined;
+    const cleanPreviewImage = input.previewImage?.trim() || undefined;
+    if (!cleanPreviewImage && !cleanPreviewLink) {
+      return isEn
+        ? 'Upload a watermarked preview image or provide a preview link.'
+        : 'ارفع صورة معاينة بعلامة مائية أو أضف رابط معاينة.';
+    }
+    if (cleanPreviewLink && !isValidSafeHttpsUrl(cleanPreviewLink)) {
+      return isEn
+        ? 'Preview link must start with https://'
+        : 'رابط المعاينة يجب أن يبدأ بـ https://';
+    }
+    if (cleanPreviewImage && cleanPreviewImage.length > 48000) {
+      return isEn
+        ? 'Watermarked preview image is too large.'
+        : 'حجم صورة المعاينة كبير جداً.';
+    }
+    const cleanWallet = input.walletUrl.trim();
+    if (!cleanWallet || !isValidSafeHttpsUrl(cleanWallet)) {
+      return isEn
+        ? 'A valid wallet link starting with https:// is required.'
+        : 'رابط محفظتك مطلوب ويجب أن يبدأ بـ https://.';
+    }
+
+    const isRemote = remoteFreelanceOrders.some((o) => o.id === input.order.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await updateFreelanceOrderFirestore(input.order.id, {
+          status: 'delivered',
+          deliveryNote: input.note,
+          previewImage: cleanPreviewImage,
+          previewLink: cleanPreviewLink,
+          watermarkConfirmed: true,
+          freelancerWalletUrl: cleanWallet,
+        });
+      } catch (err) {
+        console.error('deliver order error:', err);
+        return isEn ? 'Could not deliver preview.' : 'تعذر إرسال المعاينة.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        freelanceOrders: (prev.freelanceOrders ?? []).map((o) =>
+          o.id === input.order.id
+            ? {
+                ...o,
+                status: 'delivered',
+                deliveryNote: input.note,
+                previewImage: cleanPreviewImage,
+                previewLink: cleanPreviewLink,
+                watermarkConfirmed: true,
+                freelancerWalletUrl: cleanWallet,
+                updatedAt: new Date().toISOString(),
+              }
+            : o
+        ),
+      }));
+    }
+    pushToast(
+      isEn
+        ? 'Watermarked preview sent to client!'
+        : 'تم إرسال المعاينة بالعلامة المائية لصاحب الخدمة!',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleApproveFreelanceOrderUollar = async (
+    order: FreelanceOrderRecord
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteFreelanceOrders.some((o) => o.id === order.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await updateFreelanceOrderFirestore(order.id, {
+          status: 'completed',
+          paymentMethod: 'uollar',
+        });
+      } catch (err) {
+        console.error('approve uollar order error:', err);
+        return isEn ? 'Could not complete order.' : 'تعذر اعتماد الدفع بـ uollar.';
+      }
+    } else {
+      setStore((prev) => {
+        const nextUsers = { ...prev.users };
+        const sellerAcc = Object.values(nextUsers).find(
+          (u) => toMemberUid(u.id) === order.freelancerUid
+        );
+        if (sellerAcc && !sellerAcc.isAdmin) {
+          const amt = roundU(order.priceUollar);
+          const payoutTx = makeTransaction({
+            title: isEn
+              ? `Freelance payout: ${order.title} (+${formatU(amt)} uollar)`
+              : `أرباح فري لانس: ${order.title} (+${formatU(amt)} uollar)`,
+            type: 'transfer_in',
+            amount: amt,
+            note: 'uollar',
+            counterparty: order.clientUsername,
+          });
+          nextUsers[sellerAcc.id] = {
+            ...sellerAcc,
+            uollarBalance: roundU((sellerAcc.uollarBalance ?? 0) + amt),
+            transactions: [payoutTx, ...sellerAcc.transactions],
+          };
+        }
+        return {
+          ...prev,
+          users: nextUsers,
+          freelanceOrders: (prev.freelanceOrders ?? []).map((o) =>
+            o.id === order.id
+              ? {
+                  ...o,
+                  status: 'completed',
+                  paymentMethod: 'uollar',
+                  freelancerPaid: true,
+                  updatedAt: new Date().toISOString(),
+                }
+              : o
+          ),
+          freelanceServices: order.serviceId
+            ? (prev.freelanceServices ?? []).map((s) =>
+                s.id === order.serviceId
+                  ? { ...s, completedCount: s.completedCount + 1 }
+                  : s
+              )
+            : prev.freelanceServices,
+        };
+      });
+    }
+    pushToast(
+      isEn
+        ? 'Paid in uollar! Ask the freelancer for the clean final file.'
+        : 'تم الدفع بـ uollar وتحويل المبلغ للمستقل! انتظر رابط النسخة النهائية بدون علامة مائية.',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleSubmitRealMoneyPayment = async (
+    order: FreelanceOrderRecord,
+    proofNote: string
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const cleanProof = proofNote.trim().slice(0, 400);
+    const isRemote = remoteFreelanceOrders.some((o) => o.id === order.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await updateFreelanceOrderFirestore(order.id, {
+          status: 'payment_pending_confirm',
+          paymentMethod: 'real_money',
+          paymentProofNote: cleanProof || undefined,
+        });
+      } catch (err) {
+        console.error('submit real money payment error:', err);
+        return isEn
+          ? 'Could not record payment notice.'
+          : 'تعذر إرسال إشعار التحويل حالياً.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        freelanceOrders: (prev.freelanceOrders ?? []).map((o) =>
+          o.id === order.id
+            ? {
+                ...o,
+                status: 'payment_pending_confirm',
+                paymentMethod: 'real_money',
+                paymentProofNote: cleanProof || undefined,
+                updatedAt: new Date().toISOString(),
+              }
+            : o
+        ),
+      }));
+    }
+    pushToast(
+      isEn
+        ? 'Sent! Waiting for freelancer to confirm real-money transfer.'
+        : 'تم إرسال إشعار التحويل! بانتظار تأكيد استلام الفلوس الحقيقية من صاحب المهمة.',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleConfirmRealMoneyReceived = async (
+    order: FreelanceOrderRecord,
+    finalLink?: string
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const cleanLink = finalLink?.trim() || undefined;
+    if (cleanLink && !isValidSafeHttpsUrl(cleanLink)) {
+      return isEn
+        ? 'Final delivery link must start with https://'
+        : 'رابط النسخة النهائية يجب أن يبدأ بـ https://';
+    }
+    const isRemote = remoteFreelanceOrders.some((o) => o.id === order.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await updateFreelanceOrderFirestore(order.id, {
+          status: 'completed',
+          freelancerPaid: true,
+          deliveryLink: cleanLink,
+        });
+        if (order.serviceId) {
+          void incrementFreelanceServiceCompletedFirestore(order.serviceId);
+        }
+      } catch (err) {
+        console.error('confirm real money received error:', err);
+        return isEn
+          ? 'Could not confirm receipt.'
+          : 'تعذر تأكيد استلام المبلغ حالياً.';
+      }
+    } else {
+      setStore((prev) => {
+        const nextUsers = { ...prev.users };
+        const clientAcc = Object.values(nextUsers).find(
+          (u) => toMemberUid(u.id) === order.clientUid
+        );
+        if (clientAcc && !clientAcc.isAdmin) {
+          const amt = roundU(order.priceUollar);
+          const refundTx = makeTransaction({
+            title: isEn
+              ? `Freelance escrow refund (paid via real money): ${order.title} (+${formatU(amt)} uollar)`
+              : `استرداد ضمان فري لانس (تم الدفع بفلوس حقيقية): ${order.title} (+${formatU(amt)} uollar)`,
+            type: 'transfer_in',
+            amount: amt,
+            note: 'uollar',
+            counterparty: order.freelancerUsername,
+          });
+          nextUsers[clientAcc.id] = {
+            ...clientAcc,
+            uollarBalance: roundU((clientAcc.uollarBalance ?? 0) + amt),
+            transactions: [refundTx, ...clientAcc.transactions],
+          };
+        }
+        return {
+          ...prev,
+          users: nextUsers,
+          freelanceOrders: (prev.freelanceOrders ?? []).map((o) =>
+            o.id === order.id
+              ? {
+                  ...o,
+                  status: 'completed',
+                  freelancerPaid: true,
+                  clientRefunded: true,
+                  deliveryLink: cleanLink ?? o.deliveryLink,
+                  updatedAt: new Date().toISOString(),
+                }
+              : o
+          ),
+          freelanceServices: order.serviceId
+            ? (prev.freelanceServices ?? []).map((s) =>
+                s.id === order.serviceId
+                  ? { ...s, completedCount: s.completedCount + 1 }
+                  : s
+              )
+            : prev.freelanceServices,
+        };
+      });
+    }
+    pushToast(
+      isEn
+        ? 'Confirmed! Client escrow uollar will be refunded automatically.'
+        : 'تم التأكيد! سيتم رد uollar المحجوز لصاحب الخدمة تلقائياً.',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleRejectRealMoneyReceived = async (
+    order: FreelanceOrderRecord
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteFreelanceOrders.some((o) => o.id === order.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await updateFreelanceOrderFirestore(order.id, { status: 'delivered' });
+      } catch (err) {
+        console.error('reject real money received error:', err);
+        return isEn ? 'Could not update order status.' : 'تعذر تحديث حالة الطلب.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        freelanceOrders: (prev.freelanceOrders ?? []).map((o) =>
+          o.id === order.id
+            ? { ...o, status: 'delivered', updatedAt: new Date().toISOString() }
+            : o
+        ),
+      }));
+    }
+    pushToast(
+      isEn
+        ? 'Order returned to preview state until payment is verified.'
+        : 'تم إعادة الطلب لحالة المعاينة لحين التحقق من التحويل.',
+      'neutral'
+    );
+    return null;
+  };
+
+  const handleSendFinalDeliveryLink = async (
+    order: FreelanceOrderRecord,
+    finalLink: string
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const cleanLink = finalLink.trim();
+    if (!cleanLink || !isValidSafeHttpsUrl(cleanLink)) {
+      return isEn
+        ? 'Final delivery link must start with https://'
+        : 'رابط النسخة النهائية يجب أن يبدأ بـ https://';
+    }
+    const isRemote = remoteFreelanceOrders.some((o) => o.id === order.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await updateFreelanceOrderFirestore(order.id, { deliveryLink: cleanLink });
+      } catch (err) {
+        console.error('send final delivery link error:', err);
+        return isEn ? 'Could not send final link.' : 'تعذر إرسال الرابط النهائي.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        freelanceOrders: (prev.freelanceOrders ?? []).map((o) =>
+          o.id === order.id
+            ? { ...o, deliveryLink: cleanLink, updatedAt: new Date().toISOString() }
+            : o
+        ),
+      }));
+    }
+    pushToast(
+      isEn
+        ? 'Clean final delivery link shared!'
+        : 'تم إرسال رابط النسخة النهائية بدون علامة مائية!',
+      'positive'
+    );
+    return null;
+  };
+
+  // Digital Products Storefront Handlers
+  const handleCreateDigitalProduct = async (
+    input: CreateDigitalProductInput
+  ): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const price = roundU(input.priceUollar);
+    if (price < DIGITAL_PRODUCT_MIN_UOLLAR || price > DIGITAL_PRODUCT_MAX_UOLLAR) {
+      return isEn
+        ? `Price must be between ${DIGITAL_PRODUCT_MIN_UOLLAR} and ${DIGITAL_PRODUCT_MAX_UOLLAR} uollar.`
+        : `السعر يجب أن يكون بين ${DIGITAL_PRODUCT_MIN_UOLLAR} و ${DIGITAL_PRODUCT_MAX_UOLLAR} uollar.`;
+    }
+    const cleanDownload = input.downloadUrl.trim();
+    if (!cleanDownload || !isValidSafeHttpsUrl(cleanDownload)) {
+      return isEn
+        ? 'A valid download link starting with https:// is required.'
+        : 'رابط التحميل مطلوب ويجب أن يبدأ بـ https://.';
+    }
+    if (input.previewUrl && !isValidSafeHttpsUrl(input.previewUrl)) {
+      return isEn
+        ? 'Preview link must start with https://'
+        : 'رابط المعاينة يجب أن يبدأ بـ https://';
+    }
+    if (input.coverImage && input.coverImage.length > 48000) {
+      return isEn ? 'Cover image is too large.' : 'حجم الصورة المصغرة كبير جداً.';
+    }
+
+    const myUid = toMemberUid(activeUser.id);
+    const nowIso = new Date().toISOString();
+    const productId = `dprd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const product: DigitalProductRecord = {
+      id: productId,
+      sellerUid: myUid,
+      sellerName: activeUser.name,
+      sellerUsername: activeUser.username,
+      sellerAvatar:
+        activeUser.avatar && activeUser.avatar.length <= 32000
+          ? activeUser.avatar
+          : undefined,
+      title: input.title.trim().slice(0, 100),
+      category: input.category,
+      description: input.description.trim().slice(0, 1000),
+      priceUollar: price,
+      coverImage: input.coverImage,
+      previewUrl: input.previewUrl?.trim() || undefined,
+      active: true,
+      salesCount: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    const secret: DigitalProductSecret = {
+      productId,
+      sellerUid: myUid,
+      downloadUrl: cleanDownload,
+      accessNote: input.accessNote?.trim().slice(0, 500) || undefined,
+      updatedAt: nowIso,
+    };
+
+    if (activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await createDigitalProductFirestore(product, secret);
+      } catch (err) {
+        console.error('createDigitalProductFirestore error:', err);
+        return isEn
+          ? 'Could not publish product right now.'
+          : 'تعذر نشر المنتج الرقمي حالياً.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        digitalProducts: [product, ...(prev.digitalProducts ?? [])].slice(0, 100),
+        digitalProductSecrets: {
+          ...(prev.digitalProductSecrets ?? {}),
+          [productId]: secret,
+        },
+      }));
+    }
+    pushToast(
+      isEn ? 'Digital product published in store!' : 'تم نشر منتجك الرقمي في المتجر!',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleToggleDigitalProductActive = async (
+    product: DigitalProductRecord,
+    active: boolean
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteDigitalProducts.some((p) => p.id === product.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await toggleDigitalProductActiveFirestore(product.id, active);
+      } catch (err) {
+        console.error('toggleDigitalProductActiveFirestore error:', err);
+        return isEn ? 'Could not update product.' : 'تعذر تحديث المنتج.';
+      }
+    } else {
+      setStore((prev) => ({
+        ...prev,
+        digitalProducts: (prev.digitalProducts ?? []).map((p) =>
+          p.id === product.id
+            ? { ...p, active, updatedAt: new Date().toISOString() }
+            : p
+        ),
+      }));
+    }
+    pushToast(
+      active
+        ? isEn
+          ? 'Product activated.'
+          : 'تم تفعيل عرض المنتج.'
+        : isEn
+        ? 'Product paused.'
+        : 'تم إيقاف عرض المنتج مؤقتاً.',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleDeleteDigitalProduct = async (
+    product: DigitalProductRecord
+  ): Promise<string | null> => {
+    if (!activeUser) return null;
+    const isRemote = remoteDigitalProducts.some((p) => p.id === product.id);
+    if (isRemote && activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        await deleteDigitalProductFirestore(product.id);
+      } catch (err) {
+        console.error('deleteDigitalProductFirestore error:', err);
+        return isEn ? 'Could not delete product.' : 'تعذر حذف المنتج.';
+      }
+    } else {
+      setStore((prev) => {
+        const nextSecrets = { ...(prev.digitalProductSecrets ?? {}) };
+        delete nextSecrets[product.id];
+        return {
+          ...prev,
+          digitalProducts: (prev.digitalProducts ?? []).filter((p) => p.id !== product.id),
+          digitalProductSecrets: nextSecrets,
+        };
+      });
+    }
+    pushToast(isEn ? 'Product removed.' : 'تم حذف المنتج من المتجر.', 'positive');
+    return null;
+  };
+
+  const handlePurchaseDigitalProduct = async (
+    product: DigitalProductRecord
+  ): Promise<string | null> => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const myUid = toMemberUid(activeUser.id);
+    if (product.sellerUid === myUid) {
+      return isEn
+        ? 'You cannot buy your own product.'
+        : 'لا يمكنك شراء منتجك بنفسك.';
+    }
+    const orderId = `${myUid}_${product.id}`;
+    const alreadyOwned =
+      remoteDigitalOrders.some((o) => o.id === orderId) ||
+      (storeRef.current.digitalOrders ?? []).some((o) => o.id === orderId);
+    if (alreadyOwned) {
+      return isEn
+        ? 'You already own this product.'
+        : 'أنت تمتلك هذا المنتج بالفعل.';
+    }
+    const price = roundU(product.priceUollar);
+    const curUollar = roundU(activeUser.uollarBalance ?? 0);
+    if (!activeUser.isAdmin && curUollar < price) {
+      return isEn
+        ? `Insufficient uollar balance (need ${formatU(price)} uollar).`
+        : `رصيد uollar غير كافٍ (تحتاج ${formatU(price)} uollar).`;
+    }
+
+    const nowIso = new Date().toISOString();
+    const order: DigitalOrderRecord = {
+      id: orderId,
+      productId: product.id,
+      title: product.title,
+      category: product.category,
+      buyerUid: myUid,
+      buyerName: activeUser.name,
+      buyerUsername: activeUser.username,
+      sellerUid: product.sellerUid,
+      sellerName: product.sellerName,
+      sellerUsername: product.sellerUsername,
+      participantUids: [myUid, product.sellerUid],
+      priceUollar: price,
+      sellerPaid: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const isRemote =
+      activeUser.authProvider === 'google' &&
+      Boolean(auth.currentUser?.uid) &&
+      remoteDigitalProducts.some((p) => p.id === product.id);
+
+    if (isRemote) {
+      try {
+        await purchaseDigitalProductFirestore(order);
+      } catch (err) {
+        console.error('purchaseDigitalProductFirestore error:', err);
+        return isEn
+          ? 'Could not complete purchase right now.'
+          : 'تعذر إتمام الشراء حالياً.';
+      }
+    } else {
+      setStore((prev) => {
+        const nextUsers = { ...prev.users };
+        const sellerAcc = Object.values(nextUsers).find(
+          (u) => toMemberUid(u.id) === product.sellerUid
+        );
+        if (sellerAcc && !sellerAcc.isAdmin) {
+          const saleTx = makeTransaction({
+            title: isEn
+              ? `Digital product sale: ${product.title} (+${formatU(price)} uollar)`
+              : `بيع منتج رقمي: ${product.title} (+${formatU(price)} uollar)`,
+            type: 'transfer_in',
+            amount: price,
+            note: 'uollar',
+            counterparty: activeUser.username,
+          });
+          nextUsers[sellerAcc.id] = {
+            ...sellerAcc,
+            uollarBalance: roundU((sellerAcc.uollarBalance ?? 0) + price),
+            transactions: [saleTx, ...sellerAcc.transactions],
+          };
+        }
+        return {
+          ...prev,
+          users: nextUsers,
+          digitalProducts: (prev.digitalProducts ?? []).map((p) =>
+            p.id === product.id
+              ? { ...p, salesCount: p.salesCount + 1, updatedAt: nowIso }
+              : p
+          ),
+          digitalOrders: [{ ...order, sellerPaid: true }, ...(prev.digitalOrders ?? [])].slice(
+            0,
+            120
+          ),
+        };
+      });
+    }
+
+    const buyTx = makeTransaction({
+      title: isEn
+        ? `Digital product: ${product.title} (-${formatU(price)} uollar)`
+        : `شراء منتج رقمي: ${product.title} (-${formatU(price)} uollar)`,
+      type: 'transfer_out',
+      amount: -price,
+      note: 'uollar',
+      counterparty: product.sellerUsername,
+    });
+    const nextUser: UserAccount = {
+      ...activeUser,
+      uollarBalance: activeUser.isAdmin ? curUollar : roundU(curUollar - price),
+      transactions: [buyTx, ...activeUser.transactions],
+    };
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser, [buyTx]);
+    playSoundEffect('reward', activeUser.preferences?.soundEnabled ?? true);
+    pushToast(
+      isEn
+        ? 'Purchased! Opening your download link...'
+        : 'تم الشراء بنجاح! تم فتح رابط التحميل في مشترياتك.',
+      'positive'
+    );
+    return null;
+  };
+
+  const handleFetchDigitalProductSecret = async (
+    productId: string
+  ): Promise<DigitalProductSecret | null> => {
+    const isRemote = remoteDigitalProducts.some((p) => p.id === productId);
+    if (isRemote && activeUser?.authProvider === 'google' && auth.currentUser?.uid) {
+      try {
+        return await fetchDigitalProductSecretFirestore(productId);
+      } catch (err) {
+        console.error('fetchDigitalProductSecretFirestore error:', err);
+        return null;
+      }
+    }
+    return storeRef.current.digitalProductSecrets?.[productId] ?? null;
   };
 
   // Transfer Handler
@@ -5220,6 +6737,66 @@ export default function App() {
     );
   })();
 
+  const mergedFreelanceServices: FreelanceServiceRecord[] = (() => {
+    const map = new Map<string, FreelanceServiceRecord>();
+    for (const s of store.freelanceServices ?? []) map.set(s.id, s);
+    for (const s of remoteFreelanceServices) map.set(s.id, s);
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  })();
+
+  const mergedFreelanceRequests: FreelanceRequestRecord[] = (() => {
+    const map = new Map<string, FreelanceRequestRecord>();
+    for (const r of store.freelanceRequests ?? []) map.set(r.id, r);
+    for (const r of remoteFreelanceRequests) map.set(r.id, r);
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  })();
+
+  const mergedFreelanceOrders: FreelanceOrderRecord[] = (() => {
+    const map = new Map<string, FreelanceOrderRecord>();
+    for (const o of store.freelanceOrders ?? []) {
+      if (isAdmin || isCurrentGoogleSiteOwner || o.participantUids.includes(currentMemberUid)) {
+        map.set(o.id, o);
+      }
+    }
+    for (const o of remoteFreelanceOrders) map.set(o.id, o);
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  })();
+
+  const pendingFreelanceBadgeCount = mergedFreelanceOrders.filter(
+    (o) =>
+      (o.freelancerUid === currentMemberUid &&
+        (o.status === 'pending' || o.status === 'payment_pending_confirm')) ||
+      (o.clientUid === currentMemberUid && o.status === 'delivered')
+  ).length;
+
+  const mergedDigitalProducts: DigitalProductRecord[] = (() => {
+    const map = new Map<string, DigitalProductRecord>();
+    for (const p of store.digitalProducts ?? []) map.set(p.id, p);
+    for (const p of remoteDigitalProducts) map.set(p.id, p);
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  })();
+
+  const mergedDigitalOrders: DigitalOrderRecord[] = (() => {
+    const map = new Map<string, DigitalOrderRecord>();
+    for (const o of store.digitalOrders ?? []) {
+      if (isAdmin || isCurrentGoogleSiteOwner || o.participantUids.includes(currentMemberUid)) {
+        map.set(o.id, o);
+      }
+    }
+    for (const o of remoteDigitalOrders) map.set(o.id, o);
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  })();
+
   // Merged Groups, Members & Group Tasks
   const mergedGroups: GroupRecord[] = (() => {
     const map = new Map<string, GroupRecord>();
@@ -5293,6 +6870,12 @@ export default function App() {
       subtitle: isEn
         ? 'Write what you learned in any field, earn U per word, keep private or share publicly'
         : 'اكتب مقالاً عن اللي ذاكرته أو فهمته واكسب بوينتس على حسب عدد الكلمات — خاص أو عام',
+    },
+    freelance: {
+      title: isEn ? 'Freelance (Youth Hub)' : 'فري لانس (مساحة الشباب)',
+      subtitle: isEn
+        ? 'Offer skills or hire talent — no age barrier, max 100 uollar per service'
+        : 'خدمات ومشاريع زي خمسات ومستقل بدون شرط سن — أقصى سعر 100 uollar',
     },
     quizzes: {
       title: isEn ? 'Quizzes' : 'كويزات',
@@ -5406,6 +6989,13 @@ export default function App() {
           label: isEn ? 'Articles' : 'مقالات المعرفة',
           hint: isEn ? 'Write summaries & earn U' : 'اكتب مقالاً واكسب U',
           icon: BookOpenText,
+        },
+        {
+          id: 'freelance',
+          label: isEn ? 'Freelance' : 'فري لانس',
+          hint: isEn ? 'Services & jobs (max 100 uollar)' : 'خدمات وشغل بدون شرط سن (حتى 100 uollar)',
+          icon: Briefcase,
+          badgeCount: pendingFreelanceBadgeCount,
         },
         {
           id: 'quizzes',
@@ -6102,6 +7692,40 @@ export default function App() {
           />
         )}
 
+        {/* Freelance Marketplace Section */}
+        {activeTab === 'freelance' && (
+          <FreelanceModule
+            currentMemberUid={currentMemberUid}
+            currentUsername={activeUser.username}
+            uollarBalance={activeUser.uollarBalance ?? 0}
+            isAdmin={isAdmin}
+            canModerate={isAdmin || isCurrentGoogleSiteOwner}
+            lang={currentLang}
+            services={mergedFreelanceServices}
+            requests={mergedFreelanceRequests}
+            orders={mergedFreelanceOrders}
+            localBids={store.freelanceBids ?? []}
+            onOpenConvertModal={() => setIsConvertOpen(true)}
+            onCreateService={handleCreateFreelanceService}
+            onToggleServiceActive={handleToggleFreelanceServiceActive}
+            onDeleteService={handleDeleteFreelanceService}
+            onOrderService={handleOrderFreelanceService}
+            onCreateRequest={handleCreateFreelanceRequest}
+            onDeleteRequest={handleDeleteFreelanceRequest}
+            onSubscribeBids={handleSubscribeFreelanceBids}
+            onSubmitBid={handleSubmitFreelanceBid}
+            onAcceptBid={handleAcceptFreelanceBid}
+            onFreelancerAcceptOrder={handleFreelancerAcceptOrder}
+            onCancelOrder={handleCancelFreelanceOrder}
+            onDeliverOrder={handleDeliverFreelanceOrder}
+            onApproveOrderUollar={handleApproveFreelanceOrderUollar}
+            onSubmitRealMoneyPayment={handleSubmitRealMoneyPayment}
+            onConfirmRealMoneyReceived={handleConfirmRealMoneyReceived}
+            onRejectRealMoneyReceived={handleRejectRealMoneyReceived}
+            onSendFinalDeliveryLink={handleSendFinalDeliveryLink}
+          />
+        )}
+
         {/* Quizzes Section */}
         {activeTab === 'quizzes' && (
           <QuizModule
@@ -6275,6 +7899,15 @@ export default function App() {
             community={communityState}
             lang={currentLang}
             soundEnabled={userPrefs.soundEnabled}
+            currentMemberUid={currentMemberUid}
+            canModerate={isAdmin || isCurrentGoogleSiteOwner}
+            digitalProducts={mergedDigitalProducts}
+            digitalOrders={mergedDigitalOrders}
+            onCreateDigitalProduct={handleCreateDigitalProduct}
+            onToggleDigitalProductActive={handleToggleDigitalProductActive}
+            onDeleteDigitalProduct={handleDeleteDigitalProduct}
+            onPurchaseDigitalProduct={handlePurchaseDigitalProduct}
+            onFetchDigitalProductSecret={handleFetchDigitalProductSecret}
             onPurchaseItem={handlePurchaseStoreItem}
             onOpenMysteryDrop={handleOpenMysteryDrop}
             onOpenProverbsBox={handleOpenProverbsBox}

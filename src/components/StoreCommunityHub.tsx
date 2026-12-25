@@ -22,6 +22,7 @@ import {
   Send,
   ShoppingBag,
   Sparkles,
+  Store,
   Unlock,
   Users,
   Vote,
@@ -57,15 +58,22 @@ import {
 import {
   AppLanguage,
   CommunityState,
+  DigitalOrderRecord,
+  DigitalProductRecord,
+  DigitalProductSecret,
   ProfileAccentTheme,
   ProfileFrameStyle,
   UserAccount,
   UserCosmetics,
 } from '../types';
+import {
+  CreateDigitalProductInput,
+  DigitalProductsPanel,
+} from './DigitalProductsPanel';
 import { Figure67ThreeD } from './Figure67ThreeD';
 import { ProfileBadgeList } from './ProfileBadges';
 
-export type HubSection = 'shop' | 'locker' | 'community' | 'perks';
+export type HubSection = 'shop' | 'digital' | 'locker' | 'community' | 'perks';
 type ShopFilter = 'all' | 'starter' | 'mid' | 'rare' | 'limited';
 
 interface StoreCommunityHubProps {
@@ -75,6 +83,26 @@ interface StoreCommunityHubProps {
   initialSection?: HubSection;
   lang?: AppLanguage;
   soundEnabled?: boolean;
+  currentMemberUid?: string;
+  canModerate?: boolean;
+  digitalProducts?: DigitalProductRecord[];
+  digitalOrders?: DigitalOrderRecord[];
+  onCreateDigitalProduct?: (
+    input: CreateDigitalProductInput
+  ) => Promise<string | null> | string | null;
+  onToggleDigitalProductActive?: (
+    product: DigitalProductRecord,
+    active: boolean
+  ) => Promise<string | null> | string | null;
+  onDeleteDigitalProduct?: (
+    product: DigitalProductRecord
+  ) => Promise<string | null> | string | null;
+  onPurchaseDigitalProduct?: (
+    product: DigitalProductRecord
+  ) => Promise<string | null> | string | null;
+  onFetchDigitalProductSecret?: (
+    productId: string
+  ) => Promise<DigitalProductSecret | null>;
   onPurchaseItem: (item: StoreCatalogItem, inputText?: string) => string | null;
   onOpenMysteryDrop: () => { error?: string; rewardName?: string; refundAmount?: number };
   onOpenProverbsBox: (proverbTitle: string) => string | null;
@@ -92,6 +120,15 @@ export function StoreCommunityHub({
   initialSection = 'shop',
   lang = 'ar',
   soundEnabled = true,
+  currentMemberUid = '',
+  canModerate = false,
+  digitalProducts = [],
+  digitalOrders = [],
+  onCreateDigitalProduct,
+  onToggleDigitalProductActive,
+  onDeleteDigitalProduct,
+  onPurchaseDigitalProduct,
+  onFetchDigitalProductSecret,
   onPurchaseItem,
   onOpenMysteryDrop,
   onOpenProverbsBox,
@@ -322,9 +359,10 @@ export function StoreCommunityHub({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-zinc-200/80 dark:bg-[#161616] border border-zinc-200 dark:border-[#262626] rounded-xl">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5 p-1 bg-zinc-200/80 dark:bg-[#161616] border border-zinc-200 dark:border-[#262626] rounded-xl">
           {[
             { id: 'shop', label: isEn ? 'Store & Drops' : 'المتجر والعناصر', icon: ShoppingBag },
+            { id: 'digital', label: isEn ? 'Digital Goods' : 'منتجات رقمية', icon: Store },
             { id: 'locker', label: isEn ? 'My Locker' : 'خزانتي والتخصيص', icon: Award },
             { id: 'community', label: isEn ? 'Community Hub' : 'ساحة المجتمع', icon: Users },
             { id: 'perks', label: isEn ? 'Perks & Vault' : 'الامتيازات والكواليس', icon: Unlock },
@@ -353,6 +391,40 @@ export function StoreCommunityHub({
       {/* === SECTION 1: SHOP === */}
       {section === 'shop' && (
         <div className="space-y-6">
+          {/* Digital Products Marketplace Spotlight */}
+          <section className="bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/60 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors">
+            <div className="space-y-1 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                <Store className="w-4 h-4" />
+                <span>
+                  {isEn ? 'New · Member Marketplace' : 'جديد · سوق المنتجات الرقمية'}
+                </span>
+              </div>
+              <h3 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white">
+                {isEn
+                  ? 'Buy & sell digital products with uollar'
+                  : 'بع واشترِ منتجات رقمية جاهزة بـ uollar'}
+              </h3>
+              <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400">
+                {isEn
+                  ? 'Share e-books, templates, summaries, code, or editing packs. Download links unlock safely right after purchase.'
+                  : 'كتب، ملخصات، قوالب، أكواد، وملفات مونتاج. رابط التحميل محمي ولا يُفتح إلا بعد الشراء مباشرة.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSection('digital')}
+              className="min-h-[44px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            >
+              <Store className="w-4 h-4" />
+              <span>
+                {isEn
+                  ? `Open Digital Market${digitalProducts.filter((p) => p.active).length > 0 ? ` (${digitalProducts.filter((p) => p.active).length})` : ''}`
+                  : `تصفح المنتجات الرقمية${digitalProducts.filter((p) => p.active).length > 0 ? ` (${digitalProducts.filter((p) => p.active).length})` : ''}`}
+              </span>
+            </button>
+          </section>
+
           {/* Mystery Drop Banner */}
           <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#2b2b2b] rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5 transition-colors">
             <div className="space-y-2 max-w-2xl">
@@ -899,6 +971,30 @@ export function StoreCommunityHub({
           </div>
         </div>
       )}
+
+      {/* === SECTION 1B: DIGITAL PRODUCTS MARKETPLACE === */}
+      {section === 'digital' &&
+        onCreateDigitalProduct &&
+        onToggleDigitalProductActive &&
+        onDeleteDigitalProduct &&
+        onPurchaseDigitalProduct &&
+        onFetchDigitalProductSecret && (
+          <DigitalProductsPanel
+            currentMemberUid={currentMemberUid}
+            uollarBalance={uollarBalance}
+            isAdmin={Boolean(user.isAdmin)}
+            canModerate={canModerate}
+            lang={lang}
+            products={digitalProducts}
+            orders={digitalOrders}
+            onOpenConvertUollar={onOpenConvertUollar}
+            onCreateProduct={onCreateDigitalProduct}
+            onToggleProductActive={onToggleDigitalProductActive}
+            onDeleteProduct={onDeleteDigitalProduct}
+            onPurchaseProduct={onPurchaseDigitalProduct}
+            onFetchSecret={onFetchDigitalProductSecret}
+          />
+        )}
 
       {/* === SECTION 2: PROFILE LOCKER === */}
       {section === 'locker' && (

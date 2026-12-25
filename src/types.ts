@@ -441,6 +441,121 @@ export interface ArticleRecord {
   updatedAt: string;
 }
 
+export type FreelanceRoleMode = 'client' | 'freelancer';
+
+export type FreelanceCategory =
+  | 'video_editing'
+  | 'programming'
+  | 'design'
+  | 'writing'
+  | 'audio'
+  | 'marketing'
+  | 'tutoring'
+  | 'other';
+
+export interface FreelanceServiceRecord {
+  id: string;
+  sellerUid: string;
+  sellerName: string;
+  sellerUsername: string;
+  sellerAvatar?: string;
+  title: string;
+  category: FreelanceCategory;
+  description: string;
+  priceUollar: number; // 1..100 uollar
+  deliveryDays: number; // 1..30
+  portfolioUrl?: string;
+  telegramUrl?: string;
+  whatsappUrl?: string;
+  walletUrl?: string; // Mandatory on new services for real-money fallback / payouts
+  active: boolean;
+  completedCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type FreelanceRequestStatus = 'open' | 'assigned' | 'closed';
+
+export interface FreelanceRequestRecord {
+  id: string;
+  clientUid: string;
+  clientName: string;
+  clientUsername: string;
+  clientAvatar?: string;
+  title: string;
+  category: FreelanceCategory;
+  description: string;
+  budgetUollar: number; // 1..100 uollar
+  deliveryDays: number; // 1..30
+  telegramUrl?: string;
+  whatsappUrl?: string;
+  status: FreelanceRequestStatus;
+  bidCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FreelanceBidRecord {
+  id: string; // freelancerUid
+  requestId: string;
+  freelancerUid: string;
+  freelancerName: string;
+  freelancerUsername: string;
+  priceUollar: number; // 1..100 uollar
+  deliveryDays: number; // 1..30
+  message: string;
+  telegramUrl?: string;
+  whatsappUrl?: string;
+  walletUrl?: string; // Mandatory on new bids
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: string;
+}
+
+export type FreelanceOrderStatus =
+  | 'pending'
+  | 'in_progress'
+  | 'delivered'
+  | 'payment_pending_confirm'
+  | 'completed'
+  | 'cancelled';
+
+export type FreelancePaymentMethod = 'uollar' | 'real_money';
+
+export interface FreelanceOrderRecord {
+  id: string;
+  serviceId?: string;
+  requestId?: string;
+  title: string;
+  category: FreelanceCategory;
+  clientUid: string;
+  clientName: string;
+  clientUsername: string;
+  clientTelegramUrl?: string;
+  clientWhatsappUrl?: string;
+  freelancerUid: string;
+  freelancerName: string;
+  freelancerUsername: string;
+  freelancerTelegramUrl?: string;
+  freelancerWhatsappUrl?: string;
+  freelancerWalletUrl?: string;
+  participantUids: [string, string];
+  priceUollar: number; // 1..100 uollar
+  deliveryDays: number;
+  brief: string;
+  deliveryNote?: string;
+  previewImage?: string; // Auto-watermarked compressed JPEG data URL (<= 48000 chars)
+  previewLink?: string; // Watermarked external preview link (https://...)
+  watermarkConfirmed?: boolean;
+  deliveryLink?: string; // Clean final unwatermarked file link (released after payment)
+  paymentMethod?: FreelancePaymentMethod;
+  paymentProofNote?: string;
+  status: FreelanceOrderStatus;
+  clientRefunded: boolean;
+  freelancerPaid: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface WalletStore {
   users: Record<string, UserAccount>;
   activeUserId: string | null;
@@ -457,6 +572,66 @@ export interface WalletStore {
   feedbackNotes?: FeedbackNoteRecord[];
   quizzes?: QuizRecord[];
   articles?: ArticleRecord[];
+  freelanceServices?: FreelanceServiceRecord[];
+  freelanceRequests?: FreelanceRequestRecord[];
+  freelanceBids?: FreelanceBidRecord[];
+  freelanceOrders?: FreelanceOrderRecord[];
+  digitalProducts?: DigitalProductRecord[];
+  digitalProductSecrets?: Record<string, DigitalProductSecret>;
+  digitalOrders?: DigitalOrderRecord[];
+}
+
+export type DigitalProductCategory =
+  | 'ebook'
+  | 'template'
+  | 'course'
+  | 'software'
+  | 'media'
+  | 'resource'
+  | 'other';
+
+export interface DigitalProductRecord {
+  id: string;
+  sellerUid: string;
+  sellerName: string;
+  sellerUsername: string;
+  sellerAvatar?: string;
+  title: string;
+  category: DigitalProductCategory;
+  description: string;
+  priceUollar: number; // 1..500 uollar
+  coverImage?: string; // Compressed JPEG data URL (<= 48000 chars)
+  previewUrl?: string; // Optional safe https:// preview/demo link
+  active: boolean;
+  salesCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DigitalProductSecret {
+  productId: string;
+  sellerUid: string;
+  downloadUrl: string; // Safe https:// download/access link (protected until purchased)
+  accessNote?: string; // Optional instructions, password, or license note
+  updatedAt: string;
+}
+
+export interface DigitalOrderRecord {
+  id: string; // Deterministic: `${buyerUid}_${productId}`
+  productId: string;
+  title: string;
+  category: DigitalProductCategory;
+  buyerUid: string;
+  buyerName: string;
+  buyerUsername: string;
+  sellerUid: string;
+  sellerName: string;
+  sellerUsername: string;
+  participantUids: [string, string];
+  priceUollar: number;
+  sellerPaid: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type PendingOathAction =
@@ -521,6 +696,7 @@ export type ActiveTab =
   | 'tasks'
   | 'pomodoro'
   | 'articles'
+  | 'freelance'
   | 'quizzes'
   | 'games'
   | 'finance'

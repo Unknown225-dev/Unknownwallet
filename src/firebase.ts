@@ -20,6 +20,7 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  increment,
   limit,
   onSnapshot,
   orderBy,
@@ -51,8 +52,19 @@ import {
   ArticleTitleFont,
   ArticleVisibility,
   CommunityPost,
+  DigitalOrderRecord,
+  DigitalProductCategory,
+  DigitalProductRecord,
+  DigitalProductSecret,
   FeedbackCategory,
   FeedbackNoteRecord,
+  FreelanceBidRecord,
+  FreelanceCategory,
+  FreelanceOrderRecord,
+  FreelanceOrderStatus,
+  FreelanceRequestRecord,
+  FreelanceRequestStatus,
+  FreelanceServiceRecord,
   FriendChallengeRecord,
   FriendMessageRecord,
   FriendshipRecord,
@@ -2295,5 +2307,944 @@ export async function deleteArticleFirestore(articleId: string): Promise<void> {
     await deleteDoc(doc(db, 'articles', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ============================================================
+// Freelance Marketplace Helpers (Services, Requests, Bids, Orders)
+// ============================================================
+
+const VALID_FREELANCE_CATEGORIES: FreelanceCategory[] = [
+  'video_editing',
+  'programming',
+  'design',
+  'writing',
+  'audio',
+  'marketing',
+  'tutoring',
+  'other',
+];
+
+function sanitizeFreelanceCategory(raw: unknown): FreelanceCategory {
+  const s = String(raw || 'other') as FreelanceCategory;
+  return VALID_FREELANCE_CATEGORIES.includes(s) ? s : 'other';
+}
+
+function sanitizeHttpsUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 400) return undefined;
+  return /^https:\/\/.{3,392}$/.test(trimmed) ? trimmed : undefined;
+}
+
+function sanitizeTelegramUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  let candidate = trimmed;
+  if (candidate.startsWith('@')) {
+    candidate = `https://t.me/${candidate.slice(1)}`;
+  } else if (/^(t\.me|telegram\.me)\//i.test(candidate)) {
+    candidate = `https://${candidate}`;
+  } else if (/^[A-Za-z0-9_]{3,64}$/.test(candidate)) {
+    candidate = `https://t.me/${candidate}`;
+  }
+  if (candidate.length > 200) return undefined;
+  return /^https:\/\/(t\.me|telegram\.me)\/[A-Za-z0-9_+\-/?=&.]{2,160}$/.test(candidate)
+    ? candidate
+    : undefined;
+}
+
+function sanitizeWhatsappUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  let candidate = trimmed;
+  if (/^(wa\.me|api\.whatsapp\.com)\//i.test(candidate)) {
+    candidate = `https://${candidate}`;
+  } else if (/^[\d\s+\-()]{6,22}$/.test(candidate)) {
+    const digits = candidate.replace(/\D/g, '');
+    if (digits.length >= 6 && digits.length <= 16) {
+      candidate = `https://wa.me/${digits}`;
+    }
+  }
+  if (candidate.length > 200) return undefined;
+  return /^https:\/\/(wa\.me|api\.whatsapp\.com)\/[A-Za-z0-9_+\-/?=&.]{4,160}$/.test(candidate)
+    ? candidate
+    : undefined;
+}
+
+function sanitizePreviewImageData(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 48000) return undefined;
+  return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)
+    ? trimmed
+    : undefined;
+}
+
+function clampUollarPrice(raw: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 1;
+  return Math.max(1, Math.min(100, roundU(num)));
+}
+
+function clampDeliveryDays(raw: unknown): number {
+  const num = Math.round(Number(raw));
+  if (!Number.isFinite(num)) return 1;
+  return Math.max(1, Math.min(30, num));
+}
+
+function mapFreelanceServiceDoc(
+  id: string,
+  row: Record<string, unknown>
+): FreelanceServiceRecord {
+  return {
+    id: String(row.id || id),
+    sellerUid: String(row.sellerUid || ''),
+    sellerName: String(row.sellerName || 'Member'),
+    sellerUsername: String(row.sellerUsername || 'member'),
+    sellerAvatar:
+      typeof row.sellerAvatar === 'string' && row.sellerAvatar.trim()
+        ? row.sellerAvatar.trim()
+        : undefined,
+    title: String(row.title || ''),
+    category: sanitizeFreelanceCategory(row.category),
+    description: String(row.description || ''),
+    priceUollar: clampUollarPrice(row.priceUollar),
+    deliveryDays: clampDeliveryDays(row.deliveryDays),
+    portfolioUrl: sanitizeHttpsUrl(row.portfolioUrl),
+    telegramUrl: sanitizeTelegramUrl(row.telegramUrl),
+    whatsappUrl: sanitizeWhatsappUrl(row.whatsappUrl),
+    walletUrl: sanitizeHttpsUrl(row.walletUrl),
+    active: row.active !== false,
+    completedCount:
+      typeof row.completedCount === 'number' ? Math.max(0, Math.round(row.completedCount)) : 0,
+    createdAt: tsToIso(row.createdAt),
+    updatedAt: tsToIso(row.updatedAt),
+  };
+}
+
+function mapFreelanceRequestDoc(
+  id: string,
+  row: Record<string, unknown>
+): FreelanceRequestRecord {
+  const rawStatus = String(row.status || 'open') as FreelanceRequestStatus;
+  const status: FreelanceRequestStatus =
+    rawStatus === 'assigned' || rawStatus === 'closed' ? rawStatus : 'open';
+  return {
+    id: String(row.id || id),
+    clientUid: String(row.clientUid || ''),
+    clientName: String(row.clientName || 'Member'),
+    clientUsername: String(row.clientUsername || 'member'),
+    clientAvatar:
+      typeof row.clientAvatar === 'string' && row.clientAvatar.trim()
+        ? row.clientAvatar.trim()
+        : undefined,
+    title: String(row.title || ''),
+    category: sanitizeFreelanceCategory(row.category),
+    description: String(row.description || ''),
+    budgetUollar: clampUollarPrice(row.budgetUollar),
+    deliveryDays: clampDeliveryDays(row.deliveryDays),
+    telegramUrl: sanitizeTelegramUrl(row.telegramUrl),
+    whatsappUrl: sanitizeWhatsappUrl(row.whatsappUrl),
+    status,
+    bidCount: typeof row.bidCount === 'number' ? Math.max(0, Math.round(row.bidCount)) : 0,
+    createdAt: tsToIso(row.createdAt),
+    updatedAt: tsToIso(row.updatedAt),
+  };
+}
+
+function mapFreelanceBidDoc(
+  id: string,
+  row: Record<string, unknown>
+): FreelanceBidRecord {
+  const status =
+    row.status === 'accepted' || row.status === 'declined' ? row.status : 'pending';
+  return {
+    id: String(row.id || id),
+    requestId: String(row.requestId || ''),
+    freelancerUid: String(row.freelancerUid || id),
+    freelancerName: String(row.freelancerName || 'Member'),
+    freelancerUsername: String(row.freelancerUsername || 'member'),
+    priceUollar: clampUollarPrice(row.priceUollar),
+    deliveryDays: clampDeliveryDays(row.deliveryDays),
+    message: String(row.message || ''),
+    telegramUrl: sanitizeTelegramUrl(row.telegramUrl),
+    whatsappUrl: sanitizeWhatsappUrl(row.whatsappUrl),
+    walletUrl: sanitizeHttpsUrl(row.walletUrl),
+    status,
+    createdAt: tsToIso(row.createdAt),
+  };
+}
+
+function mapFreelanceOrderDoc(
+  id: string,
+  row: Record<string, unknown>
+): FreelanceOrderRecord {
+  const rawStatus = String(row.status || 'pending') as FreelanceOrderStatus;
+  const status: FreelanceOrderStatus = [
+    'pending',
+    'in_progress',
+    'delivered',
+    'payment_pending_confirm',
+    'completed',
+    'cancelled',
+  ].includes(rawStatus)
+    ? rawStatus
+    : 'pending';
+  const participants = Array.isArray(row.participantUids)
+    ? row.participantUids.map(String)
+    : [String(row.clientUid || ''), String(row.freelancerUid || '')];
+  const paymentMethod =
+    row.paymentMethod === 'real_money' || row.paymentMethod === 'uollar'
+      ? row.paymentMethod
+      : undefined;
+  return {
+    id: String(row.id || id),
+    serviceId: typeof row.serviceId === 'string' && row.serviceId ? row.serviceId : undefined,
+    requestId: typeof row.requestId === 'string' && row.requestId ? row.requestId : undefined,
+    title: String(row.title || ''),
+    category: sanitizeFreelanceCategory(row.category),
+    clientUid: String(row.clientUid || ''),
+    clientName: String(row.clientName || 'Member'),
+    clientUsername: String(row.clientUsername || 'member'),
+    clientTelegramUrl: sanitizeTelegramUrl(row.clientTelegramUrl),
+    clientWhatsappUrl: sanitizeWhatsappUrl(row.clientWhatsappUrl),
+    freelancerUid: String(row.freelancerUid || ''),
+    freelancerName: String(row.freelancerName || 'Member'),
+    freelancerUsername: String(row.freelancerUsername || 'member'),
+    freelancerTelegramUrl: sanitizeTelegramUrl(row.freelancerTelegramUrl),
+    freelancerWhatsappUrl: sanitizeWhatsappUrl(row.freelancerWhatsappUrl),
+    freelancerWalletUrl: sanitizeHttpsUrl(row.freelancerWalletUrl),
+    participantUids: [participants[0] || '', participants[1] || ''],
+    priceUollar: clampUollarPrice(row.priceUollar),
+    deliveryDays: clampDeliveryDays(row.deliveryDays),
+    brief: String(row.brief || ''),
+    deliveryNote:
+      typeof row.deliveryNote === 'string' && row.deliveryNote.trim()
+        ? row.deliveryNote.trim()
+        : undefined,
+    previewImage: sanitizePreviewImageData(row.previewImage),
+    previewLink: sanitizeHttpsUrl(row.previewLink),
+    watermarkConfirmed: Boolean(row.watermarkConfirmed),
+    deliveryLink: sanitizeHttpsUrl(row.deliveryLink),
+    paymentMethod,
+    paymentProofNote:
+      typeof row.paymentProofNote === 'string' && row.paymentProofNote.trim()
+        ? row.paymentProofNote.trim().slice(0, 300)
+        : undefined,
+    status,
+    clientRefunded: Boolean(row.clientRefunded),
+    freelancerPaid: Boolean(row.freelancerPaid),
+    createdAt: tsToIso(row.createdAt),
+    updatedAt: tsToIso(row.updatedAt),
+  };
+}
+
+export function subscribeFreelanceServices(
+  onUpdate: (services: FreelanceServiceRecord[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'freelance_services'), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapFreelanceServiceDoc(d.id, d.data()))
+        .sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('Freelance services subscription warning:', error);
+    }
+  );
+}
+
+export async function createFreelanceServiceFirestore(
+  service: FreelanceServiceRecord
+): Promise<void> {
+  const safeId = sanitizeSafeId(service.id);
+  const path = `freelance_services/${safeId}`;
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    sellerUid: sanitizeSafeId(service.sellerUid),
+    sellerName: service.sellerName.trim().slice(0, 100) || 'Member',
+    sellerUsername: sanitizeSafeUsername(service.sellerUsername),
+    title: service.title.trim().slice(0, 100),
+    category: sanitizeFreelanceCategory(service.category),
+    description: service.description.trim().slice(0, 1000),
+    priceUollar: clampUollarPrice(service.priceUollar),
+    deliveryDays: clampDeliveryDays(service.deliveryDays),
+    active: true,
+    completedCount: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (service.sellerAvatar && service.sellerAvatar.trim().length <= 32000) {
+    payload.sellerAvatar = service.sellerAvatar.trim();
+  }
+  const safeUrl = sanitizeHttpsUrl(service.portfolioUrl);
+  if (safeUrl) payload.portfolioUrl = safeUrl;
+  const safeTg = sanitizeTelegramUrl(service.telegramUrl);
+  if (safeTg) payload.telegramUrl = safeTg;
+  const safeWa = sanitizeWhatsappUrl(service.whatsappUrl);
+  if (safeWa) payload.whatsappUrl = safeWa;
+  const safeWallet = sanitizeHttpsUrl(service.walletUrl);
+  if (safeWallet) payload.walletUrl = safeWallet;
+
+  try {
+    await setDoc(doc(db, 'freelance_services', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function toggleFreelanceServiceActiveFirestore(
+  serviceId: string,
+  active: boolean
+): Promise<void> {
+  const safeId = sanitizeSafeId(serviceId);
+  const path = `freelance_services/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'freelance_services', safeId), {
+      active,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function incrementFreelanceServiceCompletedFirestore(
+  serviceId: string
+): Promise<void> {
+  const safeId = sanitizeSafeId(serviceId);
+  const path = `freelance_services/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'freelance_services', safeId), {
+      completedCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('incrementFreelanceServiceCompleted warning:', error, path);
+  }
+}
+
+export async function deleteFreelanceServiceFirestore(serviceId: string): Promise<void> {
+  const safeId = sanitizeSafeId(serviceId);
+  const path = `freelance_services/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'freelance_services', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeFreelanceRequests(
+  onUpdate: (requests: FreelanceRequestRecord[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'freelance_requests'), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapFreelanceRequestDoc(d.id, d.data()))
+        .sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('Freelance requests subscription warning:', error);
+    }
+  );
+}
+
+export async function createFreelanceRequestFirestore(
+  reqItem: FreelanceRequestRecord
+): Promise<void> {
+  const safeId = sanitizeSafeId(reqItem.id);
+  const path = `freelance_requests/${safeId}`;
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    clientUid: sanitizeSafeId(reqItem.clientUid),
+    clientName: reqItem.clientName.trim().slice(0, 100) || 'Member',
+    clientUsername: sanitizeSafeUsername(reqItem.clientUsername),
+    title: reqItem.title.trim().slice(0, 100),
+    category: sanitizeFreelanceCategory(reqItem.category),
+    description: reqItem.description.trim().slice(0, 1000),
+    budgetUollar: clampUollarPrice(reqItem.budgetUollar),
+    deliveryDays: clampDeliveryDays(reqItem.deliveryDays),
+    status: 'open',
+    bidCount: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (reqItem.clientAvatar && reqItem.clientAvatar.trim().length <= 32000) {
+    payload.clientAvatar = reqItem.clientAvatar.trim();
+  }
+  const safeTg = sanitizeTelegramUrl(reqItem.telegramUrl);
+  if (safeTg) payload.telegramUrl = safeTg;
+  const safeWa = sanitizeWhatsappUrl(reqItem.whatsappUrl);
+  if (safeWa) payload.whatsappUrl = safeWa;
+
+  try {
+    await setDoc(doc(db, 'freelance_requests', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateFreelanceRequestStatusFirestore(
+  requestId: string,
+  status: FreelanceRequestStatus
+): Promise<void> {
+  const safeId = sanitizeSafeId(requestId);
+  const path = `freelance_requests/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'freelance_requests', safeId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFreelanceRequestFirestore(requestId: string): Promise<void> {
+  const safeId = sanitizeSafeId(requestId);
+  const path = `freelance_requests/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'freelance_requests', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeFreelanceRequestBids(
+  requestId: string,
+  onUpdate: (bids: FreelanceBidRecord[]) => void
+): Unsubscribe {
+  const safeReqId = sanitizeSafeId(requestId);
+  const q = query(
+    collection(db, 'freelance_requests', safeReqId, 'bids'),
+    limit(40)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapFreelanceBidDoc(d.id, d.data()))
+        .sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('Freelance bids subscription warning:', error);
+    }
+  );
+}
+
+export async function submitFreelanceBidFirestore(
+  bid: FreelanceBidRecord
+): Promise<void> {
+  const safeReqId = sanitizeSafeId(bid.requestId);
+  const safeBidId = sanitizeSafeId(bid.freelancerUid);
+  const path = `freelance_requests/${safeReqId}/bids/${safeBidId}`;
+  const bidRef = doc(db, 'freelance_requests', safeReqId, 'bids', safeBidId);
+  const existingSnap = await getDoc(bidRef);
+  const safeTg = sanitizeTelegramUrl(bid.telegramUrl);
+  const safeWa = sanitizeWhatsappUrl(bid.whatsappUrl);
+  const safeWallet = sanitizeHttpsUrl(bid.walletUrl);
+
+  try {
+    if (existingSnap.exists()) {
+      const existingData = existingSnap.data();
+      if (existingData.status !== 'pending') {
+        return;
+      }
+      const patch: Record<string, unknown> = {
+        priceUollar: clampUollarPrice(bid.priceUollar),
+        deliveryDays: clampDeliveryDays(bid.deliveryDays),
+        message: bid.message.trim().slice(0, 500),
+      };
+      if (safeTg) patch.telegramUrl = safeTg;
+      if (safeWa) patch.whatsappUrl = safeWa;
+      if (safeWallet) patch.walletUrl = safeWallet;
+      await updateDoc(bidRef, patch);
+    } else {
+      const payload: Record<string, unknown> = {
+        id: safeBidId,
+        requestId: safeReqId,
+        freelancerUid: safeBidId,
+        freelancerName: bid.freelancerName.trim().slice(0, 100) || 'Member',
+        freelancerUsername: sanitizeSafeUsername(bid.freelancerUsername),
+        priceUollar: clampUollarPrice(bid.priceUollar),
+        deliveryDays: clampDeliveryDays(bid.deliveryDays),
+        message: bid.message.trim().slice(0, 500),
+        status: 'pending',
+        createdAt: serverTimestamp(),
+      };
+      if (safeTg) payload.telegramUrl = safeTg;
+      if (safeWa) payload.whatsappUrl = safeWa;
+      if (safeWallet) payload.walletUrl = safeWallet;
+      await setDoc(bidRef, payload);
+      await updateDoc(doc(db, 'freelance_requests', safeReqId), {
+        bidCount: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateFreelanceBidStatusFirestore(
+  requestId: string,
+  bidId: string,
+  status: 'accepted' | 'declined'
+): Promise<void> {
+  const safeReqId = sanitizeSafeId(requestId);
+  const safeBidId = sanitizeSafeId(bidId);
+  const path = `freelance_requests/${safeReqId}/bids/${safeBidId}`;
+  try {
+    await updateDoc(doc(db, 'freelance_requests', safeReqId, 'bids', safeBidId), {
+      status,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeFreelanceOrdersForUser(
+  uid: string,
+  isSiteOwner: boolean,
+  onUpdate: (orders: FreelanceOrderRecord[]) => void
+): Unsubscribe {
+  const safeUid = sanitizeSafeId(uid);
+  const q = isSiteOwner
+    ? query(collection(db, 'freelance_orders'), limit(60))
+    : query(
+        collection(db, 'freelance_orders'),
+        where('participantUids', 'array-contains', safeUid),
+        limit(50)
+      );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapFreelanceOrderDoc(d.id, d.data()))
+        .sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('Freelance orders subscription warning:', error);
+    }
+  );
+}
+
+export async function createFreelanceOrderFirestore(
+  order: FreelanceOrderRecord
+): Promise<void> {
+  const safeId = sanitizeSafeId(order.id);
+  const path = `freelance_orders/${safeId}`;
+  const clientUid = sanitizeSafeId(order.clientUid);
+  const freelancerUid = sanitizeSafeId(order.freelancerUid);
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    title: order.title.trim().slice(0, 100),
+    category: sanitizeFreelanceCategory(order.category),
+    clientUid,
+    clientName: order.clientName.trim().slice(0, 100) || 'Client',
+    clientUsername: sanitizeSafeUsername(order.clientUsername),
+    freelancerUid,
+    freelancerName: order.freelancerName.trim().slice(0, 100) || 'Freelancer',
+    freelancerUsername: sanitizeSafeUsername(order.freelancerUsername),
+    participantUids: [clientUid, freelancerUid],
+    priceUollar: clampUollarPrice(order.priceUollar),
+    deliveryDays: clampDeliveryDays(order.deliveryDays),
+    brief: order.brief.trim().slice(0, 1000),
+    status: 'pending',
+    clientRefunded: false,
+    freelancerPaid: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (order.serviceId) payload.serviceId = sanitizeSafeId(order.serviceId);
+  if (order.requestId) payload.requestId = sanitizeSafeId(order.requestId);
+
+  const clientTg = sanitizeTelegramUrl(order.clientTelegramUrl);
+  if (clientTg) payload.clientTelegramUrl = clientTg;
+  const clientWa = sanitizeWhatsappUrl(order.clientWhatsappUrl);
+  if (clientWa) payload.clientWhatsappUrl = clientWa;
+
+  const freeTg = sanitizeTelegramUrl(order.freelancerTelegramUrl);
+  if (freeTg) payload.freelancerTelegramUrl = freeTg;
+  const freeWa = sanitizeWhatsappUrl(order.freelancerWhatsappUrl);
+  if (freeWa) payload.freelancerWhatsappUrl = freeWa;
+  const freeWallet = sanitizeHttpsUrl(order.freelancerWalletUrl);
+  if (freeWallet) payload.freelancerWalletUrl = freeWallet;
+
+  try {
+    await setDoc(doc(db, 'freelance_orders', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateFreelanceOrderFirestore(
+  orderId: string,
+  patch: {
+    status?: FreelanceOrderStatus;
+    deliveryNote?: string;
+    previewImage?: string;
+    previewLink?: string;
+    watermarkConfirmed?: boolean;
+    freelancerWalletUrl?: string;
+    freelancerTelegramUrl?: string;
+    freelancerWhatsappUrl?: string;
+    deliveryLink?: string;
+    paymentMethod?: 'uollar' | 'real_money';
+    paymentProofNote?: string;
+    clientRefunded?: boolean;
+    freelancerPaid?: boolean;
+  }
+): Promise<void> {
+  const safeId = sanitizeSafeId(orderId);
+  const path = `freelance_orders/${safeId}`;
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (patch.status) payload.status = patch.status;
+  if (typeof patch.deliveryNote === 'string') {
+    payload.deliveryNote = patch.deliveryNote.trim().slice(0, 1000);
+  }
+  const safePreviewImg = sanitizePreviewImageData(patch.previewImage);
+  if (safePreviewImg) payload.previewImage = safePreviewImg;
+  const safePreviewLink = sanitizeHttpsUrl(patch.previewLink);
+  if (safePreviewLink) payload.previewLink = safePreviewLink;
+  if (typeof patch.watermarkConfirmed === 'boolean') {
+    payload.watermarkConfirmed = patch.watermarkConfirmed;
+  }
+  const safeWallet = sanitizeHttpsUrl(patch.freelancerWalletUrl);
+  if (safeWallet) payload.freelancerWalletUrl = safeWallet;
+  const safeTg = sanitizeTelegramUrl(patch.freelancerTelegramUrl);
+  if (safeTg) payload.freelancerTelegramUrl = safeTg;
+  const safeWa = sanitizeWhatsappUrl(patch.freelancerWhatsappUrl);
+  if (safeWa) payload.freelancerWhatsappUrl = safeWa;
+  const safeLink = sanitizeHttpsUrl(patch.deliveryLink);
+  if (safeLink) payload.deliveryLink = safeLink;
+  if (patch.paymentMethod === 'uollar' || patch.paymentMethod === 'real_money') {
+    payload.paymentMethod = patch.paymentMethod;
+  }
+  if (typeof patch.paymentProofNote === 'string' && patch.paymentProofNote.trim()) {
+    payload.paymentProofNote = patch.paymentProofNote.trim().slice(0, 300);
+  }
+  if (typeof patch.clientRefunded === 'boolean') {
+    payload.clientRefunded = patch.clientRefunded;
+  }
+  if (typeof patch.freelancerPaid === 'boolean') {
+    payload.freelancerPaid = patch.freelancerPaid;
+  }
+  try {
+    await updateDoc(doc(db, 'freelance_orders', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// === DIGITAL PRODUCTS STOREFRONT ===
+
+const VALID_DIGITAL_PRODUCT_CATEGORIES = new Set<DigitalProductCategory>([
+  'ebook',
+  'template',
+  'course',
+  'software',
+  'media',
+  'resource',
+  'other',
+]);
+
+function sanitizeDigitalProductCategory(raw: unknown): DigitalProductCategory {
+  return typeof raw === 'string' &&
+    VALID_DIGITAL_PRODUCT_CATEGORIES.has(raw as DigitalProductCategory)
+    ? (raw as DigitalProductCategory)
+    : 'other';
+}
+
+function clampDigitalPriceUollar(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 1;
+  return roundU(Math.max(1, Math.min(500, n)));
+}
+
+function mapDigitalProductDoc(
+  id: string,
+  row: Record<string, unknown>
+): DigitalProductRecord {
+  return {
+    id,
+    sellerUid: typeof row.sellerUid === 'string' ? row.sellerUid : '',
+    sellerName: typeof row.sellerName === 'string' ? row.sellerName : 'Member',
+    sellerUsername:
+      typeof row.sellerUsername === 'string' ? row.sellerUsername : 'member',
+    sellerAvatar:
+      typeof row.sellerAvatar === 'string' && row.sellerAvatar.length <= 32000
+        ? row.sellerAvatar
+        : undefined,
+    title: typeof row.title === 'string' ? row.title : '',
+    category: sanitizeDigitalProductCategory(row.category),
+    description: typeof row.description === 'string' ? row.description : '',
+    priceUollar: clampDigitalPriceUollar(row.priceUollar),
+    coverImage: sanitizePreviewImageData(row.coverImage),
+    previewUrl: sanitizeHttpsUrl(row.previewUrl),
+    active: row.active !== false,
+    salesCount: Math.max(0, Math.floor(Number(row.salesCount) || 0)),
+    createdAt: tsToIso(row.createdAt),
+    updatedAt: tsToIso(row.updatedAt),
+  };
+}
+
+function mapDigitalOrderDoc(
+  id: string,
+  row: Record<string, unknown>
+): DigitalOrderRecord {
+  const buyerUid = typeof row.buyerUid === 'string' ? row.buyerUid : '';
+  const sellerUid = typeof row.sellerUid === 'string' ? row.sellerUid : '';
+  return {
+    id,
+    productId: typeof row.productId === 'string' ? row.productId : '',
+    title: typeof row.title === 'string' ? row.title : '',
+    category: sanitizeDigitalProductCategory(row.category),
+    buyerUid,
+    buyerName: typeof row.buyerName === 'string' ? row.buyerName : 'Buyer',
+    buyerUsername:
+      typeof row.buyerUsername === 'string' ? row.buyerUsername : 'buyer',
+    sellerUid,
+    sellerName: typeof row.sellerName === 'string' ? row.sellerName : 'Seller',
+    sellerUsername:
+      typeof row.sellerUsername === 'string' ? row.sellerUsername : 'seller',
+    participantUids: [buyerUid, sellerUid],
+    priceUollar: clampDigitalPriceUollar(row.priceUollar),
+    sellerPaid: Boolean(row.sellerPaid),
+    createdAt: tsToIso(row.createdAt),
+    updatedAt: tsToIso(row.updatedAt),
+  };
+}
+
+export function subscribeDigitalProducts(
+  onUpdate: (products: DigitalProductRecord[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'digital_products'), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapDigitalProductDoc(d.id, d.data()))
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('Digital products subscription warning:', error);
+    }
+  );
+}
+
+export function subscribeDigitalOrdersForUser(
+  uid: string,
+  onUpdate: (orders: DigitalOrderRecord[]) => void
+): Unsubscribe {
+  const safeUid = sanitizeSafeId(uid);
+  const q = query(
+    collection(db, 'digital_orders'),
+    where('participantUids', 'array-contains', safeUid),
+    limit(60)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapDigitalOrderDoc(d.id, d.data()))
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('Digital orders subscription warning:', error);
+    }
+  );
+}
+
+export async function createDigitalProductFirestore(
+  product: DigitalProductRecord,
+  secret: DigitalProductSecret
+): Promise<void> {
+  const safeId = sanitizeSafeId(product.id);
+  const safeSellerUid = sanitizeSafeId(product.sellerUid);
+  const safeDownloadUrl = sanitizeHttpsUrl(secret.downloadUrl);
+  if (!safeDownloadUrl) {
+    throw new Error('Invalid download URL');
+  }
+  const path = `digital_products/${safeId}`;
+  const productPayload: Record<string, unknown> = {
+    id: safeId,
+    sellerUid: safeSellerUid,
+    sellerName: product.sellerName.trim().slice(0, 100) || 'Member',
+    sellerUsername: sanitizeSafeUsername(product.sellerUsername),
+    title: product.title.trim().slice(0, 100),
+    category: sanitizeDigitalProductCategory(product.category),
+    description: product.description.trim().slice(0, 1000),
+    priceUollar: clampDigitalPriceUollar(product.priceUollar),
+    active: true,
+    salesCount: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (product.sellerAvatar && product.sellerAvatar.trim().length <= 32000) {
+    productPayload.sellerAvatar = product.sellerAvatar.trim();
+  }
+  const safeCover = sanitizePreviewImageData(product.coverImage);
+  if (safeCover) productPayload.coverImage = safeCover;
+  const safePreview = sanitizeHttpsUrl(product.previewUrl);
+  if (safePreview) productPayload.previewUrl = safePreview;
+
+  const secretPayload: Record<string, unknown> = {
+    productId: safeId,
+    sellerUid: safeSellerUid,
+    downloadUrl: safeDownloadUrl,
+    updatedAt: serverTimestamp(),
+  };
+  if (secret.accessNote && secret.accessNote.trim()) {
+    secretPayload.accessNote = secret.accessNote.trim().slice(0, 500);
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'digital_products', safeId), productPayload);
+    batch.set(doc(db, 'digital_products', safeId, 'secret', 'content'), secretPayload);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function toggleDigitalProductActiveFirestore(
+  productId: string,
+  active: boolean
+): Promise<void> {
+  const safeId = sanitizeSafeId(productId);
+  const path = `digital_products/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'digital_products', safeId), {
+      active,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteDigitalProductFirestore(
+  productId: string
+): Promise<void> {
+  const safeId = sanitizeSafeId(productId);
+  const path = `digital_products/${safeId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'digital_products', safeId, 'secret', 'content'));
+    batch.delete(doc(db, 'digital_products', safeId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function purchaseDigitalProductFirestore(
+  order: DigitalOrderRecord
+): Promise<void> {
+  const safeProductId = sanitizeSafeId(order.productId);
+  const safeBuyerUid = sanitizeSafeId(order.buyerUid);
+  const safeSellerUid = sanitizeSafeId(order.sellerUid);
+  const orderId = sanitizeSafeId(`${safeBuyerUid}_${safeProductId}`);
+  const path = `digital_orders/${orderId}`;
+
+  const orderPayload: Record<string, unknown> = {
+    id: orderId,
+    productId: safeProductId,
+    title: order.title.trim().slice(0, 100),
+    category: sanitizeDigitalProductCategory(order.category),
+    buyerUid: safeBuyerUid,
+    buyerName: order.buyerName.trim().slice(0, 100) || 'Buyer',
+    buyerUsername: sanitizeSafeUsername(order.buyerUsername),
+    sellerUid: safeSellerUid,
+    sellerName: order.sellerName.trim().slice(0, 100) || 'Seller',
+    sellerUsername: sanitizeSafeUsername(order.sellerUsername),
+    participantUids: [safeBuyerUid, safeSellerUid],
+    priceUollar: clampDigitalPriceUollar(order.priceUollar),
+    sellerPaid: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'digital_orders', orderId), orderPayload);
+    batch.update(doc(db, 'digital_products', safeProductId), {
+      salesCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchDigitalProductSecretFirestore(
+  productId: string
+): Promise<DigitalProductSecret | null> {
+  const safeId = sanitizeSafeId(productId);
+  const path = `digital_products/${safeId}/secret/content`;
+  try {
+    const snap = await getDoc(doc(db, 'digital_products', safeId, 'secret', 'content'));
+    if (!snap.exists()) return null;
+    const row = snap.data();
+    const safeUrl = sanitizeHttpsUrl(row.downloadUrl);
+    if (!safeUrl) return null;
+    return {
+      productId: safeId,
+      sellerUid: typeof row.sellerUid === 'string' ? row.sellerUid : '',
+      downloadUrl: safeUrl,
+      accessNote:
+        typeof row.accessNote === 'string' && row.accessNote.trim()
+          ? row.accessNote.trim().slice(0, 500)
+          : undefined,
+      updatedAt: tsToIso(row.updatedAt),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+}
+
+export async function markDigitalOrderSellerPaidFirestore(
+  orderId: string
+): Promise<void> {
+  const safeId = sanitizeSafeId(orderId);
+  const path = `digital_orders/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'digital_orders', safeId), {
+      sellerPaid: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

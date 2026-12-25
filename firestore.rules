@@ -1380,5 +1380,536 @@ service cloud.firestore {
         && (isSiteOwner()
           || (isVerifiedUser() && existing().authorUid == request.auth.uid));
     }
+
+    function isValidFreelanceCategory(cat) {
+      return cat is string && cat in ['video_editing', 'programming', 'design', 'writing', 'audio', 'marketing', 'tutoring', 'other'];
+    }
+
+    function isValidTelegramUrl(url) {
+      return url is string && url.size() <= 200 && url.matches('^https://(t\\.me|telegram\\.me)/[A-Za-z0-9_+/\\-?=&.]{2,160}$');
+    }
+
+    function isValidWhatsappUrl(url) {
+      return url is string && url.size() <= 200 && url.matches('^https://(wa\\.me|api\\.whatsapp\\.com)/[A-Za-z0-9_+/\\-?=&.]{4,160}$');
+    }
+
+    function isValidSafeHttpsLink(url) {
+      return url is string && url.size() <= 400 && url.matches('^https://.{3,392}$');
+    }
+
+    function isValidPreviewImageData(img) {
+      return img is string && img.size() <= 48000 && img.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$');
+    }
+
+    function isValidFreelanceService(data, serviceId) {
+      return data.keys().hasAll([
+          'id', 'sellerUid', 'sellerName', 'sellerUsername', 'title', 'category',
+          'description', 'priceUollar', 'deliveryDays', 'active', 'completedCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'sellerUid', 'sellerName', 'sellerUsername', 'sellerAvatar',
+          'title', 'category', 'description', 'priceUollar', 'deliveryDays',
+          'portfolioUrl', 'telegramUrl', 'whatsappUrl', 'walletUrl',
+          'active', 'completedCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == serviceId
+        && data.sellerUid is string && isValidId(data.sellerUid)
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 100
+        && data.sellerUsername is string && data.sellerUsername.size() >= 1 && data.sellerUsername.size() <= 64
+        && data.sellerUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && (!('sellerAvatar' in data) || (data.sellerAvatar is string && data.sellerAvatar.size() <= 32000))
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 100
+        && isValidFreelanceCategory(data.category)
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1000
+        && data.priceUollar is number && data.priceUollar >= 1 && data.priceUollar <= 100
+        && data.deliveryDays is int && data.deliveryDays >= 1 && data.deliveryDays <= 30
+        && (!('portfolioUrl' in data) || isValidSafeHttpsLink(data.portfolioUrl))
+        && (!('telegramUrl' in data) || isValidTelegramUrl(data.telegramUrl))
+        && (!('whatsappUrl' in data) || isValidWhatsappUrl(data.whatsappUrl))
+        && (!('walletUrl' in data) || isValidSafeHttpsLink(data.walletUrl))
+        && data.active is bool
+        && data.completedCount is int && data.completedCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /freelance_services/{serviceId} {
+      allow get: if isValidId(serviceId) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+      allow create: if isValidId(serviceId)
+        && isVerifiedUser()
+        && isValidFreelanceService(incoming(), serviceId)
+        && incoming().sellerUid == request.auth.uid
+        && ('walletUrl' in incoming())
+        && (('telegramUrl' in incoming()) || ('whatsappUrl' in incoming()))
+        && incoming().completedCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(serviceId)
+        && isVerifiedUser()
+        && isValidFreelanceService(incoming(), serviceId)
+        && incoming().id == existing().id
+        && incoming().sellerUid == existing().sellerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          ((existing().sellerUid == request.auth.uid || isSiteOwner())
+            && incoming().completedCount == existing().completedCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'description', 'priceUollar', 'deliveryDays', 'portfolioUrl', 'telegramUrl', 'whatsappUrl', 'walletUrl', 'active', 'updatedAt']))
+          || (incoming().completedCount == existing().completedCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['completedCount', 'updatedAt']))
+        );
+      allow delete: if isValidId(serviceId)
+        && (isSiteOwner() || (isVerifiedUser() && existing().sellerUid == request.auth.uid));
+    }
+
+    function isValidFreelanceRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id', 'clientUid', 'clientName', 'clientUsername', 'title', 'category',
+          'description', 'budgetUollar', 'deliveryDays', 'status', 'bidCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'clientUid', 'clientName', 'clientUsername', 'clientAvatar',
+          'title', 'category', 'description', 'budgetUollar', 'deliveryDays',
+          'telegramUrl', 'whatsappUrl', 'status', 'bidCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == requestId
+        && data.clientUid is string && isValidId(data.clientUid)
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 100
+        && data.clientUsername is string && data.clientUsername.size() >= 1 && data.clientUsername.size() <= 64
+        && data.clientUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && (!('clientAvatar' in data) || (data.clientAvatar is string && data.clientAvatar.size() <= 32000))
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 100
+        && isValidFreelanceCategory(data.category)
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1000
+        && data.budgetUollar is number && data.budgetUollar >= 1 && data.budgetUollar <= 100
+        && data.deliveryDays is int && data.deliveryDays >= 1 && data.deliveryDays <= 30
+        && (!('telegramUrl' in data) || isValidTelegramUrl(data.telegramUrl))
+        && (!('whatsappUrl' in data) || isValidWhatsappUrl(data.whatsappUrl))
+        && data.status is string && data.status in ['open', 'assigned', 'closed']
+        && data.bidCount is int && data.bidCount >= 0 && data.bidCount <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFreelanceBid(data, requestId, bidId) {
+      return data.keys().hasAll([
+          'id', 'requestId', 'freelancerUid', 'freelancerName', 'freelancerUsername',
+          'priceUollar', 'deliveryDays', 'message', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'requestId', 'freelancerUid', 'freelancerName', 'freelancerUsername',
+          'priceUollar', 'deliveryDays', 'message', 'telegramUrl', 'whatsappUrl',
+          'walletUrl', 'status', 'createdAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == bidId
+        && data.requestId is string && isValidId(data.requestId) && data.requestId == requestId
+        && data.freelancerUid is string && isValidId(data.freelancerUid) && data.freelancerUid == bidId
+        && data.freelancerName is string && data.freelancerName.size() >= 1 && data.freelancerName.size() <= 100
+        && data.freelancerUsername is string && data.freelancerUsername.size() >= 1 && data.freelancerUsername.size() <= 64
+        && data.freelancerUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.priceUollar is number && data.priceUollar >= 1 && data.priceUollar <= 100
+        && data.deliveryDays is int && data.deliveryDays >= 1 && data.deliveryDays <= 30
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 500
+        && (!('telegramUrl' in data) || isValidTelegramUrl(data.telegramUrl))
+        && (!('whatsappUrl' in data) || isValidWhatsappUrl(data.whatsappUrl))
+        && (!('walletUrl' in data) || isValidSafeHttpsLink(data.walletUrl))
+        && data.status is string && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is timestamp;
+    }
+
+    match /freelance_requests/{requestId} {
+      allow get: if isValidId(requestId) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidFreelanceRequest(incoming(), requestId)
+        && incoming().clientUid == request.auth.uid
+        && (('telegramUrl' in incoming()) || ('whatsappUrl' in incoming()))
+        && incoming().status == 'open'
+        && incoming().bidCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidFreelanceRequest(incoming(), requestId)
+        && incoming().id == existing().id
+        && incoming().clientUid == existing().clientUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          ((existing().clientUid == request.auth.uid || isSiteOwner())
+            && incoming().bidCount == existing().bidCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'title', 'category', 'description', 'budgetUollar', 'deliveryDays', 'telegramUrl', 'whatsappUrl', 'updatedAt']))
+          || (existing().status == 'open'
+            && existing().clientUid != request.auth.uid
+            && incoming().bidCount == existing().bidCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bidCount', 'updatedAt']))
+        );
+      allow delete: if isValidId(requestId)
+        && (isSiteOwner() || (isVerifiedUser() && existing().clientUid == request.auth.uid));
+
+      match /bids/{bidId} {
+        allow get: if isValidId(requestId) && isValidId(bidId) && isVerifiedUser()
+          && exists(/databases/$(database)/documents/freelance_requests/$(requestId));
+        allow list: if isValidId(requestId) && isVerifiedUser()
+          && exists(/databases/$(database)/documents/freelance_requests/$(requestId));
+        allow create: if isValidId(requestId) && isValidId(bidId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/freelance_requests/$(requestId))
+          && get(/databases/$(database)/documents/freelance_requests/$(requestId)).data.status == 'open'
+          && get(/databases/$(database)/documents/freelance_requests/$(requestId)).data.clientUid != request.auth.uid
+          && isValidFreelanceBid(incoming(), requestId, bidId)
+          && incoming().freelancerUid == request.auth.uid
+          && ('walletUrl' in incoming())
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(requestId) && isValidId(bidId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/freelance_requests/$(requestId))
+          && isValidFreelanceBid(incoming(), requestId, bidId)
+          && incoming().id == existing().id
+          && incoming().requestId == existing().requestId
+          && incoming().freelancerUid == existing().freelancerUid
+          && incoming().createdAt == existing().createdAt
+          && existing().status == 'pending'
+          && (
+            (get(/databases/$(database)/documents/freelance_requests/$(requestId)).data.clientUid == request.auth.uid
+              && incoming().priceUollar == existing().priceUollar
+              && incoming().deliveryDays == existing().deliveryDays
+              && incoming().message == existing().message
+              && incoming().status in ['accepted', 'declined']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+            || (existing().freelancerUid == request.auth.uid
+              && get(/databases/$(database)/documents/freelance_requests/$(requestId)).data.status == 'open'
+              && incoming().status == 'pending'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['priceUollar', 'deliveryDays', 'message', 'telegramUrl', 'whatsappUrl', 'walletUrl']))
+          );
+        allow delete: if isValidId(requestId) && isValidId(bidId)
+          && (isSiteOwner() || (isVerifiedUser() && existing().freelancerUid == request.auth.uid && existing().status == 'pending'));
+      }
+    }
+
+    function isValidFreelanceOrder(data, orderId) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'clientUid', 'clientName', 'clientUsername',
+          'freelancerUid', 'freelancerName', 'freelancerUsername', 'participantUids',
+          'priceUollar', 'deliveryDays', 'brief', 'status', 'clientRefunded',
+          'freelancerPaid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'serviceId', 'requestId', 'title', 'category', 'clientUid', 'clientName',
+          'clientUsername', 'clientTelegramUrl', 'clientWhatsappUrl',
+          'freelancerUid', 'freelancerName', 'freelancerUsername',
+          'freelancerTelegramUrl', 'freelancerWhatsappUrl', 'freelancerWalletUrl',
+          'participantUids', 'priceUollar', 'deliveryDays', 'brief', 'deliveryNote',
+          'previewImage', 'previewLink', 'watermarkConfirmed', 'deliveryLink',
+          'paymentMethod', 'paymentProofNote', 'status', 'clientRefunded',
+          'freelancerPaid', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == orderId
+        && (!('serviceId' in data) || (data.serviceId is string && isValidId(data.serviceId)))
+        && (!('requestId' in data) || (data.requestId is string && isValidId(data.requestId)))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && isValidFreelanceCategory(data.category)
+        && data.clientUid is string && isValidId(data.clientUid)
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 100
+        && data.clientUsername is string && data.clientUsername.size() >= 1 && data.clientUsername.size() <= 64
+        && data.clientUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && (!('clientTelegramUrl' in data) || isValidTelegramUrl(data.clientTelegramUrl))
+        && (!('clientWhatsappUrl' in data) || isValidWhatsappUrl(data.clientWhatsappUrl))
+        && data.freelancerUid is string && isValidId(data.freelancerUid)
+        && data.freelancerName is string && data.freelancerName.size() >= 1 && data.freelancerName.size() <= 100
+        && data.freelancerUsername is string && data.freelancerUsername.size() >= 1 && data.freelancerUsername.size() <= 64
+        && data.freelancerUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && (!('freelancerTelegramUrl' in data) || isValidTelegramUrl(data.freelancerTelegramUrl))
+        && (!('freelancerWhatsappUrl' in data) || isValidWhatsappUrl(data.freelancerWhatsappUrl))
+        && (!('freelancerWalletUrl' in data) || isValidSafeHttpsLink(data.freelancerWalletUrl))
+        && data.clientUid != data.freelancerUid
+        && data.participantUids is list && data.participantUids.size() == 2
+        && data.participantUids[0] is string && data.participantUids[1] is string
+        && data.clientUid in data.participantUids
+        && data.freelancerUid in data.participantUids
+        && data.priceUollar is number && data.priceUollar >= 1 && data.priceUollar <= 100
+        && data.deliveryDays is int && data.deliveryDays >= 1 && data.deliveryDays <= 30
+        && data.brief is string && data.brief.size() >= 5 && data.brief.size() <= 1000
+        && (!('deliveryNote' in data) || (data.deliveryNote is string && data.deliveryNote.size() <= 1000))
+        && (!('previewImage' in data) || isValidPreviewImageData(data.previewImage))
+        && (!('previewLink' in data) || isValidSafeHttpsLink(data.previewLink))
+        && (!('watermarkConfirmed' in data) || data.watermarkConfirmed is bool)
+        && (!('deliveryLink' in data) || isValidSafeHttpsLink(data.deliveryLink))
+        && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod in ['uollar', 'real_money']))
+        && (!('paymentProofNote' in data) || (data.paymentProofNote is string && data.paymentProofNote.size() <= 300))
+        && data.status is string && data.status in ['pending', 'in_progress', 'delivered', 'payment_pending_confirm', 'completed', 'cancelled']
+        && data.clientRefunded is bool
+        && data.freelancerPaid is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /freelance_orders/{orderId} {
+      allow get: if isValidId(orderId)
+        && (isSiteOwner() || (isVerifiedUser() && request.auth.uid in resource.data.participantUids));
+      allow list: if isSiteOwner()
+        || (isVerifiedUser() && request.auth.uid in resource.data.participantUids);
+      allow create: if isValidId(orderId)
+        && isVerifiedUser()
+        && isValidFreelanceOrder(incoming(), orderId)
+        && incoming().clientUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().clientRefunded == false
+        && incoming().freelancerPaid == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId)
+        && isVerifiedUser()
+        && isValidFreelanceOrder(incoming(), orderId)
+        && incoming().id == existing().id
+        && incoming().clientUid == existing().clientUid
+        && incoming().freelancerUid == existing().freelancerUid
+        && incoming().participantUids == existing().participantUids
+        && incoming().priceUollar == existing().priceUollar
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Freelancer accepts pending order
+          (existing().status == 'pending'
+            && request.auth.uid == existing().freelancerUid
+            && incoming().status == 'in_progress'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          // Freelancer or Client cancels pending order
+          || (existing().status == 'pending'
+            && (request.auth.uid == existing().freelancerUid || request.auth.uid == existing().clientUid)
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          // Freelancer delivers watermarked preview (with required watermark confirmation + wallet link)
+          || (existing().status in ['in_progress', 'delivered']
+            && request.auth.uid == existing().freelancerUid
+            && incoming().status == 'delivered'
+            && ('watermarkConfirmed' in incoming()) && incoming().watermarkConfirmed == true
+            && (('previewImage' in incoming()) || ('previewLink' in incoming()))
+            && ('freelancerWalletUrl' in incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliveryNote', 'previewImage', 'previewLink', 'watermarkConfirmed', 'freelancerWalletUrl', 'freelancerTelegramUrl', 'freelancerWhatsappUrl', 'updatedAt']))
+          // Client approves preview and pays via uollar (completes immediately, escrow paid to freelancer)
+          || (existing().status == 'delivered'
+            && request.auth.uid == existing().clientUid
+            && incoming().status == 'completed'
+            && incoming().paymentMethod == 'uollar'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentMethod', 'updatedAt']))
+          // Client approves preview and claims real-money transfer (awaits freelancer confirmation)
+          || (existing().status == 'delivered'
+            && request.auth.uid == existing().clientUid
+            && incoming().status == 'payment_pending_confirm'
+            && incoming().paymentMethod == 'real_money'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentMethod', 'paymentProofNote', 'updatedAt']))
+          // Freelancer confirms real-money receipt (marks freelancerPaid true so uollar isn't double-paid, client gets uollar refunded)
+          || (existing().status == 'payment_pending_confirm'
+            && request.auth.uid == existing().freelancerUid
+            && ('paymentMethod' in existing() && existing().paymentMethod == 'real_money')
+            && incoming().status == 'completed'
+            && incoming().freelancerPaid == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'freelancerPaid', 'deliveryLink', 'updatedAt']))
+          // Freelancer disputes/rejects unreceived real-money transfer -> back to delivered
+          || (existing().status == 'payment_pending_confirm'
+            && request.auth.uid == existing().freelancerUid
+            && incoming().status == 'delivered'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          // Freelancer sends or updates clean final file link after order is completed
+          || (existing().status == 'completed'
+            && request.auth.uid == existing().freelancerUid
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['deliveryLink', 'updatedAt']))
+          // Client claims refund for cancelled order OR completed real-money order
+          || (existing().status in ['cancelled', 'completed']
+            && (existing().status == 'cancelled' || ('paymentMethod' in existing() && existing().paymentMethod == 'real_money'))
+            && existing().clientRefunded == false
+            && request.auth.uid == existing().clientUid
+            && incoming().status == existing().status
+            && incoming().clientRefunded == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['clientRefunded', 'updatedAt']))
+          // Freelancer claims uollar payout for completed uollar order
+          || (existing().status == 'completed'
+            && (!('paymentMethod' in existing()) || existing().paymentMethod == 'uollar')
+            && existing().freelancerPaid == false
+            && request.auth.uid == existing().freelancerUid
+            && incoming().status == existing().status
+            && incoming().freelancerPaid == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['freelancerPaid', 'updatedAt']))
+        );
+      allow delete: if isValidId(orderId) && isSiteOwner();
+    }
+
+    // === DIGITAL PRODUCTS STOREFRONT ===
+    function isValidDigitalProductCategory(cat) {
+      return cat is string && cat in ['ebook', 'template', 'course', 'software', 'media', 'resource', 'other'];
+    }
+
+    function isValidDigitalProduct(data, productId) {
+      return data.keys().hasAll([
+          'id', 'sellerUid', 'sellerName', 'sellerUsername', 'title', 'category',
+          'description', 'priceUollar', 'active', 'salesCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'sellerUid', 'sellerName', 'sellerUsername', 'sellerAvatar',
+          'title', 'category', 'description', 'priceUollar', 'coverImage',
+          'previewUrl', 'active', 'salesCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == productId
+        && data.sellerUid is string && isValidId(data.sellerUid)
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 100
+        && data.sellerUsername is string && data.sellerUsername.size() >= 1 && data.sellerUsername.size() <= 64
+        && data.sellerUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && (!('sellerAvatar' in data) || (data.sellerAvatar is string && data.sellerAvatar.size() <= 32000))
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 100
+        && isValidDigitalProductCategory(data.category)
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1000
+        && data.priceUollar is number && data.priceUollar >= 1 && data.priceUollar <= 500
+        && (!('coverImage' in data) || isValidPreviewImageData(data.coverImage))
+        && (!('previewUrl' in data) || isValidSafeHttpsLink(data.previewUrl))
+        && data.active is bool
+        && data.salesCount is int && data.salesCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDigitalProductSecret(data, productId) {
+      return data.keys().hasAll(['productId', 'sellerUid', 'downloadUrl', 'updatedAt'])
+        && data.keys().hasOnly(['productId', 'sellerUid', 'downloadUrl', 'accessNote', 'updatedAt'])
+        && data.productId is string && isValidId(data.productId) && data.productId == productId
+        && data.sellerUid is string && isValidId(data.sellerUid)
+        && isValidSafeHttpsLink(data.downloadUrl)
+        && (!('accessNote' in data) || (data.accessNote is string && data.accessNote.size() <= 500))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDigitalOrder(data, orderId) {
+      return data.keys().hasAll([
+          'id', 'productId', 'title', 'category', 'buyerUid', 'buyerName',
+          'buyerUsername', 'sellerUid', 'sellerName', 'sellerUsername',
+          'participantUids', 'priceUollar', 'sellerPaid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'productId', 'title', 'category', 'buyerUid', 'buyerName',
+          'buyerUsername', 'sellerUid', 'sellerName', 'sellerUsername',
+          'participantUids', 'priceUollar', 'sellerPaid', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == orderId
+        && data.productId is string && isValidId(data.productId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && isValidDigitalProductCategory(data.category)
+        && data.buyerUid is string && isValidId(data.buyerUid)
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 100
+        && data.buyerUsername is string && data.buyerUsername.size() >= 1 && data.buyerUsername.size() <= 64
+        && data.buyerUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.sellerUid is string && isValidId(data.sellerUid)
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 100
+        && data.sellerUsername is string && data.sellerUsername.size() >= 1 && data.sellerUsername.size() <= 64
+        && data.sellerUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.buyerUid != data.sellerUid
+        && data.id == data.buyerUid + '_' + data.productId
+        && data.participantUids is list && data.participantUids.size() == 2
+        && data.participantUids[0] is string && data.participantUids[1] is string
+        && data.buyerUid in data.participantUids
+        && data.sellerUid in data.participantUids
+        && data.priceUollar is number && data.priceUollar >= 1 && data.priceUollar <= 500
+        && data.sellerPaid is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /digital_products/{productId} {
+      allow get: if isValidId(productId) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+      allow create: if isValidId(productId)
+        && isVerifiedUser()
+        && isValidDigitalProduct(incoming(), productId)
+        && incoming().sellerUid == request.auth.uid
+        && incoming().salesCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(productId)
+        && isVerifiedUser()
+        && isValidDigitalProduct(incoming(), productId)
+        && incoming().id == existing().id
+        && incoming().sellerUid == existing().sellerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          ((existing().sellerUid == request.auth.uid || isSiteOwner())
+            && incoming().salesCount == existing().salesCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'category', 'description', 'priceUollar',
+              'coverImage', 'previewUrl', 'active', 'updatedAt'
+            ]))
+          || (incoming().salesCount == existing().salesCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['salesCount', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/digital_orders/$(request.auth.uid + '_' + productId)))
+        );
+      allow delete: if isValidId(productId)
+        && (isSiteOwner() || (isVerifiedUser() && existing().sellerUid == request.auth.uid));
+
+      match /secret/{docId} {
+        allow get: if isValidId(productId) && docId == 'content'
+          && isVerifiedUser()
+          && (isSiteOwner()
+            || existing().sellerUid == request.auth.uid
+            || exists(/databases/$(database)/documents/digital_orders/$(request.auth.uid + '_' + productId)));
+        allow list: if false;
+        allow create: if isValidId(productId) && docId == 'content'
+          && isVerifiedUser()
+          && isValidDigitalProductSecret(incoming(), productId)
+          && incoming().sellerUid == request.auth.uid
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/digital_products/$(productId))
+          && getAfter(/databases/$(database)/documents/digital_products/$(productId)).data.sellerUid == request.auth.uid;
+        allow update: if isValidId(productId) && docId == 'content'
+          && isVerifiedUser()
+          && isValidDigitalProductSecret(incoming(), productId)
+          && existing().sellerUid == request.auth.uid
+          && incoming().sellerUid == existing().sellerUid
+          && incoming().productId == existing().productId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['downloadUrl', 'accessNote', 'updatedAt']);
+        allow delete: if isValidId(productId) && docId == 'content'
+          && (isSiteOwner() || (isVerifiedUser() && existing().sellerUid == request.auth.uid));
+      }
+    }
+
+    match /digital_orders/{orderId} {
+      allow get: if isValidId(orderId)
+        && (isSiteOwner() || (isVerifiedUser() && request.auth.uid in existing().participantUids));
+      allow list: if isSiteOwner()
+        || (isVerifiedUser() && request.auth.uid in resource.data.participantUids);
+      allow create: if isValidId(orderId)
+        && isVerifiedUser()
+        && isValidDigitalOrder(incoming(), orderId)
+        && incoming().buyerUid == request.auth.uid
+        && incoming().sellerPaid == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/digital_products/$(incoming().productId))
+        && get(/databases/$(database)/documents/digital_products/$(incoming().productId)).data.active == true
+        && get(/databases/$(database)/documents/digital_products/$(incoming().productId)).data.sellerUid == incoming().sellerUid
+        && get(/databases/$(database)/documents/digital_products/$(incoming().productId)).data.priceUollar == incoming().priceUollar
+        && get(/databases/$(database)/documents/digital_products/$(incoming().productId)).data.title == incoming().title;
+      allow update: if isValidId(orderId)
+        && isVerifiedUser()
+        && isValidDigitalOrder(incoming(), orderId)
+        && incoming().id == existing().id
+        && incoming().productId == existing().productId
+        && incoming().buyerUid == existing().buyerUid
+        && incoming().sellerUid == existing().sellerUid
+        && incoming().participantUids == existing().participantUids
+        && incoming().priceUollar == existing().priceUollar
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().sellerPaid == false
+        && request.auth.uid == existing().sellerUid
+        && incoming().sellerPaid == true
+        && incoming().diff(existing()).affectedKeys().hasOnly(['sellerPaid', 'updatedAt']);
+      allow delete: if isValidId(orderId) && isSiteOwner();
+    }
   }
 }

@@ -908,6 +908,176 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "FreelanceService": {
+      "title": "FreelanceService",
+      "description": "Youth-friendly freelance service listing priced between 1 and 100 uollar with contact and wallet links.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sellerUid": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "maxLength": 100 },
+        "sellerUsername": { "type": "string", "maxLength": 64 },
+        "sellerAvatar": { "type": "string", "maxLength": 32000 },
+        "title": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "enum": ["video_editing", "programming", "design", "writing", "audio", "marketing", "tutoring", "other"] },
+        "description": { "type": "string", "maxLength": 1000 },
+        "priceUollar": { "type": "number" },
+        "deliveryDays": { "type": "integer" },
+        "portfolioUrl": { "type": "string", "maxLength": 400 },
+        "telegramUrl": { "type": "string", "maxLength": 200 },
+        "whatsappUrl": { "type": "string", "maxLength": 200 },
+        "walletUrl": { "type": "string", "maxLength": 400 },
+        "active": { "type": "boolean" },
+        "completedCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sellerUid", "sellerName", "sellerUsername", "title", "category", "description", "priceUollar", "deliveryDays", "active", "completedCount", "createdAt", "updatedAt"]
+    },
+    "FreelanceRequest": {
+      "title": "FreelanceRequest",
+      "description": "Open client project request with max 100 uollar budget and contact links for freelancers to bid on.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "clientUid": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 100 },
+        "clientUsername": { "type": "string", "maxLength": 64 },
+        "clientAvatar": { "type": "string", "maxLength": 32000 },
+        "title": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "enum": ["video_editing", "programming", "design", "writing", "audio", "marketing", "tutoring", "other"] },
+        "description": { "type": "string", "maxLength": 1000 },
+        "budgetUollar": { "type": "number" },
+        "deliveryDays": { "type": "integer" },
+        "telegramUrl": { "type": "string", "maxLength": 200 },
+        "whatsappUrl": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["open", "assigned", "closed"] },
+        "bidCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "clientUid", "clientName", "clientUsername", "title", "category", "description", "budgetUollar", "deliveryDays", "status", "bidCount", "createdAt", "updatedAt"]
+    },
+    "FreelanceBid": {
+      "title": "FreelanceBid",
+      "description": "Freelancer proposal submitted to an open client project request with contact and wallet links.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "requestId": { "type": "string", "maxLength": 128 },
+        "freelancerUid": { "type": "string", "maxLength": 128 },
+        "freelancerName": { "type": "string", "maxLength": 100 },
+        "freelancerUsername": { "type": "string", "maxLength": 64 },
+        "priceUollar": { "type": "number" },
+        "deliveryDays": { "type": "integer" },
+        "message": { "type": "string", "maxLength": 500 },
+        "telegramUrl": { "type": "string", "maxLength": 200 },
+        "whatsappUrl": { "type": "string", "maxLength": 200 },
+        "walletUrl": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requestId", "freelancerUid", "freelancerName", "freelancerUsername", "priceUollar", "deliveryDays", "message", "status", "createdAt"]
+    },
+    "FreelanceOrder": {
+      "title": "FreelanceOrder",
+      "description": "Escrow order connecting a client and a freelancer with watermarked preview anti-scam flow, contact links, wallet link, and real-money or uollar payment choice.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "serviceId": { "type": "string", "maxLength": 128 },
+        "requestId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "enum": ["video_editing", "programming", "design", "writing", "audio", "marketing", "tutoring", "other"] },
+        "clientUid": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 100 },
+        "clientUsername": { "type": "string", "maxLength": 64 },
+        "clientTelegramUrl": { "type": "string", "maxLength": 200 },
+        "clientWhatsappUrl": { "type": "string", "maxLength": 200 },
+        "freelancerUid": { "type": "string", "maxLength": 128 },
+        "freelancerName": { "type": "string", "maxLength": 100 },
+        "freelancerUsername": { "type": "string", "maxLength": 64 },
+        "freelancerTelegramUrl": { "type": "string", "maxLength": 200 },
+        "freelancerWhatsappUrl": { "type": "string", "maxLength": 200 },
+        "freelancerWalletUrl": { "type": "string", "maxLength": 400 },
+        "participantUids": { "type": "array", "items": { "type": "string" } },
+        "priceUollar": { "type": "number" },
+        "deliveryDays": { "type": "integer" },
+        "brief": { "type": "string", "maxLength": 1000 },
+        "deliveryNote": { "type": "string", "maxLength": 1000 },
+        "previewImage": { "type": "string", "maxLength": 48000 },
+        "previewLink": { "type": "string", "maxLength": 400 },
+        "watermarkConfirmed": { "type": "boolean" },
+        "deliveryLink": { "type": "string", "maxLength": 400 },
+        "paymentMethod": { "type": "string", "enum": ["uollar", "real_money"] },
+        "paymentProofNote": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "delivered", "payment_pending_confirm", "completed", "cancelled"] },
+        "clientRefunded": { "type": "boolean" },
+        "freelancerPaid": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "clientUid", "clientName", "clientUsername", "freelancerUid", "freelancerName", "freelancerUsername", "participantUids", "priceUollar", "deliveryDays", "brief", "status", "clientRefunded", "freelancerPaid", "createdAt", "updatedAt"]
+    },
+    "DigitalProduct": {
+      "title": "DigitalProduct",
+      "description": "Public storefront listing for a user-created digital product sold for uollar. Download links are stored separately in a gated secret subcollection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sellerUid": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "maxLength": 100 },
+        "sellerUsername": { "type": "string", "maxLength": 64 },
+        "sellerAvatar": { "type": "string", "maxLength": 32000 },
+        "title": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "enum": ["ebook", "template", "course", "software", "media", "resource", "other"] },
+        "description": { "type": "string", "maxLength": 1000 },
+        "priceUollar": { "type": "number" },
+        "coverImage": { "type": "string", "maxLength": 48000 },
+        "previewUrl": { "type": "string", "maxLength": 400 },
+        "active": { "type": "boolean" },
+        "salesCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sellerUid", "sellerName", "sellerUsername", "title", "category", "description", "priceUollar", "active", "salesCount", "createdAt", "updatedAt"]
+    },
+    "DigitalProductSecret": {
+      "title": "DigitalProductSecret",
+      "description": "Protected download link and access instructions for a digital product, readable only by the seller, site owner, or verified buyers.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "maxLength": 128 },
+        "sellerUid": { "type": "string", "maxLength": 128 },
+        "downloadUrl": { "type": "string", "maxLength": 400 },
+        "accessNote": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "sellerUid", "downloadUrl", "updatedAt"]
+    },
+    "DigitalOrder": {
+      "title": "DigitalOrder",
+      "description": "Verified digital product purchase record keyed deterministically by buyerUid_productId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "enum": ["ebook", "template", "course", "software", "media", "resource", "other"] },
+        "buyerUid": { "type": "string", "maxLength": 128 },
+        "buyerName": { "type": "string", "maxLength": 100 },
+        "buyerUsername": { "type": "string", "maxLength": 64 },
+        "sellerUid": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "maxLength": 100 },
+        "sellerUsername": { "type": "string", "maxLength": 64 },
+        "participantUids": { "type": "array", "items": { "type": "string" } },
+        "priceUollar": { "type": "number" },
+        "sellerPaid": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "title", "category", "buyerUid", "buyerName", "buyerUsername", "sellerUid", "sellerName", "sellerUsername", "participantUids", "priceUollar", "sellerPaid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -970,6 +1140,34 @@
     "/articles/{articleId}": {
       "schema": { "$ref": "#/entities/Article" },
       "description": "Knowledge and study articles readable publicly or privately by the author"
+    },
+    "/freelance_services/{serviceId}": {
+      "schema": { "$ref": "#/entities/FreelanceService" },
+      "description": "Youth-friendly freelance services capped at 100 uollar"
+    },
+    "/freelance_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/FreelanceRequest" },
+      "description": "Open client project requests capped at 100 uollar"
+    },
+    "/freelance_requests/{requestId}/bids/{bidId}": {
+      "schema": { "$ref": "#/entities/FreelanceBid" },
+      "description": "One freelancer proposal per open project request"
+    },
+    "/freelance_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/FreelanceOrder" },
+      "description": "Scoped freelance escrow orders between client and freelancer"
+    },
+    "/digital_products/{productId}": {
+      "schema": { "$ref": "#/entities/DigitalProduct" },
+      "description": "Public storefront catalog of user-created digital products priced in uollar"
+    },
+    "/digital_products/{productId}/secret/{docId}": {
+      "schema": { "$ref": "#/entities/DigitalProductSecret" },
+      "description": "Protected download link and instructions unlocked only after purchase"
+    },
+    "/digital_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/DigitalOrder" },
+      "description": "Scoped digital product purchase records keyed by buyerUid_productId"
     }
   }
 }

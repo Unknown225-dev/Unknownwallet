@@ -770,6 +770,16 @@ export function loadStore(): WalletStore {
       feedbackNotes: Array.isArray(parsed.feedbackNotes) ? parsed.feedbackNotes : [],
       quizzes: Array.isArray(parsed.quizzes) ? parsed.quizzes : [],
       articles: Array.isArray(parsed.articles) ? parsed.articles : [],
+      freelanceServices: Array.isArray(parsed.freelanceServices)
+        ? parsed.freelanceServices
+        : [],
+      freelanceRequests: Array.isArray(parsed.freelanceRequests)
+        ? parsed.freelanceRequests
+        : [],
+      freelanceBids: Array.isArray(parsed.freelanceBids) ? parsed.freelanceBids : [],
+      freelanceOrders: Array.isArray(parsed.freelanceOrders)
+        ? parsed.freelanceOrders
+        : [],
     };
   } catch {
     return {
@@ -788,6 +798,10 @@ export function loadStore(): WalletStore {
       feedbackNotes: [],
       quizzes: [],
       articles: [],
+      freelanceServices: [],
+      freelanceRequests: [],
+      freelanceBids: [],
+      freelanceOrders: [],
     };
   }
 }
@@ -826,6 +840,10 @@ export function saveStore(store: WalletStore): void {
         feedbackNotes: (store.feedbackNotes ?? []).slice(0, 100),
         quizzes: (store.quizzes ?? []).slice(0, 100),
         articles: (store.articles ?? []).slice(0, 100),
+        freelanceServices: (store.freelanceServices ?? []).slice(0, 100),
+        freelanceRequests: (store.freelanceRequests ?? []).slice(0, 100),
+        freelanceBids: (store.freelanceBids ?? []).slice(0, 200),
+        freelanceOrders: (store.freelanceOrders ?? []).slice(0, 100),
       })
     );
   } catch {
