@@ -1047,7 +1047,7 @@
         "sellerUsername": { "type": "string", "maxLength": 64 },
         "sellerAvatar": { "type": "string", "maxLength": 32000 },
         "title": { "type": "string", "maxLength": 100 },
-        "category": { "type": "string", "enum": ["ebook", "booklet", "template", "course", "software", "media", "resource", "other"] },
+        "category": { "type": "string", "enum": ["ebook", "booklet", "sticker", "template", "course", "software", "media", "resource", "other"] },
         "description": { "type": "string", "maxLength": 1000 },
         "priceUollar": { "type": "number" },
         "coverImage": { "type": "string", "maxLength": 48000 },
@@ -1080,7 +1080,7 @@
         "id": { "type": "string", "maxLength": 128 },
         "productId": { "type": "string", "maxLength": 128 },
         "title": { "type": "string", "maxLength": 100 },
-        "category": { "type": "string", "enum": ["ebook", "booklet", "template", "course", "software", "media", "resource", "other"] },
+        "category": { "type": "string", "enum": ["ebook", "booklet", "sticker", "template", "course", "software", "media", "resource", "other"] },
         "buyerUid": { "type": "string", "maxLength": 128 },
         "buyerName": { "type": "string", "maxLength": 100 },
         "buyerUsername": { "type": "string", "maxLength": 64 },
@@ -1172,6 +1172,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "gameId", "title", "language", "buyerUid", "buyerName", "buyerUsername", "sellerUid", "sellerName", "sellerUsername", "participantUids", "priceUollar", "sellerPaid", "createdAt", "updatedAt"]
+    },
+    "Referral": {
+      "title": "Referral",
+      "description": "Verified referral record keyed deterministically by the newly registered visitor UID so each new signup grants the referrer +100 U exactly once.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "referredUid": { "type": "string", "maxLength": 128 },
+        "referredName": { "type": "string", "maxLength": 100 },
+        "referredUsername": { "type": "string", "maxLength": 64 },
+        "referrerUid": { "type": "string", "maxLength": 128 },
+        "rewardAmount": { "type": "number" },
+        "referrerPaid": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "referredUid", "referredName", "referredUsername", "referrerUid", "rewardAmount", "referrerPaid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1274,6 +1291,10 @@
     "/dev_game_orders/{orderId}": {
       "schema": { "$ref": "#/entities/DevGameOrder" },
       "description": "Scoped dev game purchase records keyed by buyerUid_gameId"
+    },
+    "/referrals/{referredUid}": {
+      "schema": { "$ref": "#/entities/Referral" },
+      "description": "One-time referral bonus claim keyed by newly registered user UID (+100 U to referrer)"
     }
   }
 }

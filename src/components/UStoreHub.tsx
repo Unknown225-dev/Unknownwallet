@@ -15,6 +15,7 @@ import {
   Plus,
   Search,
   Sparkles,
+  Sticker,
   Store,
 } from 'lucide-react';
 import { formatU, roundU } from '../storage';
@@ -48,6 +49,7 @@ export type UStoreSection =
   | 'apps'
   | 'books'
   | 'booklets'
+  | 'stickers'
   | 'games'
   | 'courses'
   | 'templates'
@@ -109,6 +111,7 @@ const SECTION_TO_DIGITAL_CATEGORY: Partial<Record<UStoreSection, DigitalProductC
   digital: 'all',
   books: 'ebook',
   booklets: 'booklet',
+  stickers: 'sticker',
   courses: 'course',
   templates: 'template',
   software: 'software',
@@ -123,6 +126,8 @@ function getDigitalSectionForCategory(cat: DigitalProductCategory): UStoreSectio
       return 'books';
     case 'booklet':
       return 'booklets';
+    case 'sticker':
+      return 'stickers';
     case 'course':
       return 'courses';
     case 'template':
@@ -256,6 +261,7 @@ export function UStoreHub({
     const byCat: Record<DigitalProductCategory, number> = {
       ebook: 0,
       booklet: 0,
+      sticker: 0,
       course: 0,
       template: 0,
       software: 0,
@@ -273,6 +279,7 @@ export function UStoreHub({
       games,
       books: byCat.ebook,
       booklets: byCat.booklet,
+      stickers: byCat.sticker,
       courses: byCat.course,
       templates: byCat.template,
       software: byCat.software,
@@ -294,6 +301,7 @@ export function UStoreHub({
     { id: 'apps', ar: 'تطبيقات', en: 'Apps', count: counts.apps, icon: AppWindow },
     { id: 'books', ar: 'كتب', en: 'Books', count: counts.books, icon: BookOpen },
     { id: 'booklets', ar: 'ملازم وملخصات', en: 'Booklets & Notes', count: counts.booklets, icon: NotebookPen },
+    { id: 'stickers', ar: 'ملصقات واتس', en: 'WhatsApp Stickers', count: counts.stickers, icon: Sticker },
     { id: 'games', ar: 'ألعاب', en: 'Games', count: counts.games, icon: Gamepad2 },
     { id: 'courses', ar: 'كورسات', en: 'Courses', count: counts.courses, icon: GraduationCap },
     { id: 'templates', ar: 'قوالب وتصاميم', en: 'Templates', count: counts.templates, icon: LayoutTemplate },
@@ -338,6 +346,15 @@ export function UStoreHub({
       hintEn: 'Study notes & sheets',
       count: counts.booklets,
       icon: NotebookPen,
+    },
+    {
+      id: 'stickers',
+      ar: 'ملصقات واتس',
+      en: 'WhatsApp Stickers',
+      hintAr: 'حزم جاهزة عبر رابط',
+      hintEn: 'Ready packs via link',
+      count: counts.stickers,
+      icon: Sticker,
     },
     {
       id: 'games',
@@ -510,14 +527,15 @@ export function UStoreHub({
             </div>
             <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
               {isEn
-                ? 'One marketplace for digital products, apps, books, study booklets, games, courses & templates.'
-                : 'سوق واحد موحّد يضم المنتجات الرقمية، التطبيقات، الكتب، الملازم، الألعاب، الكورسات والقوالب.'}
+                ? 'One marketplace for digital products, apps, books, study booklets, WhatsApp stickers, games, courses & templates.'
+                : 'سوق واحد موحّد يضم المنتجات الرقمية، التطبيقات، الكتب، الملازم، ملصقات الواتس، الألعاب، الكورسات والقوالب.'}
             </p>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
               {counts.apps} {isEn ? 'apps' : 'تطبيق'} · {counts.games}{' '}
               {isEn ? 'games' : 'لعبة'} · {counts.books}{' '}
               {isEn ? 'books' : 'كتاب'} · {counts.booklets}{' '}
-              {isEn ? 'booklets' : 'ملزمة'} · {counts.digital}{' '}
+              {isEn ? 'booklets' : 'ملزمة'} · {counts.stickers}{' '}
+              {isEn ? 'stickers' : 'ملصقات واتس'} · {counts.digital}{' '}
               {isEn ? 'digital items' : 'منتج رقمي'}
             </p>
           </div>
@@ -558,6 +576,14 @@ export function UStoreHub({
             <span>
               {isEn ? 'Add Book / Booklet / Digital' : 'إضافة كتاب / ملزمة / منتج رقمي'}
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleQuickCreateDigital('sticker')}
+            className="min-h-[44px] px-4 rounded-xl bg-white dark:bg-[#151515] border border-zinc-300 dark:border-[#303030] hover:border-emerald-500 text-zinc-950 dark:text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Sticker className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <span>{isEn ? 'Sell WhatsApp Stickers' : 'بيع ملصقات واتس'}</span>
           </button>
           <button
             type="button"
@@ -610,7 +636,7 @@ export function UStoreHub({
       {activeSection === 'all' && (
         <div className="space-y-6">
           {/* Quick Department Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
             {showcaseCategories.map((card) => {
               const Icon = card.icon;
               return (

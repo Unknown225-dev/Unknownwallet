@@ -31,6 +31,8 @@ export const GROUP_INITIAL_TREASURY = 1000;
 export const UOLLAR_EXCHANGE_RATE = 100; // 100 U = 1 uollar
 export const EFB_DONATION_URL = 'https://www.efb.eg/ar/program/general-donation';
 export const EFB_DONATION_REWARD = 10000;
+export const APP_PUBLIC_SHARE_URL = 'https://unknownwallet.ai.studio';
+export const APP_SHARE_REWARD = 100;
 export const HABIT_CHALLENGE_MIN_DAYS = 30;
 export const HABIT_CHALLENGE_MAX_DAYS = 90;
 export const HABIT_CHALLENGE_30_DAY_REWARD = 30;

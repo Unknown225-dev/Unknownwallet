@@ -147,3 +147,65 @@ export async function copyShareLink(url: string): Promise<boolean> {
     return false;
   }
 }
+
+const PENDING_REFERRAL_STORAGE_KEY = 'uollar_pending_referrer_uid_v1';
+const PERMANENT_APP_ORIGIN = 'https://unknownwallet.ai.studio';
+
+export function buildReferralShareUrl(referrerUid?: string | null): string {
+  const safeUid = sanitizeShareId(referrerUid);
+  if (!safeUid) return PERMANENT_APP_ORIGIN;
+  return `${PERMANENT_APP_ORIGIN}/?ref=${encodeURIComponent(safeUid)}`;
+}
+
+export function getIncomingReferralUidFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return sanitizeShareId(params.get('ref'));
+  } catch {
+    return null;
+  }
+}
+
+export function savePendingReferralUid(uid: string): void {
+  const safeUid = sanitizeShareId(uid);
+  if (!safeUid || typeof window === 'undefined') return;
+  try {
+    // Keep the first valid referrer until consumed by a new signup
+    const existing = window.localStorage.getItem(PENDING_REFERRAL_STORAGE_KEY);
+    if (!existing) {
+      window.localStorage.setItem(PENDING_REFERRAL_STORAGE_KEY, safeUid);
+    }
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
+
+export function readPendingReferralUid(): string | null {
+  const fromUrl = getIncomingReferralUidFromUrl();
+  if (fromUrl) return fromUrl;
+  if (typeof window === 'undefined') return null;
+  try {
+    return sanitizeShareId(window.localStorage.getItem(PENDING_REFERRAL_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingReferralUid(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(PENDING_REFERRAL_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('ref')) return;
+    url.searchParams.delete('ref');
+    const next = `${url.pathname}${url.search}${url.hash}`;
+    window.history.replaceState({}, '', next);
+  } catch {
+    // Ignore history restrictions gracefully
+  }
+}

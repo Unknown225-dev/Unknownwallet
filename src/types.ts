@@ -682,6 +682,7 @@ export interface DevGameOrderRecord {
 export type DigitalProductCategory =
   | 'ebook'
   | 'booklet'
+  | 'sticker'
   | 'template'
   | 'course'
   | 'software'
@@ -810,6 +811,18 @@ export interface ToastNotice {
   id: string;
   message: string;
   tone: 'positive' | 'negative' | 'neutral';
+}
+
+export interface ReferralRecord {
+  id: string; // referredUid
+  referredUid: string;
+  referredName: string;
+  referredUsername: string;
+  referrerUid: string;
+  rewardAmount: number;
+  referrerPaid: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type AdminSecurityEventKind =

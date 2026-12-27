@@ -20,6 +20,7 @@ import {
   Search,
   ShoppingBag,
   Sparkles,
+  Sticker,
   Store,
   ToggleLeft,
   ToggleRight,
@@ -52,6 +53,7 @@ export const DIGITAL_PRODUCT_CATEGORIES: {
 }[] = [
   { id: 'ebook', ar: 'كتب', en: 'Books', icon: BookOpen },
   { id: 'booklet', ar: 'ملازم وملخصات', en: 'Booklets & Notes', icon: NotebookPen },
+  { id: 'sticker', ar: 'ملصقات واتس', en: 'WhatsApp Stickers', icon: Sticker },
   { id: 'course', ar: 'كورسات وشروحات', en: 'Courses', icon: GraduationCap },
   { id: 'template', ar: 'قوالب وتصاميم', en: 'Templates', icon: LayoutTemplate },
   { id: 'software', ar: 'أدوات وأكواد', en: 'Tools & Code', icon: Code2 },
@@ -1287,7 +1289,11 @@ export function DigitalProductsPanel({
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder={
-                    isEn
+                    category === 'sticker'
+                      ? isEn
+                        ? 'Describe the WhatsApp sticker pack (count, theme, animated/static)...'
+                        : 'اشرح محتوى حزمة ملصقات الواتس (عدد الملصقات، النوع ثابت/متحرك، الفكرة)...'
+                      : isEn
                       ? 'Explain what the buyer gets, file format, pages, or features...'
                       : 'اشرح للمشتري ماذا سيحصل عليه (صيغة الملف، عدد الصفحات، المميزات)...'
                   }
@@ -1367,7 +1373,14 @@ export function DigitalProductsPanel({
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold text-zinc-700 dark:text-zinc-300 mb-1">
-                    {isEn ? 'Download / File Link (https://)' : 'رابط التحميل / الملف (https://)'} *
+                    {category === 'sticker'
+                      ? isEn
+                        ? 'WhatsApp Sticker Pack Link (https://)'
+                        : 'رابط حزمة ملصقات واتس (https://)'
+                      : isEn
+                      ? 'Download / File Link (https://)'
+                      : 'رابط التحميل / الملف (https://)'}{' '}
+                    *
                   </label>
                   <input
                     type="url"
@@ -1376,7 +1389,11 @@ export function DigitalProductsPanel({
                     maxLength={400}
                     value={downloadUrl}
                     onChange={(e) => setDownloadUrl(e.target.value)}
-                    placeholder="https://drive.google.com/..."
+                    placeholder={
+                      category === 'sticker'
+                        ? 'https://sticker.ly/s/...'
+                        : 'https://drive.google.com/...'
+                    }
                     className="w-full min-h-[40px] px-3 rounded-xl bg-white dark:bg-[#111] border border-emerald-200 dark:border-emerald-900/70 text-xs sm:text-sm text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
                   />
                 </div>
@@ -1392,7 +1409,11 @@ export function DigitalProductsPanel({
                     value={accessNote}
                     onChange={(e) => setAccessNote(e.target.value)}
                     placeholder={
-                      isEn
+                      category === 'sticker'
+                        ? isEn
+                          ? 'Example: Open the link to add the sticker pack directly to WhatsApp...'
+                          : 'مثال: افتح الرابط لإضافة حزمة الملصقات مباشرة إلى واتساب...'
+                        : isEn
                         ? 'Instructions or license key shown after purchase...'
                         : 'أي تعليمات أو كلمة سر تظهر للمشتري بعد إتمام الدفع...'
                     }

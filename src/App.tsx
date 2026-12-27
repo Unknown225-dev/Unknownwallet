@@ -65,6 +65,7 @@ import { BrandMark } from './components/BrandMark';
 import { Coin3D } from './components/Coin3D';
 import { ConditionalTransfersPanel } from './components/ConditionalTransfersPanel';
 import { ConvertUollarModal } from './components/ConvertUollarModal';
+import { AppShareCard } from './components/AppShareCard';
 import { EgyptianFoodBankCard } from './components/EgyptianFoodBankCard';
 import { FeedbackModule } from './components/FeedbackModule';
 import { Figure67ThreeD } from './components/Figure67ThreeD';
@@ -108,9 +109,14 @@ import {
   gradeAllQuizQuestions,
 } from './quizUtils';
 import {
+  buildReferralShareUrl,
   clearIncomingShareParam,
+  clearPendingReferralUid,
+  getIncomingReferralUidFromUrl,
   getIncomingShareParam,
+  readPendingReferralUid,
   readPendingShareParam,
+  savePendingReferralUid,
   savePendingShareParam,
 } from './shareLinks';
 import { ProfileBadgeList } from './components/ProfileBadges';
@@ -178,6 +184,7 @@ import {
   loadOrCreateGoogleWallet,
   markDevGameOrderSellerPaidFirestore,
   markDigitalOrderSellerPaidFirestore,
+  markReferralPaidFirestore,
   publishCommunityPostToFirestore,
   purchaseDevGameFirestore,
   purchaseDigitalProductFirestore,
@@ -209,6 +216,7 @@ import {
   subscribeGroupTasks,
   subscribeMemberProfilesFromFirestore,
   subscribeQuizzesForUser,
+  subscribeReferralsForUser,
   submitTargetedQuizFirestore,
   syncMemberProfileToFirestore,
   syncWalletToFirestore,
@@ -231,6 +239,8 @@ import {
   DEFAULT_COMMUNITY_STATE,
   DEFAULT_PREFERENCES,
   DEFAULT_UI_PREFS,
+  APP_PUBLIC_SHARE_URL,
+  APP_SHARE_REWARD,
   EFB_DONATION_REWARD,
   formatU,
   getGameRewardForBalance,
@@ -295,6 +305,7 @@ import {
   DigitalProductRecord,
   DigitalProductSecret,
   PomodoroSessionRecord,
+  ReferralRecord,
   FreelanceBidRecord,
   FreelanceOrderRecord,
   FreelanceRequestRecord,
@@ -472,6 +483,8 @@ export default function App() {
   const reconciledFreelanceOrderIdsRef = useRef<Set<string>>(new Set());
   const reconciledDigitalOrderIdsRef = useRef<Set<string>>(new Set());
   const reconciledDevGameOrderIdsRef = useRef<Set<string>>(new Set());
+  const reconciledReferralIdsRef = useRef<Set<string>>(new Set());
+  const [remoteReferrals, setRemoteReferrals] = useState<ReferralRecord[]>([]);
   const lastAdminActivityRef = useRef<number>(Date.now());
 
   useEffect(() => {
@@ -666,7 +679,15 @@ export default function App() {
     const currentStore = storeRef.current;
     const localKey = `google-${fbUser.uid}`;
     const existingLocal = currentStore.users[localKey];
-    const loadedAccount = await loadOrCreateGoogleWallet(fbUser, existingLocal);
+    const pendingRefUid = readPendingReferralUid();
+    const loadedAccount = await loadOrCreateGoogleWallet(
+      fbUser,
+      existingLocal,
+      pendingRefUid
+    );
+    if (pendingRefUid) {
+      clearPendingReferralUid();
+    }
 
     const cleanUsername = loadedAccount.username.toLowerCase();
     const matchingPendingDirect = currentStore.pendingDirectTransfers.filter(
@@ -911,6 +932,7 @@ export default function App() {
       fbUid,
       setRemoteDevGameOrders
     );
+    const unsubReferrals = subscribeReferralsForUser(fbUid, setRemoteReferrals);
 
     return () => {
       unsubFriendships();
@@ -925,6 +947,7 @@ export default function App() {
       unsubDigitalOrders();
       unsubDevGames();
       unsubDevGameOrders();
+      unsubReferrals();
     };
   }, [activeUser?.id, activeUser?.authProvider, activeUser?.email]);
 
@@ -1022,11 +1045,15 @@ export default function App() {
     );
   }, [activeUser?.id, activeUser?.authProvider, remoteQuizzes.length]);
 
-  // Preserve incoming shareable link (?app= / ?product= / ?article= / ?quiz=) across sign-in flows
+  // Preserve incoming shareable link (?app= / ?product= / ?article= / ?quiz=) and referral (?ref=) across sign-in flows
   useEffect(() => {
     const param = getIncomingShareParam();
     if (param) {
       savePendingShareParam(param);
+    }
+    const refUid = getIncomingReferralUidFromUrl();
+    if (refUid) {
+      savePendingReferralUid(refUid);
     }
   }, []);
 
@@ -1289,6 +1316,65 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remoteFriendChallenges, activeUser?.id]);
+
+  // Auto-reconcile +100 U referral bonuses for every new visitor who signed up via current user's link
+  useEffect(() => {
+    if (activeUser?.authProvider !== 'google') return;
+    const fbUid = auth.currentUser?.uid;
+    if (!fbUid || activeUser.id !== `google-${fbUid}`) return;
+
+    const existingTxIds = new Set(activeUser.transactions.map((t) => t.id));
+    const pendingReferrals = remoteReferrals.filter(
+      (r) =>
+        r.referrerUid === fbUid &&
+        !r.referrerPaid &&
+        !reconciledReferralIdsRef.current.has(r.id)
+    );
+    if (pendingReferrals.length === 0) return;
+
+    let totalBonus = 0;
+    const bonusTxs: TransactionRecord[] = [];
+    for (const r of pendingReferrals) {
+      reconciledReferralIdsRef.current.add(r.id);
+      const txId = `ref-bonus-${r.referredUid}`.slice(0, 128);
+      if (!existingTxIds.has(txId)) {
+        const amt = roundU(r.rewardAmount || APP_SHARE_REWARD);
+        totalBonus = roundU(totalBonus + amt);
+        bonusTxs.push({
+          id: txId,
+          title: isEn
+            ? `Referral bonus: @${r.referredUsername} joined`
+            : `مكافأة دعوة: سجّل @${r.referredUsername} حساباً جديداً`,
+          type: 'task',
+          amount: amt,
+          counterparty: r.referredUsername,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      void markReferralPaidFirestore(r.referredUid).catch(console.error);
+    }
+
+    if (totalBonus > 0 && bonusTxs.length > 0) {
+      const nextUser: UserAccount = {
+        ...activeUser,
+        balance: activeUser.isAdmin
+          ? activeUser.balance
+          : roundU(activeUser.balance + totalBonus),
+        transactions: [...bonusTxs, ...activeUser.transactions],
+      };
+      updateActiveUser(() => nextUser);
+      syncGoogleUser(nextUser, bonusTxs);
+      playSoundEffect('reward', userPrefs.soundEnabled);
+      pushToast(
+        isEn
+          ? `New signup via your link! +${formatU(totalBonus)} U earned.`
+          : `زائر جديد سجّل عبر رابطك! ربحت +${formatU(totalBonus)} بوينتس.`,
+        'positive',
+        { force: true }
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteReferrals, activeUser?.id]);
 
   // Auto-reconcile escrow refunds & completed payouts for remote Freelance orders
   useEffect(() => {
@@ -2310,6 +2396,16 @@ export default function App() {
       reward: EFB_DONATION_REWARD,
     });
   };
+
+  const myReferralUid =
+    activeUser?.authProvider === 'google'
+      ? activeUser.id.replace(/^google-/, '')
+      : null;
+  const myReferralShareUrl = buildReferralShareUrl(myReferralUid);
+  const referralInvitedCount = remoteReferrals.length;
+  const referralEarnedTotal = roundU(
+    remoteReferrals.reduce((sum, r) => sum + (Number(r.rewardAmount) || APP_SHARE_REWARD), 0)
+  );
 
   // Habit Challenge Handlers (30..90 days, good & bad habits, 1 U per day)
   const handleCreateHabitChallenge = (input: {
@@ -8529,6 +8625,16 @@ export default function App() {
                 />
               )}
             </section>
+
+            {/* Invite Friends via Permanent Referral Link (+100 U per new signup) */}
+            <AppShareCard
+              lang={currentLang}
+              referralUrl={myReferralShareUrl}
+              invitedCount={referralInvitedCount}
+              earnedTotal={referralEarnedTotal}
+              isGoogleSignedIn={activeUser.authProvider === 'google'}
+              onNotify={(msg, tone) => pushToast(msg, tone, { force: true })}
+            />
 
             {/* Recent Transactions Snapshot */}
             <ActivityFeed

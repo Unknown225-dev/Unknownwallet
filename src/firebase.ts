@@ -83,6 +83,7 @@ import {
   QuizQuestion,
   QuizQuestionType,
   QuizRecord,
+  ReferralRecord,
   TransactionRecord,
   UserAccount,
 } from './types';
@@ -424,7 +425,8 @@ function sanitizeUsernameFromEmail(email: string | null, uid: string): string {
 
 export async function loadOrCreateGoogleWallet(
   fbUser: FirebaseUser,
-  existingLocal?: UserAccount
+  existingLocal?: UserAccount,
+  pendingReferrerUid?: string | null
 ): Promise<UserAccount> {
   const uid = fbUser.uid;
   const walletPath = `wallets/${uid}`;
@@ -502,6 +504,34 @@ export async function loadOrCreateGoogleWallet(
         });
       } catch (txError) {
         handleFirestoreError(txError, OperationType.CREATE, txPath);
+      }
+
+      // Record one-time referral reward (+100 U to referrer) for brand-new account signups only
+      const cleanReferrer =
+        typeof pendingReferrerUid === 'string' &&
+        /^[a-zA-Z0-9_\-]{1,128}$/.test(pendingReferrerUid.trim())
+          ? pendingReferrerUid.trim()
+          : null;
+      if (cleanReferrer && cleanReferrer !== uid) {
+        const refPath = `referrals/${uid}`;
+        try {
+          const referrerSnap = await getDoc(doc(db, 'member_profiles', cleanReferrer));
+          if (referrerSnap.exists()) {
+            await setDoc(doc(db, 'referrals', uid), {
+              id: uid,
+              referredUid: uid,
+              referredName: displayName.slice(0, 100),
+              referredUsername: username.slice(0, 64),
+              referrerUid: cleanReferrer,
+              rewardAmount: 100,
+              referrerPaid: false,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (refError) {
+          console.warn('Referral record creation skipped:', refPath, refError);
+        }
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, walletPath);
@@ -3054,6 +3084,7 @@ export async function updateFreelanceOrderFirestore(
 const VALID_DIGITAL_PRODUCT_CATEGORIES = new Set<DigitalProductCategory>([
   'ebook',
   'booklet',
+  'sticker',
   'template',
   'course',
   'software',
@@ -3771,6 +3802,63 @@ export async function markDevGameOrderSellerPaidFirestore(
   try {
     await updateDoc(doc(db, 'dev_game_orders', safeId), {
       sellerPaid: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// === VERIFIED APP REFERRALS ===
+
+function mapReferralDoc(id: string, row: Record<string, unknown>): ReferralRecord {
+  return {
+    id,
+    referredUid: typeof row.referredUid === 'string' ? row.referredUid : id,
+    referredName: typeof row.referredName === 'string' ? row.referredName : 'Member',
+    referredUsername:
+      typeof row.referredUsername === 'string' ? row.referredUsername : 'member',
+    referrerUid: typeof row.referrerUid === 'string' ? row.referrerUid : '',
+    rewardAmount: typeof row.rewardAmount === 'number' ? row.rewardAmount : 100,
+    referrerPaid: Boolean(row.referrerPaid),
+    createdAt: tsToIso(row.createdAt),
+    updatedAt: tsToIso(row.updatedAt),
+  };
+}
+
+export function subscribeReferralsForUser(
+  referrerUid: string,
+  onUpdate: (referrals: ReferralRecord[]) => void
+): Unsubscribe {
+  const safeUid = sanitizeSafeId(referrerUid);
+  const q = query(
+    collection(db, 'referrals'),
+    where('referrerUid', '==', safeUid),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapReferralDoc(d.id, d.data() as Record<string, unknown>))
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('Subscribe referrals warning:', error);
+    }
+  );
+}
+
+export async function markReferralPaidFirestore(referredUid: string): Promise<void> {
+  const safeId = sanitizeSafeId(referredUid);
+  const path = `referrals/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'referrals', safeId), {
+      referrerPaid: true,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

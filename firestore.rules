@@ -1778,7 +1778,7 @@ service cloud.firestore {
 
     // === DIGITAL PRODUCTS STOREFRONT ===
     function isValidDigitalProductCategory(cat) {
-      return cat is string && cat in ['ebook', 'booklet', 'template', 'course', 'software', 'media', 'resource', 'other'];
+      return cat is string && cat in ['ebook', 'booklet', 'sticker', 'template', 'course', 'software', 'media', 'resource', 'other'];
     }
 
     function isValidDigitalProduct(data, productId) {
@@ -2161,6 +2161,67 @@ service cloud.firestore {
         && incoming().sellerPaid == true
         && incoming().diff(existing()).affectedKeys().hasOnly(['sellerPaid', 'updatedAt']);
       allow delete: if isValidId(orderId) && isSiteOwner();
+    }
+
+    // === VERIFIED APP REFERRALS (+100 U per new registered visitor) ===
+    function isValidReferral(data, referredUid) {
+      return data.keys().hasAll([
+          'id', 'referredUid', 'referredName', 'referredUsername',
+          'referrerUid', 'rewardAmount', 'referrerPaid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'referredUid', 'referredName', 'referredUsername',
+          'referrerUid', 'rewardAmount', 'referrerPaid', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == referredUid
+        && data.referredUid is string && isValidId(data.referredUid) && data.referredUid == referredUid
+        && data.referredName is string && data.referredName.size() >= 1 && data.referredName.size() <= 100
+        && data.referredUsername is string && data.referredUsername.size() >= 1 && data.referredUsername.size() <= 64
+        && data.referredUsername.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.referrerUid is string && isValidId(data.referrerUid) && data.referrerUid != data.referredUid
+        && data.rewardAmount is number && data.rewardAmount == 100
+        && data.referrerPaid is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /referrals/{referredUid} {
+      allow get: if isValidId(referredUid)
+        && (isSiteOwner()
+          || (isVerifiedUser()
+            && (resource.data.referrerUid == request.auth.uid
+              || resource.data.referredUid == request.auth.uid)));
+      allow list: if isSiteOwner()
+        || (isVerifiedUser()
+          && (resource.data.referrerUid == request.auth.uid
+            || resource.data.referredUid == request.auth.uid));
+      allow create: if isValidId(referredUid)
+        && isVerifiedUser()
+        && isValidReferral(incoming(), referredUid)
+        && incoming().referredUid == request.auth.uid
+        && incoming().referrerUid != request.auth.uid
+        && incoming().rewardAmount == 100
+        && incoming().referrerPaid == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/wallets/$(request.auth.uid))
+        && exists(/databases/$(database)/documents/member_profiles/$(incoming().referrerUid));
+      allow update: if isValidId(referredUid)
+        && isVerifiedUser()
+        && isValidReferral(incoming(), referredUid)
+        && incoming().id == existing().id
+        && incoming().referredUid == existing().referredUid
+        && incoming().referredName == existing().referredName
+        && incoming().referredUsername == existing().referredUsername
+        && incoming().referrerUid == existing().referrerUid
+        && incoming().rewardAmount == existing().rewardAmount
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().referrerPaid == false
+        && request.auth.uid == existing().referrerUid
+        && incoming().referrerPaid == true
+        && incoming().diff(existing()).affectedKeys().hasOnly(['referrerPaid', 'updatedAt']);
+      allow delete: if isValidId(referredUid) && isSiteOwner();
     }
   }
 }
