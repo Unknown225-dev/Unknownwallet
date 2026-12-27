@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Camera,
   Check,
   ExternalLink,
   Film,
@@ -40,6 +41,7 @@ interface TasksModuleProps {
     localFileName?: string;
   }) => void;
   onRequestCompleteTask: (task: TaskItem) => void;
+  onRequestVerifyTaskWithPhoto?: (task: TaskItem) => void;
   onDeleteTask: (taskId: string) => void;
   onRequestCompleteChallenge: (challenge: AdminChallenge) => void;
 }
@@ -55,6 +57,7 @@ export function TasksModule({
   lang = 'ar',
   onCreateTask,
   onRequestCompleteTask,
+  onRequestVerifyTaskWithPhoto,
   onDeleteTask,
   onRequestCompleteChallenge,
 }: TasksModuleProps) {
@@ -80,6 +83,9 @@ export function TasksModule({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (mediaUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(mediaUrl);
+    }
     const objectUrl = URL.createObjectURL(file);
     setMediaUrl(objectUrl);
     setLocalFileName(file.name);
@@ -513,6 +519,16 @@ export function TasksModule({
             </p>
           )}
 
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            {kind === 'video'
+              ? isEn
+                ? 'Verification: You will answer 2 quick questions about the video/lesson to complete it.'
+                : 'طريقة التأكيد: عند إتمام مهمة الفيديو سيتم سؤالك عن عنوان الفيديو/الدرس وماذا استفدت منه.'
+              : isEn
+              ? 'Verification: You will take a live camera photo proof (gallery uploads disabled).'
+              : 'طريقة التأكيد: يتم إثبات المهمة العادية عبر الكاميرا المباشرة فقط (بدون رفع صور من التخزين).'}
+          </p>
+
           <div className="flex justify-end">
             <button
               type="submit"
@@ -634,10 +650,24 @@ export function TasksModule({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => onRequestCompleteTask(task)}
-                      className="min-h-[42px] px-4 py-2 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 active:scale-[0.98] transition-all whitespace-nowrap cursor-pointer"
+                      onClick={() =>
+                        onRequestVerifyTaskWithPhoto
+                          ? onRequestVerifyTaskWithPhoto(task)
+                          : onRequestCompleteTask(task)
+                      }
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 active:scale-[0.98] transition-all inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
-                      {isEn ? 'Complete Task' : 'إتمام المهمة'}
+                      {task.kind === 'video' || hasMedia ? (
+                        <>
+                          <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                          <span>{isEn ? 'Verify by Questions' : 'إتمام بالأسئلة'}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Camera className="w-3.5 h-3.5 shrink-0" />
+                          <span>{isEn ? 'Verify with Camera' : 'إتمام بالكاميرا'}</span>
+                        </>
+                      )}
                     </button>
                   )}
 

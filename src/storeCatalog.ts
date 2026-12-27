@@ -45,6 +45,7 @@ export interface StoreCatalogItem {
   requiresInput?: boolean;
   inputPlaceholder?: string;
   inputLabel?: string;
+  adminOnly?: boolean;
 }
 
 // Seasonal window: 48 hours from app build baseline or active event window
@@ -54,6 +55,11 @@ export const SEASONAL_EVENT_DEADLINE_MS = Date.UTC(2026, 11, 10, 23, 59, 59);
 export const MYSTERY_DROP_PRICE = 25;
 export const KILLERMAN_GAME_ID = 'game_killerman';
 export const COLLECTIBLE_67_ID = 'collectible_67_3d';
+export const VERIFIED_BLUE_BADGE_ID = 'badge_verified_blue';
+export const VERIFIED_BLUE_BADGE_PRICE = 5000;
+export const VERIFIED_GOLD_BADGE_ID = 'badge_verified_gold';
+export const ADMIN_ELGAMED_TITLE_ID = 'title_elgamed';
+export const ADMIN_ROYAL_AVATAR_PRESET = 'preset:admin_royal';
 
 export const STORE_CATALOG: StoreCatalogItem[] = [
   // === TIER 1: رخيصة (10 - 20 uollar) - بداية سريعة ===
@@ -369,7 +375,48 @@ export const STORE_CATALOG: StoreCatalogItem[] = [
     consumable: false,
     titleText: 'أسطورة ·‿·',
   },
+  {
+    id: VERIFIED_BLUE_BADGE_ID,
+    name: 'علامة التوثيق الزرقاء',
+    subtitle: 'علامة توثيق زرقاء رسمية تظهر بجانب اسمك في المحفظة والأصدقاء والمجتمع مدى الحياة',
+    category: 'profile',
+    kind: 'badge',
+    tier: 'rare',
+    price: VERIFIED_BLUE_BADGE_PRICE,
+    consumable: false,
+    badgeCode: 'Verified',
+    badgeSymbol: '✓',
+  },
+  {
+    id: VERIFIED_GOLD_BADGE_ID,
+    name: 'علامة التوثيق الذهبية (الأدمن)',
+    subtitle: 'علامة توثيق ذهبية حصرية لإدارة المنصة لا يمكن شراؤها من المتجر',
+    category: 'profile',
+    kind: 'badge',
+    tier: 'rare',
+    price: 0,
+    consumable: false,
+    badgeCode: 'ADMIN',
+    badgeSymbol: '♛',
+    adminOnly: true,
+  },
+  {
+    id: ADMIN_ELGAMED_TITLE_ID,
+    name: 'لقب: Elgamed',
+    subtitle: 'لقب حصري خاص بالأدمن يظهر أسفل الاسم في المحفظة وساحة المجتمع',
+    category: 'profile',
+    kind: 'title',
+    tier: 'rare',
+    price: 0,
+    consumable: false,
+    titleText: 'Elgamed',
+    adminOnly: true,
+  },
 ];
+
+export const PUBLIC_STORE_CATALOG: StoreCatalogItem[] = STORE_CATALOG.filter(
+  (item) => !item.adminOnly
+);
 
 export const MYSTERY_DROP_POOL_IDS = [
   'title_explorer',
@@ -490,6 +537,6 @@ export function getTierLabelArabic(tier: PriceTier): string {
     case 'mid':
       return 'متوسط · تميّز وتفاعل (30-60 uollar)';
     case 'rare':
-      return 'نادر · هدف طويل المدى (67-100 uollar)';
+      return 'نادر · وتوثيق (67-5000 uollar)';
   }
 }

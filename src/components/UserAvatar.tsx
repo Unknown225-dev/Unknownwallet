@@ -11,6 +11,10 @@ import {
 } from 'lucide-react';
 import { AppLanguage } from '../types';
 
+export const ADMIN_ROYAL_AVATAR_PRESET = 'preset:admin_royal';
+export const ADMIN_ROYAL_AVATAR_SRC =
+  '/assets/aistudio/567d1487867eae90e7d5c480c32d8be3_91f30f5a.jpg';
+
 export interface AvatarPresetMeta {
   id: string;
   ar: string;
@@ -104,6 +108,9 @@ export function isValidAvatarValue(raw?: string | null): boolean {
   if (!raw || typeof raw !== 'string') return false;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 32000) return false;
+  if (trimmed === ADMIN_ROYAL_AVATAR_PRESET) {
+    return true;
+  }
   if (trimmed.startsWith('preset:')) {
     return AVATAR_PRESETS.some((p) => p.id === trimmed);
   }
@@ -191,6 +198,7 @@ interface UserAvatarProps {
   name?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
+  isAdmin?: boolean;
 }
 
 const SIZE_CLASSES: Record<NonNullable<UserAvatarProps['size']>, string> = {
@@ -215,11 +223,28 @@ export function UserAvatar({
   name = 'Member',
   size = 'md',
   className = '',
+  isAdmin = false,
 }: UserAvatarProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const sizeCls = SIZE_CLASSES[size];
   const iconCls = ICON_SIZE_CLASSES[size];
   const cleanAvatar = avatar?.trim() || '';
+
+  if (cleanAvatar === ADMIN_ROYAL_AVATAR_PRESET || (isAdmin && !cleanAvatar)) {
+    return (
+      <div
+        className={`${sizeCls} relative border-2 border-amber-400/90 bg-black overflow-hidden shrink-0 shadow-[0_0_16px_rgba(245,158,11,0.4)] ring-1 ring-amber-200/50 ${className}`}
+        aria-label={name}
+        title="Elgamed"
+      >
+        <img
+          src={ADMIN_ROYAL_AVATAR_SRC}
+          alt={name}
+          className="w-full h-full object-cover block"
+        />
+      </div>
+    );
+  }
 
   if (cleanAvatar && !imgFailed && (cleanAvatar.startsWith('data:image/') || cleanAvatar.startsWith('https://'))) {
     return (

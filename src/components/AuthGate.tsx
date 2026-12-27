@@ -62,16 +62,17 @@ export function AuthGate({
   return (
     <div className="min-h-screen bg-white text-zinc-950 dark:bg-black dark:text-white flex flex-col justify-between bg-dotted-grid transition-colors">
       {/* Minimal Top Bar */}
-      <header className="w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 flex items-center justify-between gap-4 sm:gap-8">
+      <header className="w-full max-w-6xl xl:max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pt-[max(1.25rem,env(safe-area-inset-top))] pb-4 sm:py-6 flex items-center justify-between gap-2 sm:gap-6">
         <BrandMark size="lg" />
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setShowAboutModal(true)}
-            className="min-h-[44px] px-3.5 rounded-xl bg-zinc-100 dark:bg-[#141414] border border-zinc-200 dark:border-[#2a2a2a] hover:border-zinc-500 text-xs font-bold text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            aria-label={isEn ? 'About' : 'حول الموقع'}
+            className="min-h-[42px] min-w-[42px] px-2.5 sm:px-3.5 rounded-xl bg-zinc-100 dark:bg-[#141414] border border-zinc-200 dark:border-[#2a2a2a] hover:border-zinc-500 text-xs font-bold text-zinc-800 dark:text-zinc-200 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
           >
-            <Info className="w-3.5 h-3.5" />
-            <span>{isEn ? 'About' : 'حول الموقع'}</span>
+            <Info className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+            <span className="hidden sm:inline">{isEn ? 'About' : 'حول الموقع'}</span>
           </button>
 
           <button
@@ -104,7 +105,7 @@ export function AuthGate({
       </header>
 
       {/* Main Split Content */}
-      <main className="w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 lg:py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+      <main className="w-full max-w-6xl xl:max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-6 lg:py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
         {/* Hero Column */}
         <div className="lg:col-span-6 flex flex-col items-center lg:items-start text-center lg:text-start gap-6">
           <div className="space-y-3 max-w-xl">

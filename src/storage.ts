@@ -1,4 +1,5 @@
 import {
+  AppFontSize,
   AppLanguage,
   AppTheme,
   CommunityState,
@@ -233,10 +234,12 @@ export function verifyWalletPasscode(candidate: string, expectedHash?: string): 
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   soundEnabled: true,
+  notificationsEnabled: true,
   coinAutoSpin: true,
   showStatusBar: true,
   language: 'ar',
   theme: 'dark',
+  fontSize: 'normal',
   passcodeEnabled: false,
   passcodeHash: '',
 };
@@ -244,19 +247,42 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
 export interface UiPrefs {
   language: AppLanguage;
   theme: AppTheme;
+  fontSize: AppFontSize;
+  notificationsEnabled: boolean;
+  soundEnabled: boolean;
+}
+
+export const DEFAULT_UI_PREFS: UiPrefs = {
+  language: 'ar',
+  theme: 'dark',
+  fontSize: 'normal',
+  notificationsEnabled: true,
+  soundEnabled: true,
+};
+
+function sanitizeFontSize(value: unknown): AppFontSize {
+  if (value === 'small' || value === 'large') return value;
+  return 'normal';
 }
 
 export function loadUiPrefs(): UiPrefs {
   try {
     const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
-    if (!raw) return { language: 'ar', theme: 'dark' };
+    if (!raw) return { ...DEFAULT_UI_PREFS };
     const parsed = JSON.parse(raw) as Partial<UiPrefs>;
     return {
       language: parsed.language === 'en' ? 'en' : 'ar',
       theme: parsed.theme === 'light' ? 'light' : 'dark',
+      fontSize: sanitizeFontSize(parsed.fontSize),
+      notificationsEnabled:
+        typeof parsed.notificationsEnabled === 'boolean'
+          ? parsed.notificationsEnabled
+          : true,
+      soundEnabled:
+        typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
     };
   } catch {
-    return { language: 'ar', theme: 'dark' };
+    return { ...DEFAULT_UI_PREFS };
   }
 }
 
@@ -266,6 +292,37 @@ export function saveUiPrefs(prefs: UiPrefs): void {
   } catch {
     // Ignore storage errors
   }
+}
+
+export function clearLocalAppData(preserveWalletStore: boolean): number {
+  let removedCount = 0;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      // Preserve Firebase auth/internal keys so cloud sessions stay intact
+      if (key.startsWith('firebase:') || key.startsWith('firebaseLocalStorage')) {
+        continue;
+      }
+      // Preserve admin security config so admin login is not unexpectedly reset
+      if (key.includes('admin_security')) {
+        continue;
+      }
+      // Optionally keep local wallet store if signed in with a local-only account
+      if (preserveWalletStore && key === STORAGE_KEY) {
+        continue;
+      }
+      keysToRemove.push(key);
+    }
+    for (const key of keysToRemove) {
+      localStorage.removeItem(key);
+      removedCount += 1;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return removedCount;
 }
 
 export const DEFAULT_COSMETICS: UserCosmetics = {

@@ -26,14 +26,13 @@ import {
 } from 'lucide-react';
 import {
   buildQuizShareUrl,
-  decodeQuizShareCode,
-  encodeQuizShareCode,
   getMcqCorrectIndices,
   getQuestionType,
   gradeAllQuizQuestions,
   isQuizAnswerProvided,
   QuestionGradeResult,
 } from '../quizUtils';
+import { ShareLinkButton } from './ShareLinkButton';
 import { formatU, roundU } from '../storage';
 import {
   AppLanguage,
@@ -86,6 +85,7 @@ interface QuizModuleProps {
     shareEnabled: boolean
   ) => Promise<string | null> | string | null;
   onLookupQuizById?: (quizId: string) => Promise<QuizRecord | null>;
+  onNotify?: (msg: string, tone?: 'positive' | 'negative' | 'neutral') => void;
 }
 
 interface DraftQuestion {
@@ -179,6 +179,7 @@ export function QuizModule({
   onDeleteQuiz,
   onToggleShareQuiz,
   onLookupQuizById,
+  onNotify,
 }: QuizModuleProps) {
   const isEn = lang === 'en';
   const [subTab, setSubTab] = useState<'incoming' | 'create' | 'history'>('incoming');
@@ -402,31 +403,15 @@ export function QuizModule({
     }
   };
 
-  // Import shared quiz by code or link/ID
+  // Open shared quiz by direct link or quiz ID
   const handleImportSharedQuiz = async (e: React.FormEvent) => {
     e.preventDefault();
     setImportError(null);
     const raw = importInput.trim();
     if (!raw) {
       setImportError(
-        isEn ? 'Paste a quiz share code or link.' : 'الصق كود الكويز أو رابطه.'
+        isEn ? 'Paste a quiz link.' : 'الصق رابط الكويز.'
       );
-      return;
-    }
-
-    if (raw.startsWith('UWQ:')) {
-      const decoded = decodeQuizShareCode(raw);
-      if (!decoded) {
-        setImportError(
-          isEn
-            ? 'Invalid or corrupted quiz code.'
-            : 'كود الكويز غير صالح أو غير مكتمل.'
-        );
-        return;
-      }
-      setImportInput('');
-      setShowImportBox(false);
-      startQuiz(decoded, true);
       return;
     }
 
@@ -447,8 +432,8 @@ export function QuizModule({
     if (!/^[a-zA-Z0-9_\-]{1,128}$/.test(candidateId)) {
       setImportError(
         isEn
-          ? 'Could not recognize that quiz code or link.'
-          : 'تعذر التعرف على كود أو رابط الكويز.'
+          ? 'Could not recognize that quiz link.'
+          : 'تعذر التعرف على رابط الكويز.'
       );
       return;
     }
@@ -519,11 +504,10 @@ export function QuizModule({
 
   const handleNativeShare = async (quiz: QuizRecord) => {
     const shareUrl = buildQuizShareUrl(quiz.id);
-    const shareCode = encodeQuizShareCode(quiz);
     const typeSummary = summarizeQuizTypes(quiz, isEn);
     const shareText = isEn
-      ? `Try my uwallet Quiz "${quiz.title}" (${quiz.totalQuestions} questions · ${typeSummary})!\n${shareUrl ? `Link: ${shareUrl}\n` : ''}Code: ${shareCode}`
-      : `جرّب كويز uwallet «${quiz.title}» (${quiz.totalQuestions} أسئلة · ${typeSummary})!\n${shareUrl ? `الرابط: ${shareUrl}\n` : ''}الكود: ${shareCode}`;
+      ? `Try my uwallet Quiz "${quiz.title}" (${quiz.totalQuestions} questions · ${typeSummary})${shareUrl ? `\n${shareUrl}` : ''}`
+      : `جرّب كويز uwallet «${quiz.title}» (${quiz.totalQuestions} أسئلة · ${typeSummary})${shareUrl ? `\n${shareUrl}` : ''}`;
 
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
@@ -537,7 +521,11 @@ export function QuizModule({
         // User canceled or share unsupported — fall through to copy
       }
     }
-    await copyText(shareText, 'full');
+    await copyText(shareUrl || shareText, 'link');
+    onNotify?.(
+      isEn ? 'Permanent quiz link copied.' : 'تم نسخ رابط الكويز الثابت.',
+      'positive'
+    );
   };
 
   const handleToggleShareFlag = async (quiz: QuizRecord) => {
@@ -922,12 +910,12 @@ export function QuizModule({
             </div>
           )}
 
-        {/* Direct Link */}
+        {/* Direct Permanent Link */}
         {!shareModalQuiz.isSharedPractice && (
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
               <Link2 className="w-3.5 h-3.5" />
-              <span>{isEn ? 'Quiz Link' : 'رابط الكويز'}</span>
+              <span>{isEn ? 'Direct Permanent Link (no code needed)' : 'الرابط الثابت المباشر (بدون كود)'}</span>
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -939,9 +927,13 @@ export function QuizModule({
               />
               <button
                 type="button"
-                onClick={() =>
-                  copyText(buildQuizShareUrl(shareModalQuiz.id), 'link')
-                }
+                onClick={() => {
+                  void copyText(buildQuizShareUrl(shareModalQuiz.id), 'link');
+                  onNotify?.(
+                    isEn ? 'Permanent quiz link copied.' : 'تم نسخ رابط الكويز الثابت.',
+                    'positive'
+                  );
+                }}
                 className="min-h-[42px] px-3.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
               >
                 {copiedKey === 'link' ? (
@@ -960,54 +952,13 @@ export function QuizModule({
                 </span>
               </button>
             </div>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {isEn
+                ? 'Anyone who opens this link goes straight to the quiz with no code required.'
+                : 'أي شخص يفتح هذا الرابط ينتقل مباشرة إلى الكويز وحلّه بدون أي كود.'}
+            </p>
           </div>
         )}
-
-        {/* Portable Share Code */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
-            <Copy className="w-3.5 h-3.5" />
-            <span>
-              {isEn
-                ? 'Portable Quiz Code (works on any device/account)'
-                : 'كود الكويز (يعمل على أي جهاز أو حساب)'}
-            </span>
-          </label>
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              readOnly
-              dir="ltr"
-              value={encodeQuizShareCode(shareModalQuiz)}
-              className="flex-1 min-h-[42px] px-3 rounded-xl bg-zinc-50 dark:bg-[#171717] border border-zinc-200 dark:border-[#2a2a2a] text-xs font-mono-num text-zinc-700 dark:text-zinc-200"
-            />
-            <button
-              type="button"
-              onClick={() => copyText(encodeQuizShareCode(shareModalQuiz), 'code')}
-              className="min-h-[42px] px-3.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-            >
-              {copiedKey === 'code' ? (
-                <Check className="w-4 h-4" />
-              ) : (
-                <Copy className="w-4 h-4" />
-              )}
-              <span>
-                {copiedKey === 'code'
-                  ? isEn
-                    ? 'Copied'
-                    : 'تم النسخ'
-                  : isEn
-                  ? 'Copy'
-                  : 'نسخ'}
-              </span>
-            </button>
-          </div>
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            {isEn
-              ? 'Anyone can paste this code in Quizzes → "Have a Quiz Code?" to solve it immediately.'
-              : 'يمكن لأي شخص لصق هذا الكود في قسم الكويزات ← «لديك كود كويز؟» وحلّه فوراً.'}
-          </p>
-        </div>
 
         <button
           type="button"
@@ -1016,13 +967,13 @@ export function QuizModule({
         >
           <Share2 className="w-4 h-4" />
           <span>
-            {copiedKey === 'full'
+            {copiedKey === 'link'
               ? isEn
-                ? 'Share message copied!'
-                : 'تم نسخ رسالة المشاركة!'
+                ? 'Link copied!'
+                : 'تم نسخ الرابط!'
               : isEn
-              ? 'Share via Apps / Copy All'
-              : 'مشاركة عبر التطبيقات / نسخ الكل'}
+              ? 'Share Link via Apps'
+              : 'مشاركة الرابط عبر التطبيقات'}
           </span>
         </button>
       </div>
@@ -1305,14 +1256,13 @@ export function QuizModule({
             >
               {isEn ? 'Back to Quizzes' : 'العودة إلى الكويزات'}
             </button>
-            <button
-              type="button"
-              onClick={() => setShareModalQuiz(quiz)}
-              className="min-h-[44px] px-4 rounded-xl border border-zinc-300 dark:border-[#2c2c2c] text-xs font-bold text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Share2 className="w-4 h-4" />
-              <span>{isEn ? 'Share' : 'مشاركة'}</span>
-            </button>
+            <ShareLinkButton
+              url={buildQuizShareUrl(quiz.id)}
+              isEn={isEn}
+              label={isEn ? 'Copy Link' : 'نسخ الرابط'}
+              className="min-h-[44px] px-4"
+              onCopied={onNotify}
+            />
             <button
               type="button"
               onClick={() => cloneQuizToBuilder(quiz)}
@@ -1532,8 +1482,8 @@ export function QuizModule({
                 <Download className="w-4 h-4 text-emerald-500" />
                 <span>
                   {isEn
-                    ? 'Have a shared quiz code or link?'
-                    : 'لديك كود أو رابط كويز مشارَك؟'}
+                    ? 'Have a shared quiz link?'
+                    : 'لديك رابط كويز مشارَك؟'}
                 </span>
               </div>
               <button
@@ -1549,8 +1499,8 @@ export function QuizModule({
                     ? 'Hide'
                     : 'إخفاء'
                   : isEn
-                  ? 'Open Code'
-                  : 'فتح كود'}
+                  ? 'Open Link'
+                  : 'فتح رابط'}
               </button>
             </div>
 
@@ -1566,7 +1516,7 @@ export function QuizModule({
                       setImportError(null);
                     }}
                     placeholder={
-                      isEn ? 'Paste UWQ:... code or quiz link' : 'الصق كود UWQ:... أو رابط الكويز'
+                      isEn ? 'Paste quiz link (?quiz=...)' : 'الصق رابط الكويز الثابت'
                     }
                     className="flex-1 min-h-[42px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2c2c2c] text-xs font-mono-num text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
                   />
@@ -1647,14 +1597,25 @@ export function QuizModule({
                   <span className="font-mono-num text-sm font-bold text-emerald-600 dark:text-emerald-400">
                     +{formatU(quiz.reward)} U
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setShareModalQuiz(quiz)}
-                    className="min-h-[44px] px-3 rounded-xl border border-zinc-300 dark:border-[#2c2c2c] text-zinc-700 dark:text-zinc-200 hover:border-zinc-950 dark:hover:border-white cursor-pointer"
-                    aria-label={isEn ? 'Share quiz' : 'مشاركة الكويز'}
-                  >
-                    <Share2 className="w-4 h-4" />
-                  </button>
+                  {(quiz.shareEnabled ?? quiz.toUid === 'all') ? (
+                    <ShareLinkButton
+                      url={buildQuizShareUrl(quiz.id)}
+                      isEn={isEn}
+                      iconOnly
+                      className="min-h-[44px] min-w-[44px]"
+                      label={isEn ? 'Copy quiz link' : 'نسخ رابط الكويز'}
+                      onCopied={onNotify}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShareModalQuiz(quiz)}
+                      className="min-h-[44px] px-3 rounded-xl border border-zinc-300 dark:border-[#2c2c2c] text-zinc-700 dark:text-zinc-200 hover:border-zinc-950 dark:hover:border-white cursor-pointer"
+                      aria-label={isEn ? 'Share quiz' : 'مشاركة الكويز'}
+                    >
+                      <Share2 className="w-4 h-4" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => startQuiz(quiz)}
@@ -2283,14 +2244,36 @@ export function QuizModule({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShareModalQuiz(quiz)}
-                        className="min-h-[36px] px-3 rounded-lg border border-zinc-300 dark:border-[#2c2c2c] text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:border-emerald-500 inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Share2 className="w-3.5 h-3.5" />
-                        <span>{isEn ? 'Share' : 'مشاركة'}</span>
-                      </button>
+                      {(quiz.shareEnabled ?? quiz.toUid === 'all') ? (
+                        <ShareLinkButton
+                          url={buildQuizShareUrl(quiz.id)}
+                          isEn={isEn}
+                          compact
+                          label={isEn ? 'Copy Link' : 'نسخ الرابط'}
+                          onCopied={onNotify}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setShareModalQuiz(quiz)}
+                          className="min-h-[36px] px-3 rounded-lg border border-zinc-300 dark:border-[#2c2c2c] text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:border-emerald-500 inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Share Link' : 'مشاركة الرابط'}</span>
+                        </button>
+                      )}
+                      {onToggleShareQuiz &&
+                        (quiz.fromUid === currentMemberUid || isAdmin || canBroadcast) && (
+                          <button
+                            type="button"
+                            onClick={() => setShareModalQuiz(quiz)}
+                            className="min-h-[36px] min-w-[36px] rounded-lg border border-zinc-300 dark:border-[#2c2c2c] text-zinc-600 dark:text-zinc-300 hover:border-emerald-500 inline-flex items-center justify-center cursor-pointer"
+                            title={isEn ? 'Link sharing settings' : 'إعدادات رابط المشاركة'}
+                            aria-label={isEn ? 'Link sharing settings' : 'إعدادات رابط المشاركة'}
+                          >
+                            <Link2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
 
                       {canDelete &&
                         (confirmDeleteId === quiz.id ? (
@@ -2368,14 +2351,14 @@ export function QuizModule({
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShareModalQuiz(quiz)}
-                      className="min-h-[34px] px-2.5 rounded-lg border border-zinc-300 dark:border-[#2c2c2c] text-zinc-700 dark:text-zinc-200 hover:border-emerald-500 cursor-pointer"
-                      aria-label={isEn ? 'Share quiz' : 'مشاركة الكويز'}
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                    </button>
+                    <ShareLinkButton
+                      url={buildQuizShareUrl(quiz.id)}
+                      isEn={isEn}
+                      iconOnly
+                      compact
+                      label={isEn ? 'Copy quiz link' : 'نسخ رابط الكويز'}
+                      onCopied={onNotify}
+                    />
                     <div className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-mono-num text-xs font-bold">
                       <CheckCircle2 className="w-4 h-4" />
                       <span>

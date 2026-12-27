@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppWindow,
   ArrowLeftRight,
   Check,
   Code2,
@@ -15,6 +16,7 @@ import {
   Lock,
   Maximize2,
   Minimize2,
+  Monitor,
   Play,
   Plus,
   RotateCcw,
@@ -39,7 +41,11 @@ import {
   DevGameOrderRecord,
   DevGameRecord,
   DevGameSecret,
+  DevItemType,
+  DevReleaseFormat,
 } from '../types';
+import { buildShareAppUrl } from '../shareLinks';
+import { ShareLinkButton } from './ShareLinkButton';
 import { UserAvatar } from './UserAvatar';
 
 const MAX_COVER_IMAGE_CHARS = 47500;
@@ -343,8 +349,44 @@ async function verifyAndInspectApkFile(file: File): Promise<{
   };
 }
 
+async function verifyAndInspectExeFile(file: File): Promise<{
+  fileName: string;
+  sizeBytes: number;
+  sha256?: string;
+}> {
+  if (!file.name.toLowerCase().endsWith('.exe')) {
+    throw new Error('invalid_ext');
+  }
+  if (file.size < 64 || file.size > 2097152000) {
+    throw new Error('invalid_size');
+  }
+  // Check Windows PE/MZ magic header (0x4D 0x5A)
+  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  const isMzHeader = head[0] === 0x4d && head[1] === 0x5a;
+  if (!isMzHeader) {
+    throw new Error('invalid_exe_header');
+  }
+
+  let sha256: string | undefined;
+  if (
+    file.size <= MAX_APK_HASH_BYTES &&
+    typeof crypto !== 'undefined' &&
+    crypto.subtle
+  ) {
+    const buffer = await file.arrayBuffer();
+    sha256 = await computeSha256Hex(buffer);
+  }
+  return {
+    fileName: file.name.trim().slice(0, 120),
+    sizeBytes: file.size,
+    sha256,
+  };
+}
+
 export interface CreateDevGameInput {
   title: string;
+  itemType?: DevItemType;
+  releaseFormat?: DevReleaseFormat;
   language: DevGameLanguage;
   description: string;
   controlsNote?: string;
@@ -359,6 +401,11 @@ export interface CreateDevGameInput {
   apkVersion?: string;
   apkPackageName?: string;
   apkSha256?: string;
+  exeUrl?: string;
+  exeFileName?: string;
+  exeSizeBytes?: number;
+  exeVersion?: string;
+  exeSha256?: string;
   accessNote?: string;
 }
 
@@ -387,6 +434,13 @@ export interface DevGamesMarketplaceProps {
   } | null;
   onConsumeDraft?: () => void;
   onOpenCodeStudio?: () => void;
+  initialTypeFilter?: 'all' | DevItemType;
+  filterNonce?: number;
+  openCreateNonce?: number;
+  defaultItemType?: DevItemType;
+  focusGameId?: string | null;
+  focusNonce?: number;
+  onNotify?: (msg: string, tone?: 'positive' | 'negative' | 'neutral') => void;
 }
 
 type DevGameSubTab = 'browse' | 'library' | 'studio';
@@ -409,12 +463,22 @@ export function DevGamesMarketplace({
   draftToOpen,
   onConsumeDraft,
   onOpenCodeStudio,
+  initialTypeFilter,
+  filterNonce,
+  openCreateNonce,
+  defaultItemType,
+  focusGameId,
+  focusNonce,
+  onNotify,
 }: DevGamesMarketplaceProps) {
   const isEn = lang === 'en';
   const [subTab, setSubTab] = useState<DevGameSubTab>('browse');
   const [searchQuery, setSearchQuery] = useState('');
   const [langFilter, setLangFilter] = useState<DevGameLanguage | 'all'>('all');
-  const [apkOnlyFilter, setApkOnlyFilter] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<'all' | DevItemType>(
+    initialTypeFilter ?? 'all'
+  );
+  const [formatFilter, setFormatFilter] = useState<'all' | 'apk' | 'exe'>('all');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
   const [showPricingGuide, setShowPricingGuide] = useState(false);
 
@@ -442,8 +506,10 @@ export function DevGamesMarketplace({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Create form state
+  const [itemType, setItemType] = useState<DevItemType>('game');
+  const [releaseFormat, setReleaseFormat] = useState<DevReleaseFormat>('apk');
   const [title, setTitle] = useState('');
-  const [language, setLanguage] = useState<DevGameLanguage>('html_js');
+  const [language, setLanguage] = useState<DevGameLanguage>('other');
   const [description, setDescription] = useState('');
   const [controlsNote, setControlsNote] = useState('');
   const [priceInput, setPriceInput] = useState('15');
@@ -451,6 +517,7 @@ export function DevGamesMarketplace({
   const [coverBusy, setCoverBusy] = useState(false);
   const [demoUrl, setDemoUrl] = useState('');
   const [sourceCode, setSourceCode] = useState('');
+  const [showCodeSection, setShowCodeSection] = useState(false);
   const [showStudioPreview, setShowStudioPreview] = useState(false);
   const [studioPreviewKey, setStudioPreviewKey] = useState(0);
   const [downloadUrl, setDownloadUrl] = useState('');
@@ -462,18 +529,29 @@ export function DevGamesMarketplace({
   const [apkSha256, setApkSha256] = useState<string | undefined>(undefined);
   const [apkBusy, setApkBusy] = useState(false);
   const [apkError, setApkError] = useState<string | null>(null);
+  const [exeUrl, setExeUrl] = useState('');
+  const [exeFileName, setExeFileName] = useState('');
+  const [exeSizeBytes, setExeSizeBytes] = useState<number | undefined>(undefined);
+  const [exeVersion, setExeVersion] = useState('');
+  const [exeSha256, setExeSha256] = useState<string | undefined>(undefined);
+  const [exeBusy, setExeBusy] = useState(false);
+  const [exeError, setExeError] = useState<string | null>(null);
   const [accessNote, setAccessNote] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const codeFileInputRef = useRef<HTMLInputElement | null>(null);
   const apkFileInputRef = useRef<HTMLInputElement | null>(null);
+  const exeFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedLangMeta = getDevGameLanguageMeta(language);
 
   useEffect(() => {
     if (!draftToOpen) return;
     resetCreateForm();
+    setItemType('game');
+    setReleaseFormat('source');
+    setShowCodeSection(true);
     setTitle(draftToOpen.title.slice(0, 100));
     setLanguage(draftToOpen.language);
     const meta = getDevGameLanguageMeta(draftToOpen.language);
@@ -484,6 +562,24 @@ export function DevGamesMarketplace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftToOpen?.nonce]);
 
+  useEffect(() => {
+    if (initialTypeFilter !== undefined) {
+      setTypeFilter(initialTypeFilter);
+      setSubTab('browse');
+    }
+  }, [initialTypeFilter, filterNonce]);
+
+  useEffect(() => {
+    if (openCreateNonce && openCreateNonce > 0) {
+      if (defaultItemType) {
+        setItemType(defaultItemType);
+      } else if (initialTypeFilter && initialTypeFilter !== 'all') {
+        setItemType(initialTypeFilter);
+      }
+      setShowCreateModal(true);
+    }
+  }, [openCreateNonce, defaultItemType, initialTypeFilter]);
+
   const purchasedOrders = useMemo(
     () => orders.filter((o) => o.buyerUid === currentMemberUid),
     [orders, currentMemberUid]
@@ -492,6 +588,40 @@ export function DevGamesMarketplace({
     () => new Set(purchasedOrders.map((o) => o.gameId)),
     [purchasedOrders]
   );
+  const lastFocusNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!focusGameId || !focusNonce) return;
+    if (lastFocusNonceRef.current === focusNonce) return;
+    const match = games.find((g) => g.id === focusGameId);
+    if (!match) return;
+    lastFocusNonceRef.current = focusNonce;
+    if (match.sellerUid === currentMemberUid) {
+      setSubTab('studio');
+    } else if (purchasedGameIds.has(match.id)) {
+      setSubTab('library');
+      if (!unlockedSecrets[match.id]) {
+        setLoadingSecretId(match.id);
+        setSecretErrorId(null);
+        void onFetchSecret(match.id)
+          .then((sec) => {
+            if (sec) {
+              setUnlockedSecrets((prev) => ({ ...prev, [match.id]: sec }));
+            } else {
+              setSecretErrorId(match.id);
+            }
+          })
+          .catch(() => setSecretErrorId(match.id))
+          .finally(() => setLoadingSecretId(null));
+      }
+    } else {
+      setTypeFilter('all');
+      setSubTab('browse');
+      setBuyError(null);
+      setBuyingGame(match);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusGameId, focusNonce, games, purchasedGameIds, currentMemberUid]);
   const myGames = useMemo(
     () => games.filter((g) => g.sellerUid === currentMemberUid),
     [games, currentMemberUid]
@@ -525,10 +655,13 @@ export function DevGamesMarketplace({
         return false;
       }
       if (langFilter !== 'all' && g.language !== langFilter) return false;
-      if (apkOnlyFilter && !g.hasApk) return false;
+      if (typeFilter !== 'all' && (g.itemType ?? 'game') !== typeFilter) return false;
+      if (formatFilter === 'apk' && !g.hasApk) return false;
+      if (formatFilter === 'exe' && !g.hasExe) return false;
       if (q) {
         const meta = getDevGameLanguageMeta(g.language);
-        const hay = `${g.title} ${g.description} ${g.sellerName} ${g.sellerUsername} ${meta.ar} ${meta.en} ${g.apkPackageName ?? ''} ${g.apkFileName ?? ''}`.toLowerCase();
+        const typeLabel = g.itemType === 'app' ? 'app تطبيق' : 'game لعبة';
+        const hay = `${g.title} ${g.description} ${g.sellerName} ${g.sellerUsername} ${meta.ar} ${meta.en} ${typeLabel} ${g.apkPackageName ?? ''} ${g.apkFileName ?? ''} ${g.exeFileName ?? ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -544,7 +677,7 @@ export function DevGamesMarketplace({
       list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     }
     return list;
-  }, [games, searchQuery, langFilter, apkOnlyFilter, sortMode, currentMemberUid, isAdmin, canModerate]);
+  }, [games, searchQuery, langFilter, typeFilter, formatFilter, sortMode, currentMemberUid, isAdmin, canModerate]);
 
   const handleLanguageChange = (nextLang: DevGameLanguage) => {
     setLanguage(nextLang);
@@ -559,14 +692,17 @@ export function DevGamesMarketplace({
   };
 
   const resetCreateForm = () => {
+    setItemType('game');
+    setReleaseFormat('apk');
     setTitle('');
-    setLanguage('html_js');
+    setLanguage('other');
     setDescription('');
     setControlsNote('');
     setPriceInput('15');
     setCoverImage(undefined);
     setDemoUrl('');
     setSourceCode('');
+    setShowCodeSection(false);
     setShowStudioPreview(false);
     setDownloadUrl('');
     setApkUrl('');
@@ -576,6 +712,12 @@ export function DevGamesMarketplace({
     setApkPackageName('');
     setApkSha256(undefined);
     setApkError(null);
+    setExeUrl('');
+    setExeFileName('');
+    setExeSizeBytes(undefined);
+    setExeVersion('');
+    setExeSha256(undefined);
+    setExeError(null);
     setAccessNote('');
     setCreateError(null);
   };
@@ -620,6 +762,49 @@ export function DevGamesMarketplace({
       }
     } finally {
       setApkBusy(false);
+    }
+  };
+
+  const handlePickExeFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setExeBusy(true);
+    setExeError(null);
+    try {
+      const info = await verifyAndInspectExeFile(file);
+      setExeFileName(info.fileName);
+      setExeSizeBytes(info.sizeBytes);
+      setExeSha256(info.sha256);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'unknown';
+      if (code === 'invalid_ext') {
+        setExeError(
+          isEn
+            ? 'Please choose a file ending with .exe'
+            : 'يرجى اختيار ملف بامتداد .exe فقط.'
+        );
+      } else if (code === 'invalid_exe_header') {
+        setExeError(
+          isEn
+            ? 'This file does not look like a valid Windows .exe executable.'
+            : 'هذا الملف لا يبدو كملف تشغيل ويندوز (.exe) صالح.'
+        );
+      } else if (code === 'invalid_size') {
+        setExeError(
+          isEn
+            ? 'EXE size must be between 64 bytes and 2 GB.'
+            : 'حجم ملف EXE غير صالح (الحد الأقصى 2 جيجابايت).'
+        );
+      } else {
+        setExeError(
+          isEn
+            ? 'Could not inspect the selected EXE file.'
+            : 'تعذر فحص ملف EXE المحدد.'
+        );
+      }
+    } finally {
+      setExeBusy(false);
     }
   };
 
@@ -677,13 +862,19 @@ export function DevGamesMarketplace({
     const cleanDownload = downloadUrl.trim();
     const cleanApkUrl = apkUrl.trim();
     const cleanApkPkg = apkPackageName.trim();
+    const cleanExeUrl = exeUrl.trim();
     const cleanDemo = demoUrl.trim();
     const price = roundU(Number(priceInput));
+    const isApp = itemType === 'app';
 
     if (cleanTitle.length < 3 || cleanTitle.length > 100) {
       setCreateError(
-        isEn
-          ? 'Game title must be between 3 and 100 characters.'
+        isApp
+          ? isEn
+            ? 'App name must be between 3 and 100 characters.'
+            : 'اسم التطبيق يجب أن يكون بين 3 و 100 حرف.'
+          : isEn
+          ? 'Game name must be between 3 and 100 characters.'
           : 'اسم اللعبة يجب أن يكون بين 3 و 100 حرف.'
       );
       return;
@@ -692,7 +883,7 @@ export function DevGamesMarketplace({
       setCreateError(
         isEn
           ? 'Description must be between 10 and 1000 characters.'
-          : 'وصف اللعبة يجب أن يكون بين 10 و 1000 حرف.'
+          : 'الوصف يجب أن يكون بين 10 و 1000 حرف.'
       );
       return;
     }
@@ -700,7 +891,7 @@ export function DevGamesMarketplace({
       setCreateError(
         isEn
           ? `Price for ${selectedLangMeta.en} must be between 1 and ${selectedLangMeta.maxUollar} uollar.`
-          : `السعر للغة ${selectedLangMeta.ar} يجب أن يكون بين 1 و ${selectedLangMeta.maxUollar} uollar.`
+          : `السعر للمستوى ${selectedLangMeta.ar} يجب أن يكون بين 1 و ${selectedLangMeta.maxUollar} uollar.`
       );
       return;
     }
@@ -728,11 +919,27 @@ export function DevGamesMarketplace({
       );
       return;
     }
+    if (cleanExeUrl && !isValidSafeHttpsUrl(cleanExeUrl)) {
+      setCreateError(
+        isEn
+          ? 'Protected EXE download link must start with https://'
+          : 'رابط تحميل ملف EXE يجب أن يبدأ بـ https://'
+      );
+      return;
+    }
     if ((apkFileName || apkVersion.trim() || cleanApkPkg) && !cleanApkUrl) {
       setCreateError(
         isEn
           ? 'Add the protected https:// download link for your APK file so buyers can download it after purchase.'
           : 'أضف رابط التحميل المحمي (https://) الخاص بملف APK ليتمكن المشتري من تنزيله بعد الدفع.'
+      );
+      return;
+    }
+    if ((exeFileName || exeVersion.trim()) && !cleanExeUrl) {
+      setCreateError(
+        isEn
+          ? 'Add the protected https:// download link for your EXE file so buyers can download it after purchase.'
+          : 'أضف رابط التحميل المحمي (https://) الخاص بملف EXE ليتمكن المشتري من تنزيله بعد الدفع.'
       );
       return;
     }
@@ -744,11 +951,11 @@ export function DevGamesMarketplace({
       );
       return;
     }
-    if (!cleanCode && !cleanDownload && !cleanApkUrl) {
+    if (!cleanCode && !cleanDownload && !cleanApkUrl && !cleanExeUrl) {
       setCreateError(
         isEn
-          ? 'Provide inline source code, a protected download link, or an Android APK link.'
-          : 'يجب إدخال الكود المصدري أو رابط تحميل محمي أو رابط ملف APK للأندرويد.'
+          ? 'Provide an APK link, an EXE link, source code, or a protected download link.'
+          : 'يرجى إضافة رابط APK أو رابط EXE أو كود مصدري أو رابط تحميل محمي.'
       );
       return;
     }
@@ -769,10 +976,21 @@ export function DevGamesMarketplace({
       return;
     }
 
+    const effectiveFormat: DevReleaseFormat =
+      cleanApkUrl && cleanExeUrl
+        ? 'both'
+        : cleanApkUrl
+        ? 'apk'
+        : cleanExeUrl
+        ? 'exe'
+        : 'source';
+
     setCreateBusy(true);
     try {
       const err = await onCreateGame({
         title: cleanTitle,
+        itemType,
+        releaseFormat: effectiveFormat,
         language,
         description: cleanDesc,
         controlsNote: controlsNote.trim() || undefined,
@@ -787,6 +1005,11 @@ export function DevGamesMarketplace({
         apkVersion: cleanApkUrl ? apkVersion.trim() || undefined : undefined,
         apkPackageName: cleanApkUrl ? cleanApkPkg || undefined : undefined,
         apkSha256: cleanApkUrl ? apkSha256 : undefined,
+        exeUrl: cleanExeUrl || undefined,
+        exeFileName: cleanExeUrl ? exeFileName.trim() || undefined : undefined,
+        exeSizeBytes: cleanExeUrl ? exeSizeBytes : undefined,
+        exeVersion: cleanExeUrl ? exeVersion.trim() || undefined : undefined,
+        exeSha256: cleanExeUrl ? exeSha256 : undefined,
         accessNote: accessNote.trim() || undefined,
       });
       if (err) {
@@ -876,13 +1099,13 @@ export function DevGamesMarketplace({
           <div className="flex flex-wrap items-center gap-2">
             <Code2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <h2 className="text-lg sm:text-xl font-bold text-zinc-950 dark:text-white">
-              {isEn ? 'Developer Games Store' : 'سوق ألعاب المبرمجين'}
+              {isEn ? 'Apps & Games Store' : 'متجر التطبيقات والألعاب'}
             </h2>
           </div>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-2xl">
             {isEn
-              ? 'Code lightweight games, preview web builds live in a safe sandbox, and sell them in uollar with fair price caps tied to each programming language.'
-              : 'برمج ألعاباً خفيفة وجرّب ألعاب الويب مباشرة داخل بيئة معزولة، ثم بعها بعملة uollar بسقف سعر عادل محدد حسب لغة البرمجة.'}
+              ? 'Upload your Android (.apk) or Windows (.exe) app or game with name, icon, description, and price in uollar.'
+              : 'ارفع تطبيقك أو لعبتك بصيغة APK أو EXE مع الاسم والوصف وصورة البروفايل وسعر uollar.'}
           </p>
         </div>
 
@@ -912,8 +1135,8 @@ export function DevGamesMarketplace({
             }}
             className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>{isEn ? 'Code & Sell Game' : 'برمجة وبيع لعبة'}</span>
+            <Upload className="w-4 h-4 shrink-0" />
+            <span>{isEn ? 'Upload App / Game' : 'رفع تطبيق أو لعبة'}</span>
           </button>
         </div>
       </div>
@@ -1105,17 +1328,56 @@ export function DevGamesMarketplace({
             })}
             <button
               type="button"
-              onClick={() => setApkOnlyFilter((v) => !v)}
+              onClick={() => setTypeFilter(typeFilter === 'game' ? 'all' : 'game')}
               className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
-                apkOnlyFilter
+                typeFilter === 'game'
+                  ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                  : 'bg-white dark:bg-[#141414] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#262626] hover:border-zinc-400'
+              }`}
+            >
+              <Gamepad2 className="w-3 h-3 shrink-0" />
+              <span>{isEn ? 'Games' : 'ألعاب'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTypeFilter(typeFilter === 'app' ? 'all' : 'app')}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
+                typeFilter === 'app'
+                  ? 'bg-sky-600 text-white border-sky-600'
+                  : 'bg-white dark:bg-[#141414] text-sky-700 dark:text-sky-400 border-sky-500/35 hover:bg-sky-500/10'
+              }`}
+            >
+              <AppWindow className="w-3 h-3 shrink-0" />
+              <span>{isEn ? 'Apps' : 'تطبيقات'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFormatFilter(formatFilter === 'apk' ? 'all' : 'apk')}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
+                formatFilter === 'apk'
                   ? 'bg-emerald-600 text-white border-emerald-600'
                   : 'bg-white dark:bg-[#141414] text-emerald-700 dark:text-emerald-400 border-emerald-500/35 hover:bg-emerald-500/10'
               }`}
             >
               <Smartphone className="w-3 h-3 shrink-0" />
-              <span>{isEn ? 'Android APK' : 'ألعاب APK'}</span>
+              <span>APK</span>
               <span className="font-mono-num opacity-90">
                 · {games.filter((g) => g.hasApk && (g.active || g.sellerUid === currentMemberUid || isAdmin || canModerate)).length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFormatFilter(formatFilter === 'exe' ? 'all' : 'exe')}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
+                formatFilter === 'exe'
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'bg-white dark:bg-[#141414] text-indigo-700 dark:text-indigo-400 border-indigo-500/35 hover:bg-indigo-500/10'
+              }`}
+            >
+              <Monitor className="w-3 h-3 shrink-0" />
+              <span>EXE</span>
+              <span className="font-mono-num opacity-90">
+                · {games.filter((g) => g.hasExe && (g.active || g.sellerUid === currentMemberUid || isAdmin || canModerate)).length}
               </span>
             </button>
           </div>
@@ -1147,7 +1409,7 @@ export function DevGamesMarketplace({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4">
               {filteredGames.map((game) => {
                 const meta = getDevGameLanguageMeta(game.language);
                 const isMine = game.sellerUid === currentMemberUid;
@@ -1181,6 +1443,28 @@ export function DevGamesMarketplace({
                       )}
 
                       <div className="absolute top-2 start-2 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md border backdrop-blur-sm flex items-center gap-1 ${
+                            game.itemType === 'app'
+                              ? 'bg-sky-600/90 text-white border-sky-400/50'
+                              : 'bg-zinc-900/85 text-white border-white/15'
+                          }`}
+                        >
+                          {game.itemType === 'app' ? (
+                            <AppWindow className="w-2.5 h-2.5 shrink-0" />
+                          ) : (
+                            <Gamepad2 className="w-2.5 h-2.5 shrink-0" />
+                          )}
+                          <span>
+                            {game.itemType === 'app'
+                              ? isEn
+                                ? 'App'
+                                : 'تطبيق'
+                              : isEn
+                              ? 'Game'
+                              : 'لعبة'}
+                          </span>
+                        </span>
                         <span
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-md border backdrop-blur-sm ${meta.accentClass}`}
                         >
@@ -1224,6 +1508,16 @@ export function DevGamesMarketplace({
                               APK
                               {game.apkSizeBytes ? ` · ${formatApkSize(game.apkSizeBytes)}` : ''}
                               {game.apkVersion ? ` · v${game.apkVersion}` : ''}
+                            </span>
+                          </span>
+                        )}
+                        {game.hasExe && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-bold inline-flex items-center gap-1">
+                            <Monitor className="w-2.5 h-2.5 shrink-0" />
+                            <span>
+                              EXE
+                              {game.exeSizeBytes ? ` · ${formatApkSize(game.exeSizeBytes)}` : ''}
+                              {game.exeVersion ? ` · v${game.exeVersion}` : ''}
                             </span>
                           </span>
                         )}
@@ -1275,6 +1569,14 @@ export function DevGamesMarketplace({
 
                       {/* Actions */}
                       <div className="flex items-center gap-2 mt-auto pt-1">
+                        <ShareLinkButton
+                          url={buildShareAppUrl(game.id)}
+                          isEn={isEn}
+                          iconOnly
+                          compact
+                          label={isEn ? 'Share link' : 'مشاركة الرابط'}
+                          onCopied={onNotify}
+                        />
                         {isMine ? (
                           <>
                             <button
@@ -1540,6 +1842,21 @@ export function DevGamesMarketplace({
                             </a>
                           )}
 
+                          {secret.exeUrl && isValidSafeHttpsUrl(secret.exeUrl) && (
+                            <a
+                              href={secret.exeUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[36px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+                            >
+                              <Monitor className="w-3.5 h-3.5" />
+                              <span>
+                                {isEn ? 'Download Windows EXE' : 'تحميل ملف EXE للكمبيوتر'}
+                                {game?.exeSizeBytes ? ` (${formatApkSize(game.exeSizeBytes)})` : ''}
+                              </span>
+                            </a>
+                          )}
+
                           {secret.downloadUrl && isValidSafeHttpsUrl(secret.downloadUrl) && (
                             <a
                               href={secret.downloadUrl}
@@ -1596,6 +1913,50 @@ export function DevGamesMarketplace({
                               {isEn
                                 ? 'Safety tip: verify the SHA-256 hash and scan the APK before installing on your Android device.'
                                 : 'نصيحة أمان: تأكد من مطابقة بصمة SHA-256 وفحص ملف APK قبل تثبيته على هاتفك.'}
+                            </p>
+                          </div>
+                        )}
+
+                        {secret.exeUrl && (game?.exeFileName || game?.exeVersion || game?.exeSha256) && (
+                          <div className="rounded-xl bg-white/90 dark:bg-[#0e0e0e] border border-indigo-500/25 p-3 space-y-2 text-[11px]">
+                            <div className="flex flex-wrap items-center gap-2 font-bold text-zinc-900 dark:text-white">
+                              <ShieldCheck className="w-4 h-4 text-indigo-500 shrink-0" />
+                              <span>{isEn ? 'Windows EXE Details & Integrity' : 'تفاصيل ملف EXE وبصمة التحقق'}</span>
+                            </div>
+                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-zinc-600 dark:text-zinc-300">
+                              {game.exeFileName && (
+                                <span dir="ltr" className="font-mono">{game.exeFileName}</span>
+                              )}
+                              {game.exeVersion && (
+                                <span className="font-mono-num">v{game.exeVersion}</span>
+                              )}
+                              {game.exeSizeBytes && (
+                                <span className="font-mono-num">{formatApkSize(game.exeSizeBytes)}</span>
+                              )}
+                            </div>
+                            {game.exeSha256 && (
+                              <div className="flex items-center justify-between gap-2 rounded-lg bg-zinc-100 dark:bg-[#171717] px-2.5 py-1.5">
+                                <span dir="ltr" className="font-mono text-[10px] text-zinc-600 dark:text-zinc-300 truncate">
+                                  SHA-256: {game.exeSha256}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopy(`exesha-${order.id}`, game.exeSha256!)}
+                                  className="shrink-0 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+                                >
+                                  {copiedKey === `exesha-${order.id}` ? (
+                                    <Check className="w-3 h-3" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                  <span>{copiedKey === `exesha-${order.id}` ? (isEn ? 'Copied' : 'تم النسخ') : isEn ? 'Copy' : 'نسخ'}</span>
+                                </button>
+                              </div>
+                            )}
+                            <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                              {isEn
+                                ? 'Safety tip: verify the SHA-256 hash and scan the EXE with antivirus before running it on Windows.'
+                                : 'نصيحة أمان: تأكد من مطابقة بصمة SHA-256 وفحص ملف EXE بمضاد الفيروسات قبل تشغيله.'}
                             </p>
                           </div>
                         )}
@@ -1719,6 +2080,21 @@ export function DevGamesMarketplace({
                           >
                             {meta.shortLabel}
                           </span>
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                              game.itemType === 'app'
+                                ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                : 'bg-zinc-200 dark:bg-[#222] text-zinc-800 dark:text-zinc-200'
+                            }`}
+                          >
+                            {game.itemType === 'app'
+                              ? isEn
+                                ? 'App'
+                                : 'تطبيق'
+                              : isEn
+                              ? 'Game'
+                              : 'لعبة'}
+                          </span>
                           <p className="text-xs font-bold text-zinc-950 dark:text-white truncate">
                             {game.title}
                           </p>
@@ -1726,6 +2102,12 @@ export function DevGamesMarketplace({
                             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1">
                               <Smartphone className="w-2.5 h-2.5" />
                               <span>APK</span>
+                            </span>
+                          )}
+                          {game.hasExe && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 inline-flex items-center gap-1">
+                              <Monitor className="w-2.5 h-2.5" />
+                              <span>EXE</span>
                             </span>
                           )}
                           {!game.active && (
@@ -1844,15 +2226,19 @@ export function DevGamesMarketplace({
         </div>
       )}
 
-      {/* === CREATE / STUDIO MODAL === */}
+      {/* === UPLOAD APP OR GAME MODAL === */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
           <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#111111] shadow-2xl">
             <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-5 py-4 border-b border-zinc-200 dark:border-[#242424] bg-white/95 dark:bg-[#111111]/95 backdrop-blur-sm">
               <div className="flex items-center gap-2">
-                <Code2 className="w-5 h-5 text-emerald-500" />
+                {itemType === 'app' ? (
+                  <AppWindow className="w-5 h-5 text-sky-500" />
+                ) : (
+                  <Gamepad2 className="w-5 h-5 text-emerald-500" />
+                )}
                 <h3 className="text-sm sm:text-base font-bold text-zinc-950 dark:text-white">
-                  {isEn ? 'Code & Sell a Lightweight Game' : 'برمجة وبيع لعبة خفيفة'}
+                  {isEn ? 'Upload App or Game' : 'رفع تطبيق أو لعبة'}
                 </h3>
               </div>
               <button
@@ -1865,17 +2251,101 @@ export function DevGamesMarketplace({
               </button>
             </div>
 
-            <form onSubmit={(e) => void handleSubmitCreate(e)} className="p-5 space-y-4">
+            <form onSubmit={(e) => void handleSubmitCreate(e)} className="p-5 space-y-5">
               {createError && (
                 <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-700 dark:text-red-300">
                   {createError}
                 </div>
               )}
 
+              {/* 1. APK or EXE */}
+              <div className="space-y-2">
+                <span className="text-xs font-bold text-zinc-900 dark:text-white block">
+                  {isEn ? '1. File Format (APK or EXE) *' : '1. نوع الملف (APK أو EXE) *'}
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReleaseFormat('apk')}
+                    className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      releaseFormat === 'apk'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-zinc-50 dark:bg-[#171717] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#2a2a2a] hover:border-emerald-500/50'
+                    }`}
+                  >
+                    <Smartphone className="w-4 h-4 shrink-0" />
+                    <span>APK</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReleaseFormat('exe')}
+                    className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      releaseFormat === 'exe'
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-zinc-50 dark:bg-[#171717] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#2a2a2a] hover:border-indigo-500/50'
+                    }`}
+                  >
+                    <Monitor className="w-4 h-4 shrink-0" />
+                    <span>EXE</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReleaseFormat('both')}
+                    className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      releaseFormat === 'both'
+                        ? 'bg-zinc-950 text-white dark:bg-white dark:text-black border-zinc-950 dark:border-white'
+                        : 'bg-zinc-50 dark:bg-[#171717] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#2a2a2a] hover:border-zinc-400'
+                    }`}
+                  >
+                    <span>{isEn ? 'APK + EXE' : 'APK + EXE معاً'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 2. Game or App */}
+              <div className="space-y-2">
+                <span className="text-xs font-bold text-zinc-900 dark:text-white block">
+                  {isEn ? '2. Type (Game or App) *' : '2. التصنيف (لعبة أو تطبيق) *'}
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setItemType('game')}
+                    className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                      itemType === 'game'
+                        ? 'bg-zinc-950 text-white dark:bg-white dark:text-black border-zinc-950 dark:border-white'
+                        : 'bg-zinc-50 dark:bg-[#171717] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#2a2a2a] hover:border-zinc-400'
+                    }`}
+                  >
+                    <Gamepad2 className="w-4 h-4 shrink-0" />
+                    <span>{isEn ? 'Game' : 'لعبة (Game)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setItemType('app')}
+                    className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                      itemType === 'app'
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'bg-zinc-50 dark:bg-[#171717] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#2a2a2a] hover:border-sky-500/50'
+                    }`}
+                  >
+                    <AppWindow className="w-4 h-4 shrink-0" />
+                    <span>{isEn ? 'App' : 'تطبيق (App)'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 4. App or Game Name */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="space-y-1">
                   <span className="text-xs font-bold text-zinc-900 dark:text-white">
-                    {isEn ? 'Game Title *' : 'اسم اللعبة *'}
+                    {itemType === 'app'
+                      ? isEn
+                        ? '4. App Name *'
+                        : '4. اسم التطبيق *'
+                      : isEn
+                      ? '4. Game Name *'
+                      : '4. اسم اللعبة *'}
                   </span>
                   <input
                     type="text"
@@ -1883,46 +2353,23 @@ export function DevGamesMarketplace({
                     maxLength={100}
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder={isEn ? 'e.g. Neon Coin Catcher' : 'مثال: صائد العملات السريع'}
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-zinc-50 dark:bg-[#171717] text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                    placeholder={
+                      itemType === 'app'
+                        ? isEn
+                          ? 'e.g. Fast PDF Scanner'
+                          : 'مثال: ماسح المستندات السريع'
+                        : isEn
+                        ? 'e.g. Neon Coin Catcher'
+                        : 'مثال: صائد العملات السريع'
+                    }
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-zinc-50 dark:bg-[#171717] text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
                   />
                 </label>
 
+                {/* 6. Price in uollar */}
                 <label className="space-y-1">
                   <span className="text-xs font-bold text-zinc-900 dark:text-white">
-                    {isEn ? 'Programming Language *' : 'لغة البرمجة *'}
-                  </span>
-                  <select
-                    value={language}
-                    onChange={(e) => handleLanguageChange(e.target.value as DevGameLanguage)}
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-zinc-50 dark:bg-[#171717] text-xs font-semibold text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
-                  >
-                    {DEV_GAME_LANGUAGES.map((meta) => (
-                      <option key={meta.id} value={meta.id}>
-                        {isEn ? meta.en : meta.ar} — {isEn ? 'Max' : 'حد أقصى'} {meta.maxUollar} uollar
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              {/* Dynamic Language Price Cap Banner */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
-                <div className="space-y-1">
-                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                    {isEn
-                      ? `Price cap for ${selectedLangMeta.en}`
-                      : `السقف السعري للغة ${selectedLangMeta.ar}`}
-                  </span>
-                  <p className="text-[11px] text-zinc-600 dark:text-zinc-300 font-mono-num">
-                    {isEn ? 'Allowed:' : 'المسموح:'} 1–{selectedLangMeta.maxUollar} uollar ·{' '}
-                    {isEn ? 'Suggested:' : 'مقترح:'} {selectedLangMeta.suggestedMin}–
-                    {selectedLangMeta.suggestedMax} uollar
-                  </p>
-                </div>
-                <label className="space-y-1">
-                  <span className="text-[11px] font-bold text-zinc-900 dark:text-white">
-                    {isEn ? 'Price (uollar) *' : 'السعر (uollar) *'}
+                    {isEn ? '6. Price (uollar) *' : '6. السعر (uollar) *'}
                   </span>
                   <input
                     type="number"
@@ -1932,47 +2379,442 @@ export function DevGamesMarketplace({
                     required
                     value={priceInput}
                     onChange={(e) => setPriceInput(e.target.value)}
-                    className="w-full min-h-[38px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#141414] font-mono-num text-xs font-bold text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/5 font-mono-num text-sm font-bold text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
                   />
                 </label>
               </div>
 
+              {/* 3. Description */}
               <label className="block space-y-1">
                 <span className="text-xs font-bold text-zinc-900 dark:text-white">
-                  {isEn ? 'Description *' : 'وصف اللعبة *'}
+                  {itemType === 'app'
+                    ? isEn
+                      ? '3. App Description *'
+                      : '3. وصف التطبيق *'
+                    : isEn
+                    ? '3. Game Description *'
+                    : '3. وصف اللعبة *'}
                 </span>
                 <textarea
-                  rows={2}
+                  rows={3}
                   required
                   maxLength={1000}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder={
-                    isEn
+                    itemType === 'app'
+                      ? isEn
+                        ? 'Describe what your app does, key features, and requirements...'
+                        : 'اشرح وظيفة التطبيق ومميزاته ومتطلبات التشغيل...'
+                      : isEn
                       ? 'Explain the objective, features, and what the buyer gets...'
                       : 'اشرح فكرة اللعبة ومميزاتها وما يحصل عليه المشتري...'
                   }
-                  className="w-full px-3 py-2 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-zinc-50 dark:bg-[#171717] text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                  className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-zinc-50 dark:bg-[#171717] text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
                 />
               </label>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="space-y-1">
-                  <span className="text-xs font-bold text-zinc-900 dark:text-white">
-                    {isEn ? 'Controls (optional)' : 'طريقة التحكم (اختياري)'}
-                  </span>
+              {/* 5. Profile Image (Icon / Cover) */}
+              <div className="space-y-2 rounded-2xl border border-zinc-200 dark:border-[#262626] bg-zinc-50/70 dark:bg-[#151515] p-3.5">
+                <span className="text-xs font-bold text-zinc-900 dark:text-white block">
+                  {itemType === 'app'
+                    ? isEn
+                      ? '5. App Profile Image / Icon'
+                      : '5. صورة بروفايل التطبيق (الأيقونة / الغلاف)'
+                    : isEn
+                    ? '5. Game Profile Image / Cover'
+                    : '5. صورة بروفايل اللعبة (الأيقونة / الغلاف)'}
+                </span>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="w-16 h-16 rounded-2xl overflow-hidden border border-zinc-200 dark:border-[#2d2d2d] bg-zinc-900 flex items-center justify-center shrink-0">
+                    {coverImage ? (
+                      <img
+                        src={coverImage}
+                        alt="profile preview"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : itemType === 'app' ? (
+                      <AppWindow className="w-7 h-7 text-sky-400" />
+                    ) : (
+                      <Gamepad2 className="w-7 h-7 text-emerald-400" />
+                    )}
+                  </div>
                   <input
-                    type="text"
-                    maxLength={240}
-                    value={controlsNote}
-                    onChange={(e) => setControlsNote(e.target.value)}
-                    placeholder={
-                      isEn ? 'e.g. Arrows / Touch to move' : 'مثال: الأسهم أو اللمس للتحرك'
-                    }
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-zinc-50 dark:bg-[#171717] text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                    ref={coverInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handlePickCover(e)}
+                    className="hidden"
                   />
-                </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => coverInputRef.current?.click()}
+                      disabled={coverBusy}
+                      className="min-h-[40px] px-4 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                    >
+                      {coverBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ImagePlus className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {coverImage
+                          ? isEn
+                            ? 'Change Profile Image'
+                            : 'تغيير صورة البروفايل'
+                          : isEn
+                          ? 'Upload Profile Image'
+                          : 'رفع صورة البروفايل'}
+                      </span>
+                    </button>
+                    {coverImage && (
+                      <button
+                        type="button"
+                        onClick={() => setCoverImage(undefined)}
+                        className="text-xs font-bold text-red-500 hover:underline cursor-pointer"
+                      >
+                        {isEn ? 'Remove' : 'حذف'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
 
+              {/* Price Cap / Programming Stack */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3">
+                <div className="space-y-0.5">
+                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                    {isEn ? 'Max Price Tier (uollar)' : 'المستوى / اللغة (يحدد الحد الأقصى للسعر)'}
+                  </span>
+                  <p className="text-[11px] text-zinc-600 dark:text-zinc-300 font-mono-num">
+                    {isEn ? 'Allowed:' : 'المسموح:'} 1–{selectedLangMeta.maxUollar} uollar
+                  </p>
+                </div>
+                <select
+                  value={language}
+                  onChange={(e) => handleLanguageChange(e.target.value as DevGameLanguage)}
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#141414] text-xs font-semibold text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500 cursor-pointer"
+                >
+                  {DEV_GAME_LANGUAGES.map((meta) => (
+                    <option key={meta.id} value={meta.id}>
+                      {isEn ? meta.en : meta.ar} — {isEn ? 'Max' : 'حد أقصى'} {meta.maxUollar} uollar
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* APK Upload & Protected Link */}
+              {(releaseFormat === 'apk' || releaseFormat === 'both') && (
+                <div className="space-y-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span className="text-xs font-bold text-zinc-950 dark:text-white">
+                        {isEn ? 'Android APK File & Protected Link' : 'ملف APK للأندرويد والرابط المحمي'}
+                      </span>
+                    </div>
+                    <input
+                      ref={apkFileInputRef}
+                      type="file"
+                      accept=".apk,application/vnd.android.package-archive"
+                      onChange={(e) => void handlePickApkFile(e)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => apkFileInputRef.current?.click()}
+                      disabled={apkBusy}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    >
+                      {apkBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      <span>{isEn ? 'Select .APK File' : 'اختيار ملف .APK'}</span>
+                    </button>
+                  </div>
+
+                  {apkError && (
+                    <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-[11px] font-semibold text-red-700 dark:text-red-300">
+                      {apkError}
+                    </div>
+                  )}
+
+                  {apkFileName && (
+                    <div className="rounded-xl border border-emerald-500/30 bg-white dark:bg-[#121212] p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex items-center gap-1.5 font-bold text-emerald-700 dark:text-emerald-300">
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                          <span dir="ltr" className="truncate font-mono">{apkFileName}</span>
+                          {apkSizeBytes && (
+                            <span className="font-mono-num shrink-0">({formatApkSize(apkSizeBytes)})</span>
+                          )}
+                        </div>
+                        {apkSha256 && (
+                          <p dir="ltr" className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 truncate max-w-md">
+                            SHA-256: {apkSha256}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setApkFileName('');
+                          setApkSizeBytes(undefined);
+                          setApkSha256(undefined);
+                        }}
+                        className="text-[11px] font-bold text-red-500 hover:underline cursor-pointer shrink-0"
+                      >
+                        {isEn ? 'Remove' : 'إزالة'}
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="space-y-1 sm:col-span-2">
+                      <span className="text-[11px] font-bold text-zinc-900 dark:text-white">
+                        {isEn
+                          ? 'Protected APK Download URL (https://) *'
+                          : 'رابط تحميل APK المحمي (https://) *'}
+                      </span>
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={apkUrl}
+                        onChange={(e) => setApkUrl(e.target.value)}
+                        placeholder="https://github.com/.../app.apk  |  https://drive.google.com/..."
+                        className="w-full min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#141414] text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[11px] font-bold text-zinc-900 dark:text-white">
+                        {isEn ? 'Version (optional)' : 'رقم الإصدار (اختياري)'}
+                      </span>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        maxLength={32}
+                        value={apkVersion}
+                        onChange={(e) => setApkVersion(e.target.value)}
+                        placeholder="1.0.0"
+                        className="w-full min-h-[38px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#141414] font-mono-num text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[11px] font-bold text-zinc-900 dark:text-white">
+                        {isEn ? 'Package ID (optional)' : 'معرّف الحزمة Package ID (اختياري)'}
+                      </span>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        maxLength={120}
+                        value={apkPackageName}
+                        onChange={(e) => setApkPackageName(e.target.value)}
+                        placeholder="com.myname.myapp"
+                        className="w-full min-h-[38px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#141414] font-mono text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {/* EXE Upload & Protected Link */}
+              {(releaseFormat === 'exe' || releaseFormat === 'both') && (
+                <div className="space-y-3 rounded-2xl border border-indigo-500/30 bg-indigo-500/5 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Monitor className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <span className="text-xs font-bold text-zinc-950 dark:text-white">
+                        {isEn ? 'Windows EXE File & Protected Link' : 'ملف EXE للكمبيوتر (ويندوز) والرابط المحمي'}
+                      </span>
+                    </div>
+                    <input
+                      ref={exeFileInputRef}
+                      type="file"
+                      accept=".exe,application/octet-stream,application/x-msdownload"
+                      onChange={(e) => void handlePickExeFile(e)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => exeFileInputRef.current?.click()}
+                      disabled={exeBusy}
+                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    >
+                      {exeBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      <span>{isEn ? 'Select .EXE File' : 'اختيار ملف .EXE'}</span>
+                    </button>
+                  </div>
+
+                  {exeError && (
+                    <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-[11px] font-semibold text-red-700 dark:text-red-300">
+                      {exeError}
+                    </div>
+                  )}
+
+                  {exeFileName && (
+                    <div className="rounded-xl border border-indigo-500/30 bg-white dark:bg-[#121212] p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex items-center gap-1.5 font-bold text-indigo-700 dark:text-indigo-300">
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                          <span dir="ltr" className="truncate font-mono">{exeFileName}</span>
+                          {exeSizeBytes && (
+                            <span className="font-mono-num shrink-0">({formatApkSize(exeSizeBytes)})</span>
+                          )}
+                        </div>
+                        {exeSha256 && (
+                          <p dir="ltr" className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 truncate max-w-md">
+                            SHA-256: {exeSha256}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExeFileName('');
+                          setExeSizeBytes(undefined);
+                          setExeSha256(undefined);
+                        }}
+                        className="text-[11px] font-bold text-red-500 hover:underline cursor-pointer shrink-0"
+                      >
+                        {isEn ? 'Remove' : 'إزالة'}
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="space-y-1 sm:col-span-2">
+                      <span className="text-[11px] font-bold text-zinc-900 dark:text-white">
+                        {isEn
+                          ? 'Protected EXE Download URL (https://) *'
+                          : 'رابط تحميل EXE المحمي (https://) *'}
+                      </span>
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={exeUrl}
+                        onChange={(e) => setExeUrl(e.target.value)}
+                        placeholder="https://github.com/.../setup.exe  |  https://drive.google.com/..."
+                        className="w-full min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#141414] text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[11px] font-bold text-zinc-900 dark:text-white">
+                        {isEn ? 'Version (optional)' : 'رقم الإصدار (اختياري)'}
+                      </span>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        maxLength={32}
+                        value={exeVersion}
+                        onChange={(e) => setExeVersion(e.target.value)}
+                        placeholder="1.0.0"
+                        className="w-full min-h-[38px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#141414] font-mono-num text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {/* Optional Source Code Toggle */}
+              <div className="rounded-2xl border border-zinc-200 dark:border-[#262626] bg-zinc-50 dark:bg-[#0d0d0d] p-3.5 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCodeSection((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 text-xs font-bold text-zinc-900 dark:text-white cursor-pointer"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>
+                      {isEn
+                        ? 'Optional: Attach Protected Source Code'
+                        : 'اختياري: إرفاق كود مصدري محمي'}
+                    </span>
+                  </span>
+                  <span className="text-[11px] text-zinc-500">
+                    {showCodeSection ? (isEn ? 'Hide' : 'إخفاء') : isEn ? 'Add' : 'إضافة'}
+                  </span>
+                </button>
+
+                {showCodeSection && (
+                  <div className="space-y-2 pt-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        ref={codeFileInputRef}
+                        type="file"
+                        accept=".html,.htm,.js,.ts,.py,.lua,.gd,.cs,.cpp,.c,.txt"
+                        onChange={(e) => void handlePickCodeFile(e)}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => codeFileInputRef.current?.click()}
+                        className="px-2.5 py-1.5 rounded-lg border border-zinc-300 dark:border-[#303030] bg-white dark:bg-[#171717] text-[11px] font-bold text-zinc-800 dark:text-zinc-200 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Upload className="w-3 h-3" />
+                        <span>{isEn ? 'Load File' : 'رفع ملف كود'}</span>
+                      </button>
+                      {selectedLangMeta.playableInBrowser && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowStudioPreview((v) => !v);
+                            setStudioPreviewKey((k) => k + 1);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                          <span>
+                            {showStudioPreview
+                              ? isEn
+                                ? 'Hide Preview'
+                                : 'إخفاء المعاينة'
+                              : isEn
+                              ? 'Live Preview'
+                              : 'معاينة حية'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
+                    <textarea
+                      dir="ltr"
+                      rows={6}
+                      maxLength={MAX_SOURCE_CODE_CHARS}
+                      value={sourceCode}
+                      onChange={(e) => setSourceCode(e.target.value)}
+                      placeholder={
+                        selectedLangMeta.playableInBrowser
+                          ? '<!DOCTYPE html>...'
+                          : isEn
+                          ? 'Paste source code here...'
+                          : 'الصق الكود المصدري هنا...'
+                      }
+                      className="w-full rounded-xl bg-zinc-950 text-zinc-100 border border-zinc-800 p-3 font-mono text-[11px] leading-relaxed focus:outline-none focus:border-emerald-500"
+                    />
+
+                    {showStudioPreview && sourceCode.trim() && (
+                      <iframe
+                        key={studioPreviewKey}
+                        title="Game Studio Sandbox Preview"
+                        sandbox="allow-scripts"
+                        referrerPolicy="no-referrer"
+                        srcDoc={wrapPlayableSrcDoc(sourceCode)}
+                        className="w-full h-64 rounded-xl border border-zinc-300 dark:border-[#303030] bg-black"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Optional Extras */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="space-y-1">
                   <span className="text-xs font-bold text-zinc-900 dark:text-white">
                     {isEn ? 'Public Demo URL (optional)' : 'رابط تجربة عام (اختياري)'}
@@ -1986,305 +2828,10 @@ export function DevGamesMarketplace({
                     className="w-full min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-zinc-50 dark:bg-[#171717] text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
                   />
                 </label>
-              </div>
-
-              {/* Cover Image */}
-              <div className="space-y-1.5">
-                <span className="text-xs font-bold text-zinc-900 dark:text-white">
-                  {isEn ? 'Cover Image (optional)' : 'صورة غلاف اللعبة (اختياري)'}
-                </span>
-                <div className="flex flex-wrap items-center gap-3">
-                  <input
-                    ref={coverInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => void handlePickCover(e)}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => coverInputRef.current?.click()}
-                    disabled={coverBusy}
-                    className="min-h-[38px] px-3.5 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-zinc-50 dark:bg-[#171717] text-xs font-bold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5 hover:bg-zinc-100 dark:hover:bg-[#222] cursor-pointer"
-                  >
-                    {coverBusy ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <ImagePlus className="w-3.5 h-3.5" />
-                    )}
-                    <span>{isEn ? 'Upload Cover' : 'رفع صورة غلاف'}</span>
-                  </button>
-                  {coverImage && (
-                    <div className="flex items-center gap-2">
-                      <img
-                        src={coverImage}
-                        alt="cover preview"
-                        className="w-20 h-12 rounded-lg object-cover border border-zinc-200 dark:border-[#2a2a2a]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setCoverImage(undefined)}
-                        className="text-xs text-red-500 hover:underline cursor-pointer"
-                      >
-                        {isEn ? 'Remove' : 'حذف'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Built-in Code Editor + Sandboxed Live Preview */}
-              <div className="space-y-2 rounded-2xl border border-zinc-200 dark:border-[#262626] bg-zinc-50 dark:bg-[#0d0d0d] p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5 text-emerald-500" />
-                    <span className="text-xs font-bold text-zinc-950 dark:text-white">
-                      {isEn
-                        ? 'Protected Source Code (locked until purchased)'
-                        : 'الكود المصدري المحمي (يظهر للمشتري فقط بعد الدفع)'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <input
-                      ref={codeFileInputRef}
-                      type="file"
-                      accept=".html,.htm,.js,.ts,.py,.lua,.gd,.cs,.cpp,.c,.txt"
-                      onChange={(e) => void handlePickCodeFile(e)}
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => codeFileInputRef.current?.click()}
-                      className="px-2.5 py-1.5 rounded-lg border border-zinc-300 dark:border-[#303030] bg-white dark:bg-[#171717] text-[11px] font-bold text-zinc-800 dark:text-zinc-200 flex items-center gap-1 cursor-pointer"
-                    >
-                      <Upload className="w-3 h-3" />
-                      <span>{isEn ? 'Load File' : 'رفع ملف كود'}</span>
-                    </button>
-                    {selectedLangMeta.playableInBrowser && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowStudioPreview((v) => !v);
-                          setStudioPreviewKey((k) => k + 1);
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                      >
-                        <Play className="w-3 h-3 fill-current" />
-                        <span>
-                          {showStudioPreview
-                            ? isEn
-                              ? 'Hide Preview'
-                              : 'إخفاء المعاينة'
-                            : isEn
-                            ? 'Live Preview'
-                            : 'معاينة حية'}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <textarea
-                  dir="ltr"
-                  rows={8}
-                  maxLength={MAX_SOURCE_CODE_CHARS}
-                  value={sourceCode}
-                  onChange={(e) => setSourceCode(e.target.value)}
-                  placeholder={
-                    selectedLangMeta.playableInBrowser
-                      ? '<!DOCTYPE html>...'
-                      : isEn
-                      ? 'Paste your game source code here (or leave empty and provide a protected download link below)...'
-                      : 'الصق كود لعبتك هنا (أو اتركه فارغاً وضع رابط تحميل محمي بالأسفل)...'
-                  }
-                  className="w-full rounded-xl bg-zinc-950 text-zinc-100 border border-zinc-800 p-3 font-mono text-[11px] leading-relaxed focus:outline-none focus:border-emerald-500"
-                />
-                <div className="flex items-center justify-between text-[10px] text-zinc-500 font-mono-num">
-                  <span>
-                    {sourceCode.length.toLocaleString()} / {MAX_SOURCE_CODE_CHARS.toLocaleString()}{' '}
-                    {isEn ? 'chars' : 'حرف'}
-                  </span>
-                  {selectedLangMeta.playableInBrowser && (
-                    <span>
-                      {isEn
-                        ? 'Runs in strict isolated sandbox (scripts only)'
-                        : 'تعمل داخل بيئة معزولة وآمنة'}
-                    </span>
-                  )}
-                </div>
-
-                {showStudioPreview && sourceCode.trim() && (
-                  <div className="space-y-2 pt-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                        {isEn ? 'Sandboxed Live Preview' : 'معاينة حية معزولة'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setStudioPreviewKey((k) => k + 1)}
-                        className="text-[11px] font-bold text-zinc-600 dark:text-zinc-300 hover:underline flex items-center gap-1 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        <span>{isEn ? 'Reload' : 'إعادة تشغيل'}</span>
-                      </button>
-                    </div>
-                    <iframe
-                      key={studioPreviewKey}
-                      title="Game Studio Sandbox Preview"
-                      sandbox="allow-scripts"
-                      referrerPolicy="no-referrer"
-                      srcDoc={wrapPlayableSrcDoc(sourceCode)}
-                      className="w-full h-72 rounded-xl border border-zinc-300 dark:border-[#303030] bg-black"
-                    />
-                  </div>
-                )}
-              </div>
-
-              {/* Android APK Package Verification + Protected Link */}
-              <div className="space-y-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span className="text-xs font-bold text-zinc-950 dark:text-white">
-                      {isEn ? 'Android APK Release (Optional)' : 'رفع وربط ملف APK للأندرويد (اختياري)'}
-                    </span>
-                  </div>
-                  <input
-                    ref={apkFileInputRef}
-                    type="file"
-                    accept=".apk,application/vnd.android.package-archive"
-                    onChange={(e) => void handlePickApkFile(e)}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => apkFileInputRef.current?.click()}
-                    disabled={apkBusy}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                  >
-                    {apkBusy ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Upload className="w-3.5 h-3.5" />
-                    )}
-                    <span>{isEn ? 'Select .APK to Verify' : 'اختيار ملف .APK للفحص'}</span>
-                  </button>
-                </div>
-
-                <p className="text-[11px] text-zinc-600 dark:text-zinc-300 leading-relaxed">
-                  {isEn
-                    ? 'Select your .apk file so the site verifies its archive signature, exact size, and SHA-256 fingerprint locally. Because binary APKs exceed the 1 MB database limit, upload the .apk to a secure HTTPS host (Google Drive, GitHub Releases, MediaFire, itch.io) and paste its link below—buyers only unlock it after purchase.'
-                    : 'اختر ملف .apk ليتم فحص صلاحيته وحجمه وحساب بصمة الأمان SHA-256 تلقائياً على جهازك. وبما أن ملفات APK أكبر من حد قاعدة البيانات، ارفع الملف على رابط مباشر آمن (مثل Google Drive أو GitHub Releases أو MediaFire) وضعه بالأسفل ليبقى مخفياً ومحمياً ولا يُفتح إلا بعد الشراء.'}
-                </p>
-
-                {apkError && (
-                  <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-[11px] font-semibold text-red-700 dark:text-red-300">
-                    {apkError}
-                  </div>
-                )}
-
-                {apkFileName && (
-                  <div className="rounded-xl border border-emerald-500/30 bg-white dark:bg-[#121212] p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="flex items-center gap-1.5 font-bold text-emerald-700 dark:text-emerald-300">
-                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                        <span dir="ltr" className="truncate font-mono">{apkFileName}</span>
-                        {apkSizeBytes && (
-                          <span className="font-mono-num shrink-0">({formatApkSize(apkSizeBytes)})</span>
-                        )}
-                      </div>
-                      {apkSha256 ? (
-                        <p dir="ltr" className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 truncate max-w-md">
-                          SHA-256: {apkSha256}
-                        </p>
-                      ) : (
-                        <p className="text-[10px] text-zinc-500">
-                          {isEn ? 'Large APK (>300 MB): size verified without local hashing.' : 'ملف كبير (>300MB): تم التحقق من الحجم والترويسة.'}
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setApkFileName('');
-                        setApkSizeBytes(undefined);
-                        setApkSha256(undefined);
-                      }}
-                      className="text-[11px] font-bold text-red-500 hover:underline cursor-pointer shrink-0"
-                    >
-                      {isEn ? 'Remove' : 'إزالة'}
-                    </button>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="space-y-1 sm:col-span-2">
-                    <span className="text-[11px] font-bold text-zinc-900 dark:text-white">
-                      {isEn
-                        ? 'Protected APK Download URL (https://)'
-                        : 'رابط تحميل APK المحمي (يبدأ بـ https://)'}
-                    </span>
-                    <input
-                      type="url"
-                      dir="ltr"
-                      value={apkUrl}
-                      onChange={(e) => setApkUrl(e.target.value)}
-                      placeholder="https://github.com/.../game.apk  |  https://drive.google.com/..."
-                      className="w-full min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#141414] text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[11px] font-bold text-zinc-900 dark:text-white">
-                      {isEn ? 'Version (optional)' : 'رقم الإصدار (اختياري)'}
-                    </span>
-                    <input
-                      type="text"
-                      dir="ltr"
-                      maxLength={32}
-                      value={apkVersion}
-                      onChange={(e) => setApkVersion(e.target.value)}
-                      placeholder="1.0.0"
-                      className="w-full min-h-[38px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#141414] font-mono-num text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[11px] font-bold text-zinc-900 dark:text-white">
-                      {isEn ? 'Package ID (optional)' : 'معرّف الحزمة Package ID (اختياري)'}
-                    </span>
-                    <input
-                      type="text"
-                      dir="ltr"
-                      maxLength={120}
-                      value={apkPackageName}
-                      onChange={(e) => setApkPackageName(e.target.value)}
-                      placeholder="com.myname.mygame"
-                      className="w-full min-h-[38px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#141414] font-mono text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              {/* Protected External Download Link + Access Note */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="space-y-1">
-                  <span className="text-xs font-bold text-zinc-900 dark:text-white">
-                    {isEn
-                      ? 'Other Protected Download Link (optional)'
-                      : 'رابط تحميل إضافي محمي (اختياري)'}
-                  </span>
-                  <input
-                    type="url"
-                    dir="ltr"
-                    value={downloadUrl}
-                    onChange={(e) => setDownloadUrl(e.target.value)}
-                    placeholder="https://drive.google.com/..."
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-zinc-50 dark:bg-[#171717] text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
-                  />
-                </label>
 
                 <label className="space-y-1">
                   <span className="text-xs font-bold text-zinc-900 dark:text-white">
-                    {isEn ? 'Setup Instructions (optional)' : 'تعليمات التشغيل للمشتري (اختياري)'}
+                    {isEn ? 'Setup Instructions (optional)' : 'تعليمات التثبيت للمشتري (اختياري)'}
                   </span>
                   <input
                     type="text"
@@ -2292,7 +2839,13 @@ export function DevGamesMarketplace({
                     value={accessNote}
                     onChange={(e) => setAccessNote(e.target.value)}
                     placeholder={
-                      isEn ? 'e.g. Android 8.0+ / Allow unknown apps' : 'مثال: Android 8.0+ أو شغّل الملف عبر Python'
+                      releaseFormat === 'exe'
+                        ? isEn
+                          ? 'e.g. Windows 10/11 64-bit'
+                          : 'مثال: Windows 10/11 64-bit'
+                        : isEn
+                        ? 'e.g. Android 8.0+ / Allow unknown apps'
+                        : 'مثال: Android 8.0+ / تفعيل التثبيت من مصادر غير معروفة'
                     }
                     className="w-full min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-zinc-50 dark:bg-[#171717] text-xs text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
                   />
@@ -2313,7 +2866,15 @@ export function DevGamesMarketplace({
                   className="min-h-[40px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                 >
                   {createBusy && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>{isEn ? 'Publish Game' : 'نشر اللعبة للبيع'}</span>
+                  <span>
+                    {itemType === 'app'
+                      ? isEn
+                        ? 'Publish App'
+                        : 'نشر التطبيق'
+                      : isEn
+                      ? 'Publish Game'
+                      : 'نشر اللعبة'}
+                  </span>
                 </button>
               </div>
             </form>
@@ -2388,23 +2949,31 @@ export function DevGamesMarketplace({
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setBuyingGame(null)}
-                className="min-h-[40px] px-4 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] text-xs font-bold text-zinc-700 dark:text-zinc-300 cursor-pointer"
-              >
-                {isEn ? 'Cancel' : 'إلغاء'}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmPurchase()}
-                disabled={buyBusy || (!isAdmin && uollarBalance < buyingGame.priceUollar)}
-                className="min-h-[40px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-              >
-                {buyBusy && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>{isEn ? 'Confirm & Unlock' : 'تأكيد الشراء وفتح اللعبة'}</span>
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <ShareLinkButton
+                url={buildShareAppUrl(buyingGame.id)}
+                isEn={isEn}
+                label={isEn ? 'Copy Link' : 'نسخ الرابط'}
+                onCopied={onNotify}
+              />
+              <div className="flex items-center gap-2 ms-auto">
+                <button
+                  type="button"
+                  onClick={() => setBuyingGame(null)}
+                  className="min-h-[40px] px-4 rounded-xl border border-zinc-200 dark:border-[#2a2a2a] text-xs font-bold text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                >
+                  {isEn ? 'Cancel' : 'إلغاء'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmPurchase()}
+                  disabled={buyBusy || (!isAdmin && uollarBalance < buyingGame.priceUollar)}
+                  className="min-h-[40px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                >
+                  {buyBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{isEn ? 'Confirm & Unlock' : 'تأكيد الشراء وفتح اللعبة'}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -12,6 +12,11 @@ import {
   getTodayDateKey,
   hashWalletPasscode,
 } from './storage';
+import {
+  ADMIN_ELGAMED_TITLE_ID,
+  ADMIN_ROYAL_AVATAR_PRESET,
+  VERIFIED_GOLD_BADGE_ID,
+} from './storeCatalog';
 
 export const ADMIN_USER_ID = 'admin-unknown';
 export const ADMIN_USERNAME = 'AdminUnknown';
@@ -565,6 +570,7 @@ export function buildInMemoryAdminAccount(
     username: ADMIN_USERNAME,
     password: '',
     isAdmin: true,
+    avatar: ADMIN_ROYAL_AVATAR_PRESET,
     balance: 999999999,
     uollarBalance: 0,
     tasbihTotal: 0,
@@ -579,7 +585,14 @@ export function buildInMemoryAdminAccount(
     },
     cosmetics: {
       ...DEFAULT_COSMETICS,
-      equippedBadges: ['badge_og', 'badge_early'],
+      ownedItems: [
+        VERIFIED_GOLD_BADGE_ID,
+        ADMIN_ELGAMED_TITLE_ID,
+        'badge_og',
+        'badge_early',
+      ],
+      equippedBadges: [VERIFIED_GOLD_BADGE_ID, 'badge_og', 'badge_early'],
+      equippedTitleId: ADMIN_ELGAMED_TITLE_ID,
     },
     transactions: [],
     createdAt: now,

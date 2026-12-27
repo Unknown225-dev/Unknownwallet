@@ -245,9 +245,19 @@ service cloud.firestore {
         && data.face is string
         && data.face.size() >= 1
         && data.face.size() <= 16
-        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 32000))
-        && (!('titleId' in data) || (data.titleId is string && data.titleId.size() <= 64))
-        && (!('badges' in data) || (data.badges is list && data.badges.size() <= 6 && (data.badges.size() == 0 || data.badges[0] is string)))
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 32000 && (data.avatar != 'preset:admin_royal' || isSiteOwner())))
+        && (!('titleId' in data) || (data.titleId is string && data.titleId.size() <= 64 && (data.titleId != 'title_elgamed' || isSiteOwner())))
+        && (!('badges' in data) || (
+          data.badges is list
+          && data.badges.size() <= 6
+          && (data.badges.size() <= 0 || (data.badges[0] is string && data.badges[0].size() <= 24))
+          && (data.badges.size() <= 1 || (data.badges[1] is string && data.badges[1].size() <= 24))
+          && (data.badges.size() <= 2 || (data.badges[2] is string && data.badges[2].size() <= 24))
+          && (data.badges.size() <= 3 || (data.badges[3] is string && data.badges[3].size() <= 24))
+          && (data.badges.size() <= 4 || (data.badges[4] is string && data.badges[4].size() <= 24))
+          && (data.badges.size() <= 5 || (data.badges[5] is string && data.badges[5].size() <= 24))
+          && (!('badge_verified_gold' in data.badges) || isSiteOwner())
+        ))
         && (!('frame' in data) || (data.frame is string && data.frame in ['none', 'dashed_white']))
         && (!('accent' in data) || (data.accent is string && data.accent in ['mono', 'crimson']))
         && (!('pixelNameEnabled' in data) || data.pixelNameEnabled is bool)
@@ -1355,7 +1365,7 @@ service cloud.firestore {
         && data.title.size() >= 1
         && data.title.size() <= 120
         && data.category is string
-        && data.category in ['science', 'programming', 'math', 'physics', 'history', 'religion', 'self_dev', 'other']
+        && data.category in ['satirical', 'science', 'news', 'opinion', 'literary', 'educational', 'programming', 'math', 'physics', 'history', 'culture', 'sports', 'economy', 'religion', 'self_dev', 'other']
         && data.content is string
         && data.content.size() >= 10
         && data.content.size() <= 20000
@@ -1768,7 +1778,7 @@ service cloud.firestore {
 
     // === DIGITAL PRODUCTS STOREFRONT ===
     function isValidDigitalProductCategory(cat) {
-      return cat is string && cat in ['ebook', 'template', 'course', 'software', 'media', 'resource', 'other'];
+      return cat is string && cat in ['ebook', 'booklet', 'template', 'course', 'software', 'media', 'resource', 'other'];
     }
 
     function isValidDigitalProduct(data, productId) {
@@ -1964,10 +1974,11 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'sellerUid', 'sellerName', 'sellerUsername', 'sellerAvatar',
-          'title', 'language', 'description', 'controlsNote', 'priceUollar',
+          'title', 'itemType', 'releaseFormat', 'language', 'description', 'controlsNote', 'priceUollar',
           'coverImage', 'demoUrl', 'hasInlineCode', 'hasDownloadLink',
           'hasApk', 'apkFileName', 'apkSizeBytes', 'apkVersion',
           'apkPackageName', 'apkSha256',
+          'hasExe', 'exeFileName', 'exeSizeBytes', 'exeVersion', 'exeSha256',
           'active', 'salesCount', 'createdAt', 'updatedAt'
         ])
         && data.id is string && isValidId(data.id) && data.id == gameId
@@ -1977,6 +1988,8 @@ service cloud.firestore {
         && data.sellerUsername.matches('^[a-zA-Z0-9_.\\-]+$')
         && (!('sellerAvatar' in data) || (data.sellerAvatar is string && data.sellerAvatar.size() <= 32000))
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 100
+        && (!('itemType' in data) || (data.itemType is string && data.itemType in ['game', 'app']))
+        && (!('releaseFormat' in data) || (data.releaseFormat is string && data.releaseFormat in ['apk', 'exe', 'both', 'source']))
         && isValidDevGameLanguage(data.language)
         && data.description is string && data.description.size() >= 10 && data.description.size() <= 1000
         && (!('controlsNote' in data) || (data.controlsNote is string && data.controlsNote.size() <= 500))
@@ -1991,7 +2004,12 @@ service cloud.firestore {
         && (!('apkVersion' in data) || (data.apkVersion is string && data.apkVersion.size() >= 1 && data.apkVersion.size() <= 32))
         && (!('apkPackageName' in data) || (data.apkPackageName is string && data.apkPackageName.size() >= 3 && data.apkPackageName.size() <= 120 && data.apkPackageName.matches('^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$')))
         && (!('apkSha256' in data) || (data.apkSha256 is string && data.apkSha256.size() == 64 && data.apkSha256.matches('^[a-fA-F0-9]{64}$')))
-        && (data.hasInlineCode == true || data.hasDownloadLink == true || (('hasApk' in data) && data.hasApk == true))
+        && (!('hasExe' in data) || data.hasExe is bool)
+        && (!('exeFileName' in data) || (data.exeFileName is string && data.exeFileName.size() >= 1 && data.exeFileName.size() <= 120))
+        && (!('exeSizeBytes' in data) || (data.exeSizeBytes is int && data.exeSizeBytes >= 1 && data.exeSizeBytes <= 2097152000))
+        && (!('exeVersion' in data) || (data.exeVersion is string && data.exeVersion.size() >= 1 && data.exeVersion.size() <= 32))
+        && (!('exeSha256' in data) || (data.exeSha256 is string && data.exeSha256.size() == 64 && data.exeSha256.matches('^[a-fA-F0-9]{64}$')))
+        && (data.hasInlineCode == true || data.hasDownloadLink == true || (('hasApk' in data) && data.hasApk == true) || (('hasExe' in data) && data.hasExe == true))
         && data.active is bool
         && data.salesCount is int && data.salesCount >= 0
         && data.createdAt is timestamp
@@ -2000,13 +2018,14 @@ service cloud.firestore {
 
     function isValidDevGameSecret(data, gameId) {
       return data.keys().hasAll(['gameId', 'sellerUid', 'updatedAt'])
-        && data.keys().hasOnly(['gameId', 'sellerUid', 'sourceCode', 'downloadUrl', 'apkUrl', 'accessNote', 'updatedAt'])
+        && data.keys().hasOnly(['gameId', 'sellerUid', 'sourceCode', 'downloadUrl', 'apkUrl', 'exeUrl', 'accessNote', 'updatedAt'])
         && data.gameId is string && isValidId(data.gameId) && data.gameId == gameId
         && data.sellerUid is string && isValidId(data.sellerUid)
         && (!('sourceCode' in data) || (data.sourceCode is string && data.sourceCode.size() >= 10 && data.sourceCode.size() <= 60000))
         && (!('downloadUrl' in data) || isValidSafeHttpsLink(data.downloadUrl))
         && (!('apkUrl' in data) || isValidSafeHttpsLink(data.apkUrl))
-        && (('sourceCode' in data) || ('downloadUrl' in data) || ('apkUrl' in data))
+        && (!('exeUrl' in data) || isValidSafeHttpsLink(data.exeUrl))
+        && (('sourceCode' in data) || ('downloadUrl' in data) || ('apkUrl' in data) || ('exeUrl' in data))
         && (!('accessNote' in data) || (data.accessNote is string && data.accessNote.size() <= 500))
         && data.updatedAt is timestamp;
     }
@@ -2067,10 +2086,11 @@ service cloud.firestore {
           ((existing().sellerUid == request.auth.uid || isSiteOwner())
             && incoming().salesCount == existing().salesCount
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'language', 'description', 'controlsNote', 'priceUollar',
+              'title', 'itemType', 'releaseFormat', 'language', 'description', 'controlsNote', 'priceUollar',
               'coverImage', 'demoUrl', 'hasInlineCode', 'hasDownloadLink',
               'hasApk', 'apkFileName', 'apkSizeBytes', 'apkVersion',
               'apkPackageName', 'apkSha256',
+              'hasExe', 'exeFileName', 'exeSizeBytes', 'exeVersion', 'exeSha256',
               'active', 'updatedAt'
             ]))
           || (incoming().salesCount == existing().salesCount + 1
@@ -2101,7 +2121,7 @@ service cloud.firestore {
           && incoming().sellerUid == existing().sellerUid
           && incoming().gameId == existing().gameId
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['sourceCode', 'downloadUrl', 'apkUrl', 'accessNote', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['sourceCode', 'downloadUrl', 'apkUrl', 'exeUrl', 'accessNote', 'updatedAt']);
         allow delete: if isValidId(gameId) && docId == 'source'
           && (isSiteOwner() || (isVerifiedUser() && existing().sellerUid == request.auth.uid));
       }

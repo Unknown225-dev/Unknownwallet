@@ -679,6 +679,7 @@ export function FriendsHub({
                         face={member.face}
                         name={member.name}
                         size="md"
+                        isAdmin={member.isAdmin}
                       />
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -705,7 +706,13 @@ export function FriendsHub({
                           @{member.username}
                         </p>
                         {titleText && (
-                          <p className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 truncate">
+                          <p
+                            className={`text-[11px] truncate ${
+                              member.titleId === 'title_elgamed'
+                                ? 'font-extrabold text-amber-600 dark:text-amber-400 tracking-wide'
+                                : 'font-semibold text-zinc-600 dark:text-zinc-300'
+                            }`}
+                          >
                             {titleText}
                           </p>
                         )}
@@ -775,6 +782,7 @@ export function FriendsHub({
                     face={selectedMember.face}
                     name={selectedMember.name}
                     size="lg"
+                    isAdmin={selectedMember.isAdmin}
                   />
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -800,7 +808,13 @@ export function FriendsHub({
                       @{selectedMember.username}
                     </p>
                     {selectedMember.titleId && (
-                      <p className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                      <p
+                        className={`text-xs ${
+                          selectedMember.titleId === 'title_elgamed'
+                            ? 'font-extrabold text-amber-600 dark:text-amber-400 tracking-wide'
+                            : 'font-bold text-zinc-700 dark:text-zinc-300'
+                        }`}
+                      >
                         {getTitleTextLocalized(
                           getStoreItemById(selectedMember.titleId),
                           lang

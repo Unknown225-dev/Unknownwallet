@@ -30,14 +30,59 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+    font-size: 16px;
     scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    overflow-x: clip;
+  }
+
+  html[data-font-size='small'] {
+    font-size: 14.5px;
+  }
+
+  html[data-font-size='normal'] {
+    font-size: 16px;
+  }
+
+  html[data-font-size='large'] {
+    font-size: 17.5px;
   }
 
   body {
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     min-height: 100vh;
-    overflow-x: hidden;
+    min-height: 100dvh;
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  img,
+  video,
+  canvas,
+  svg {
+    max-width: 100%;
+  }
+}
+
+@keyframes toastSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-toast-in {
+  animation: toastSlideIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-toast-in {
+    animation: none;
   }
 }
 

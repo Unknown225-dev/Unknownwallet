@@ -167,6 +167,7 @@ export interface PendingDirectTransfer {
 
 export type AppLanguage = 'ar' | 'en';
 export type AppTheme = 'dark' | 'light';
+export type AppFontSize = 'small' | 'normal' | 'large';
 
 export interface PomodoroSessionRecord {
   id: string;
@@ -178,10 +179,12 @@ export interface PomodoroSessionRecord {
 
 export interface UserPreferences {
   soundEnabled: boolean;
+  notificationsEnabled?: boolean;
   coinAutoSpin: boolean;
   showStatusBar: boolean;
   language: AppLanguage;
   theme: AppTheme;
+  fontSize?: AppFontSize;
   passcodeEnabled?: boolean;
   passcodeHash?: string;
   profileSetupCompleted?: boolean;
@@ -402,11 +405,19 @@ export interface QuizRecord {
 }
 
 export type ArticleCategory =
+  | 'satirical'
   | 'science'
+  | 'news'
+  | 'opinion'
+  | 'literary'
+  | 'educational'
   | 'programming'
   | 'math'
   | 'physics'
   | 'history'
+  | 'culture'
+  | 'sports'
+  | 'economy'
   | 'religion'
   | 'self_dev'
   | 'other';
@@ -601,6 +612,10 @@ export type DevGameLanguage =
   | 'scratch'
   | 'other';
 
+export type DevItemType = 'game' | 'app';
+
+export type DevReleaseFormat = 'apk' | 'exe' | 'both' | 'source';
+
 export interface DevGameRecord {
   id: string;
   sellerUid: string;
@@ -608,11 +623,13 @@ export interface DevGameRecord {
   sellerUsername: string;
   sellerAvatar?: string;
   title: string;
+  itemType?: DevItemType; // 'game' (default) or 'app'
+  releaseFormat?: DevReleaseFormat; // 'apk', 'exe', 'both', or 'source'
   language: DevGameLanguage;
   description: string;
   controlsNote?: string;
   priceUollar: number; // Bounded by programming language max
-  coverImage?: string; // Compressed JPEG data URL (<= 48000 chars)
+  coverImage?: string; // Compressed JPEG data URL (<= 48000 chars) — App/Game profile image
   demoUrl?: string; // Optional safe https:// live demo link
   hasInlineCode: boolean; // True when playable/viewable code is stored inside secret doc
   hasDownloadLink: boolean; // True when external download link is stored inside secret doc
@@ -622,6 +639,11 @@ export interface DevGameRecord {
   apkVersion?: string; // Optional version label (e.g. 1.0.0)
   apkPackageName?: string; // Optional Android package ID (e.g. com.dev.game)
   apkSha256?: string; // SHA-256 integrity hash (64 hex chars)
+  hasExe?: boolean; // True when a protected Windows EXE download link is attached
+  exeFileName?: string; // Verified .exe filename (<= 120 chars)
+  exeSizeBytes?: number; // File size in bytes
+  exeVersion?: string; // Optional version label (e.g. 1.0.0)
+  exeSha256?: string; // SHA-256 integrity hash (64 hex chars)
   active: boolean;
   salesCount: number;
   createdAt: string;
@@ -634,6 +656,7 @@ export interface DevGameSecret {
   sourceCode?: string; // Up to 60000 chars (protected until purchased)
   downloadUrl?: string; // Safe https:// download link (protected until purchased)
   apkUrl?: string; // Safe https:// Android APK download link (protected until purchased)
+  exeUrl?: string; // Safe https:// Windows EXE download link (protected until purchased)
   accessNote?: string; // Setup/run instructions (<= 500 chars)
   updatedAt: string;
 }
@@ -658,6 +681,7 @@ export interface DevGameOrderRecord {
 
 export type DigitalProductCategory =
   | 'ebook'
+  | 'booklet'
   | 'template'
   | 'course'
   | 'software'
@@ -777,6 +801,7 @@ export type ActiveTab =
   | 'finance'
   | 'friends'
   | 'groups'
+  | 'ustore'
   | 'store'
   | 'feedback'
   | 'settings';

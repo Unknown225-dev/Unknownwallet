@@ -21,6 +21,7 @@ import {
   getDocs,
   getFirestore,
   increment,
+  initializeFirestore,
   limit,
   onSnapshot,
   orderBy,
@@ -87,7 +88,18 @@ import {
 } from './types';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createFirestoreDb() {
+  try {
+    return initializeFirestore(
+      app,
+      { experimentalAutoDetectLongPolling: true },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+export const db = createFirestoreDb();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -145,11 +157,29 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
+  const probe = () => getDocFromServer(doc(db, 'test', 'connection'));
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await probe();
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      // Retry once after allowing auto-detected long polling transport to establish
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
+      try {
+        await probe();
+      } catch (retryError) {
+        if (
+          retryError instanceof Error &&
+          retryError.message.includes('the client is offline')
+        ) {
+          console.error('Please check your Firebase configuration.');
+        }
+      }
     }
   }
 }
@@ -848,18 +878,26 @@ export async function syncMemberProfileToFirestore(
 }
 
 function mapDocToMemberProfile(id: string, row: Record<string, unknown>): MemberProfile {
+  const badges = Array.isArray(row.badges) ? row.badges.map((b: unknown) => String(b)) : [];
+  const avatar = typeof row.avatar === 'string' && row.avatar ? String(row.avatar) : undefined;
+  const titleId = row.titleId ? String(row.titleId) : null;
+  const isVerifiedAdminProfile =
+    badges.includes('badge_verified_gold') ||
+    titleId === 'title_elgamed' ||
+    avatar === 'preset:admin_royal';
   return {
     uid: String(row.uid || id),
     name: String(row.name || 'Member'),
     username: String(row.username || 'member'),
     face: String(row.face || '·‿·'),
-    avatar: typeof row.avatar === 'string' && row.avatar ? String(row.avatar) : undefined,
-    titleId: row.titleId ? String(row.titleId) : null,
-    badges: Array.isArray(row.badges) ? row.badges.map((b: unknown) => String(b)) : [],
+    avatar,
+    titleId,
+    badges,
     frame: row.frame === 'dashed_white' ? 'dashed_white' : 'none',
     accent: row.accent === 'crimson' ? 'crimson' : 'mono',
     pixelNameEnabled: Boolean(row.pixelNameEnabled),
-    source: 'google',
+    isAdmin: isVerifiedAdminProfile,
+    source: isVerifiedAdminProfile ? 'admin' : 'google',
     updatedAt: tsToIso(row.updatedAt),
   };
 }
@@ -2091,11 +2129,19 @@ export async function fetchQuizByIdFirestore(quizId: string): Promise<QuizRecord
 }
 
 const VALID_ARTICLE_CATEGORIES: ArticleCategory[] = [
+  'satirical',
   'science',
+  'news',
+  'opinion',
+  'literary',
+  'educational',
   'programming',
   'math',
   'physics',
   'history',
+  'culture',
+  'sports',
+  'economy',
   'religion',
   'self_dev',
   'other',
@@ -2182,6 +2228,20 @@ function mapArticleDoc(id: string, row: Record<string, unknown>): ArticleRecord 
     createdAt: tsToIso(row.createdAt),
     updatedAt: tsToIso(row.updatedAt),
   };
+}
+
+export async function fetchArticleByIdFirestore(
+  articleId: string
+): Promise<ArticleRecord | null> {
+  const safeId = sanitizeSafeId(articleId);
+  try {
+    const snap = await getDoc(doc(db, 'articles', safeId));
+    if (!snap.exists()) return null;
+    return mapArticleDoc(snap.id, snap.data() as Record<string, unknown>);
+  } catch (error) {
+    console.warn('Fetch article by ID warning:', error);
+    return null;
+  }
 }
 
 export function subscribeArticlesForUser(
@@ -2993,6 +3053,7 @@ export async function updateFreelanceOrderFirestore(
 
 const VALID_DIGITAL_PRODUCT_CATEGORIES = new Set<DigitalProductCategory>([
   'ebook',
+  'booklet',
   'template',
   'course',
   'software',
@@ -3066,6 +3127,20 @@ function mapDigitalOrderDoc(
     createdAt: tsToIso(row.createdAt),
     updatedAt: tsToIso(row.updatedAt),
   };
+}
+
+export async function fetchDigitalProductByIdFirestore(
+  productId: string
+): Promise<DigitalProductRecord | null> {
+  const safeId = sanitizeSafeId(productId);
+  try {
+    const snap = await getDoc(doc(db, 'digital_products', safeId));
+    if (!snap.exists()) return null;
+    return mapDigitalProductDoc(snap.id, snap.data() as Record<string, unknown>);
+  } catch (error) {
+    console.warn('Fetch digital product by ID warning:', error);
+    return null;
+  }
 }
 
 export function subscribeDigitalProducts(
@@ -3343,9 +3418,19 @@ function sanitizeApkSha256(raw: unknown): string | undefined {
   return APK_SHA256_REGEX.test(clean) ? clean : undefined;
 }
 
+function sanitizeDevItemType(raw: unknown): 'game' | 'app' {
+  return raw === 'app' ? 'app' : 'game';
+}
+
+function sanitizeDevReleaseFormat(raw: unknown): 'apk' | 'exe' | 'both' | 'source' | undefined {
+  if (raw === 'apk' || raw === 'exe' || raw === 'both' || raw === 'source') return raw;
+  return undefined;
+}
+
 function mapDevGameDoc(id: string, row: Record<string, unknown>): DevGameRecord {
   const language = sanitizeDevGameLanguage(row.language);
   const apkSizeBytes = sanitizeApkSizeBytes(row.apkSizeBytes);
+  const exeSizeBytes = sanitizeApkSizeBytes(row.exeSizeBytes);
   return {
     id,
     sellerUid: typeof row.sellerUid === 'string' ? row.sellerUid : '',
@@ -3357,6 +3442,8 @@ function mapDevGameDoc(id: string, row: Record<string, unknown>): DevGameRecord 
         ? row.sellerAvatar
         : undefined,
     title: typeof row.title === 'string' ? row.title : '',
+    itemType: sanitizeDevItemType(row.itemType),
+    releaseFormat: sanitizeDevReleaseFormat(row.releaseFormat),
     language,
     description: typeof row.description === 'string' ? row.description : '',
     controlsNote:
@@ -3374,11 +3461,30 @@ function mapDevGameDoc(id: string, row: Record<string, unknown>): DevGameRecord 
     apkVersion: sanitizeApkVersion(row.apkVersion),
     apkPackageName: sanitizeApkPackageName(row.apkPackageName),
     apkSha256: sanitizeApkSha256(row.apkSha256),
+    hasExe: Boolean(row.hasExe),
+    exeFileName: sanitizeApkFileName(row.exeFileName),
+    exeSizeBytes,
+    exeVersion: sanitizeApkVersion(row.exeVersion),
+    exeSha256: sanitizeApkSha256(row.exeSha256),
     active: row.active !== false,
     salesCount: Math.max(0, Math.floor(Number(row.salesCount) || 0)),
     createdAt: tsToIso(row.createdAt),
     updatedAt: tsToIso(row.updatedAt),
   };
+}
+
+export async function fetchDevGameByIdFirestore(
+  gameId: string
+): Promise<DevGameRecord | null> {
+  const safeId = sanitizeSafeId(gameId);
+  try {
+    const snap = await getDoc(doc(db, 'dev_games', safeId));
+    if (!snap.exists()) return null;
+    return mapDevGameDoc(snap.id, snap.data() as Record<string, unknown>);
+  } catch (error) {
+    console.warn('Fetch dev game by ID warning:', error);
+    return null;
+  }
 }
 
 function mapDevGameOrderDoc(
@@ -3470,10 +3576,13 @@ export async function createDevGameFirestore(
       : undefined;
   const safeDownloadUrl = sanitizeHttpsUrl(secret.downloadUrl);
   const safeApkUrl = sanitizeHttpsUrl(secret.apkUrl);
-  if (!cleanSource && !safeDownloadUrl && !safeApkUrl) {
-    throw new Error('Provide source code, download URL, or Android APK URL.');
+  const safeExeUrl = sanitizeHttpsUrl(secret.exeUrl);
+  if (!cleanSource && !safeDownloadUrl && !safeApkUrl && !safeExeUrl) {
+    throw new Error('Provide source code, download URL, APK URL, or EXE URL.');
   }
 
+  const itemType = sanitizeDevItemType(game.itemType);
+  const releaseFormat = sanitizeDevReleaseFormat(game.releaseFormat);
   const path = `dev_games/${safeId}`;
   const gamePayload: Record<string, unknown> = {
     id: safeId,
@@ -3481,17 +3590,22 @@ export async function createDevGameFirestore(
     sellerName: game.sellerName.trim().slice(0, 100) || 'Dev',
     sellerUsername: sanitizeSafeUsername(game.sellerUsername),
     title: game.title.trim().slice(0, 100),
+    itemType,
     language,
     description: game.description.trim().slice(0, 1000),
     priceUollar: clampDevGamePrice(language, game.priceUollar),
     hasInlineCode: Boolean(cleanSource),
     hasDownloadLink: Boolean(safeDownloadUrl),
     hasApk: Boolean(safeApkUrl),
+    hasExe: Boolean(safeExeUrl),
     active: true,
     salesCount: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (releaseFormat) {
+    gamePayload.releaseFormat = releaseFormat;
+  }
   if (game.sellerAvatar && game.sellerAvatar.trim().length <= 32000) {
     gamePayload.sellerAvatar = game.sellerAvatar.trim();
   }
@@ -3514,6 +3628,16 @@ export async function createDevGameFirestore(
     const safeApkHash = sanitizeApkSha256(game.apkSha256);
     if (safeApkHash) gamePayload.apkSha256 = safeApkHash;
   }
+  if (safeExeUrl) {
+    const safeExeFile = sanitizeApkFileName(game.exeFileName);
+    if (safeExeFile) gamePayload.exeFileName = safeExeFile;
+    const safeExeSize = sanitizeApkSizeBytes(game.exeSizeBytes);
+    if (safeExeSize) gamePayload.exeSizeBytes = safeExeSize;
+    const safeExeVer = sanitizeApkVersion(game.exeVersion);
+    if (safeExeVer) gamePayload.exeVersion = safeExeVer;
+    const safeExeHash = sanitizeApkSha256(game.exeSha256);
+    if (safeExeHash) gamePayload.exeSha256 = safeExeHash;
+  }
 
   const secretPayload: Record<string, unknown> = {
     gameId: safeId,
@@ -3523,6 +3647,7 @@ export async function createDevGameFirestore(
   if (cleanSource) secretPayload.sourceCode = cleanSource;
   if (safeDownloadUrl) secretPayload.downloadUrl = safeDownloadUrl;
   if (safeApkUrl) secretPayload.apkUrl = safeApkUrl;
+  if (safeExeUrl) secretPayload.exeUrl = safeExeUrl;
   if (secret.accessNote && secret.accessNote.trim()) {
     secretPayload.accessNote = secret.accessNote.trim().slice(0, 500);
   }
@@ -3625,6 +3750,7 @@ export async function fetchDevGameSecretFirestore(
           : undefined,
       downloadUrl: sanitizeHttpsUrl(row.downloadUrl),
       apkUrl: sanitizeHttpsUrl(row.apkUrl),
+      exeUrl: sanitizeHttpsUrl(row.exeUrl),
       accessNote:
         typeof row.accessNote === 'string' && row.accessNote.trim()
           ? row.accessNote.trim().slice(0, 500)

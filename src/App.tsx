@@ -23,6 +23,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Store,
   Timer,
   UserPlus,
   Users,
@@ -106,6 +107,12 @@ import {
   getIncomingQuizParamFromUrl,
   gradeAllQuizQuestions,
 } from './quizUtils';
+import {
+  clearIncomingShareParam,
+  getIncomingShareParam,
+  readPendingShareParam,
+  savePendingShareParam,
+} from './shareLinks';
 import { ProfileBadgeList } from './components/ProfileBadges';
 import {
   ProfileSetupCompletionPayload,
@@ -119,7 +126,12 @@ import {
   DIGITAL_PRODUCT_MAX_UOLLAR,
   DIGITAL_PRODUCT_MIN_UOLLAR,
 } from './components/DigitalProductsPanel';
+import { UStoreHub } from './components/UStoreHub';
 import { TasbihModule } from './components/TasbihModule';
+import {
+  TaskPhotoVerifyModal,
+  TaskVerifyMethod,
+} from './components/TaskPhotoVerifyModal';
 import { TasksModule } from './components/TasksModule';
 import { TransferModal, TransferPayload } from './components/TransferModal';
 import { UserAvatar } from './components/UserAvatar';
@@ -152,7 +164,10 @@ import {
   deleteQuizFirestore,
   claimBroadcastQuizFirestore,
   extractAuthResultFromDeepLink,
+  fetchArticleByIdFirestore,
+  fetchDevGameByIdFirestore,
   fetchDevGameSecretFirestore,
+  fetchDigitalProductByIdFirestore,
   fetchDigitalProductSecretFirestore,
   fetchMemberProfilesFromFirestore,
   fetchQuizByIdFirestore,
@@ -211,9 +226,11 @@ import {
 import {
   buildCanonicalFriendshipId,
   buildNewUser,
+  clearLocalAppData,
   createEmptyPrayers,
   DEFAULT_COMMUNITY_STATE,
   DEFAULT_PREFERENCES,
+  DEFAULT_UI_PREFS,
   EFB_DONATION_REWARD,
   formatU,
   getGameRewardForBalance,
@@ -250,16 +267,20 @@ import {
 import { getStoreItemLocalized, getTitleTextLocalized } from './i18n';
 import { EGYPTIAN_PROVERBS_BOX_PRICE } from './egyptianProverbs';
 import {
+  ADMIN_ELGAMED_TITLE_ID,
+  ADMIN_ROYAL_AVATAR_PRESET,
   COLLECTIBLE_67_ID,
   getStoreItemById,
   MYSTERY_DROP_POOL_IDS,
   MYSTERY_DROP_PRICE,
   StoreCatalogItem,
+  VERIFIED_GOLD_BADGE_ID,
 } from './storeCatalog';
 import {
   ActiveTab,
   AdminChallenge,
   AdminSecurityConfig,
+  AppFontSize,
   AppLanguage,
   AppTheme,
   ArticleRecord,
@@ -387,6 +408,7 @@ export default function App() {
   );
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [pendingOath, setPendingOath] = useState<PendingOathAction | null>(null);
+  const [photoVerifyTask, setPhotoVerifyTask] = useState<TaskItem | null>(null);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
   const [isConvertOpen, setIsConvertOpen] = useState(false);
   const [unlockedWalletIds, setUnlockedWalletIds] = useState<Record<string, boolean>>(() =>
@@ -430,6 +452,17 @@ export default function App() {
     DevGameOrderRecord[]
   >([]);
   const [externalQuizToOpen, setExternalQuizToOpen] = useState<QuizRecord | null>(null);
+  const [externalArticleToOpen, setExternalArticleToOpen] = useState<ArticleRecord | null>(null);
+  const [externalArticleOpenNonce, setExternalArticleOpenNonce] = useState(0);
+  const [externalDigitalProduct, setExternalDigitalProduct] =
+    useState<DigitalProductRecord | null>(null);
+  const [externalDevGame, setExternalDevGame] = useState<DevGameRecord | null>(null);
+  const [externalUStoreFocus, setExternalUStoreFocus] = useState<{
+    kind: 'app' | 'product';
+    id: string;
+    nonce: number;
+  } | null>(null);
+  const handledShareKeyRef = useRef<string | null>(null);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
 
   const storeRef = useRef(store);
@@ -504,20 +537,44 @@ export default function App() {
     ...DEFAULT_PREFERENCES,
     language: uiPrefs.language,
     theme: uiPrefs.theme,
+    fontSize: uiPrefs.fontSize,
+    notificationsEnabled: uiPrefs.notificationsEnabled,
+    soundEnabled: uiPrefs.soundEnabled,
     ...activeUser?.preferences,
   };
 
   const currentLang: AppLanguage = userPrefs.language === 'en' ? 'en' : 'ar';
   const currentTheme: AppTheme = userPrefs.theme === 'light' ? 'light' : 'dark';
+  const currentFontSize: AppFontSize =
+    userPrefs.fontSize === 'small' || userPrefs.fontSize === 'large'
+      ? userPrefs.fontSize
+      : 'normal';
+  const currentNotificationsEnabled =
+    typeof userPrefs.notificationsEnabled === 'boolean'
+      ? userPrefs.notificationsEnabled
+      : true;
   const isEn = currentLang === 'en';
 
   useEffect(() => {
     const root = document.documentElement;
     root.lang = currentLang;
     root.dir = currentLang === 'en' ? 'ltr' : 'rtl';
+    root.dataset.fontSize = currentFontSize;
     root.classList.toggle('dark', currentTheme === 'dark');
-    saveUiPrefs({ language: currentLang, theme: currentTheme });
-  }, [currentLang, currentTheme]);
+    saveUiPrefs({
+      language: currentLang,
+      theme: currentTheme,
+      fontSize: currentFontSize,
+      notificationsEnabled: currentNotificationsEnabled,
+      soundEnabled: userPrefs.soundEnabled,
+    });
+  }, [
+    currentLang,
+    currentTheme,
+    currentFontSize,
+    currentNotificationsEnabled,
+    userPrefs.soundEnabled,
+  ]);
 
   useEffect(() => {
     if (activeUser?.preferences) {
@@ -525,18 +582,58 @@ export default function App() {
         activeUser.preferences.language === 'en' ? 'en' : 'ar';
       const nextTheme: AppTheme =
         activeUser.preferences.theme === 'light' ? 'light' : 'dark';
-      if (nextLang !== uiPrefs.language || nextTheme !== uiPrefs.theme) {
-        setUiPrefs({ language: nextLang, theme: nextTheme });
+      const nextFontSize: AppFontSize =
+        activeUser.preferences.fontSize === 'small' ||
+        activeUser.preferences.fontSize === 'large'
+          ? activeUser.preferences.fontSize
+          : 'normal';
+      const nextNotifications =
+        typeof activeUser.preferences.notificationsEnabled === 'boolean'
+          ? activeUser.preferences.notificationsEnabled
+          : true;
+      const nextSound =
+        typeof activeUser.preferences.soundEnabled === 'boolean'
+          ? activeUser.preferences.soundEnabled
+          : true;
+      if (
+        nextLang !== uiPrefs.language ||
+        nextTheme !== uiPrefs.theme ||
+        nextFontSize !== uiPrefs.fontSize ||
+        nextNotifications !== uiPrefs.notificationsEnabled ||
+        nextSound !== uiPrefs.soundEnabled
+      ) {
+        setUiPrefs({
+          language: nextLang,
+          theme: nextTheme,
+          fontSize: nextFontSize,
+          notificationsEnabled: nextNotifications,
+          soundEnabled: nextSound,
+        });
       }
     }
-  }, [activeUser?.id, activeUser?.preferences?.language, activeUser?.preferences?.theme]);
+  }, [
+    activeUser?.id,
+    activeUser?.preferences?.language,
+    activeUser?.preferences?.theme,
+    activeUser?.preferences?.fontSize,
+    activeUser?.preferences?.notificationsEnabled,
+    activeUser?.preferences?.soundEnabled,
+  ]);
 
-  const pushToast = (message: string, tone: ToastNotice['tone'] = 'neutral') => {
+  const pushToast = (
+    message: string,
+    tone: ToastNotice['tone'] = 'neutral',
+    options?: { force?: boolean }
+  ) => {
+    // When general notifications are turned off, keep only critical errors and explicit confirmations
+    if (!currentNotificationsEnabled && !options?.force && tone !== 'negative') {
+      return;
+    }
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3400);
+    }, 3200);
   };
 
   const syncGoogleUser = (account: UserAccount, newTxs: TransactionRecord[] = []) => {
@@ -587,8 +684,31 @@ export default function App() {
       })
     );
 
+    const isOwnerGoogle =
+      fbUser.emailVerified &&
+      fbUser.email?.trim().toLowerCase() === OFFICIAL_CONTACT_EMAIL.toLowerCase();
+    const loadedCosmetics = normalizeCosmetics(loadedAccount.cosmetics);
+    const ownerCosmetics: UserCosmetics = isOwnerGoogle
+      ? {
+          ...loadedCosmetics,
+          ownedItems: Array.from(
+            new Set([
+              ...loadedCosmetics.ownedItems,
+              VERIFIED_GOLD_BADGE_ID,
+              ADMIN_ELGAMED_TITLE_ID,
+            ])
+          ),
+          equippedBadges: loadedCosmetics.equippedBadges.includes(VERIFIED_GOLD_BADGE_ID)
+            ? loadedCosmetics.equippedBadges
+            : [VERIFIED_GOLD_BADGE_ID, ...loadedCosmetics.equippedBadges.slice(0, 2)],
+          equippedTitleId: loadedCosmetics.equippedTitleId || ADMIN_ELGAMED_TITLE_ID,
+        }
+      : loadedCosmetics;
+
     const hydratedUser: UserAccount = {
       ...loadedAccount,
+      avatar: isOwnerGoogle ? ADMIN_ROYAL_AVATAR_PRESET : loadedAccount.avatar,
+      cosmetics: ownerCosmetics,
       balance: roundU(loadedAccount.balance + bonusBalance),
       transactions: [...incomingTxs, ...loadedAccount.transactions],
     };
@@ -840,11 +960,15 @@ export default function App() {
     });
   }, [activeTab, activeUser?.id]);
 
-  // Auto-open shared quiz when user arrives with ?quiz=<id> link
+  // Auto-open shared quiz when user arrives with ?quiz=<id> link (no code required)
   useEffect(() => {
     if (!activeUser) return;
-    const incomingQuizId = getIncomingQuizParamFromUrl();
+    const incoming = readPendingShareParam();
+    const incomingQuizId =
+      incoming?.kind === 'quiz' ? incoming.id : getIncomingQuizParamFromUrl();
     if (!incomingQuizId) return;
+    const shareKey = `quiz:${incomingQuizId}`;
+    if (handledShareKeyRef.current === shareKey) return;
 
     const localMatch =
       (storeRef.current.quizzes ?? []).find((q) => q.id === incomingQuizId) ??
@@ -852,17 +976,22 @@ export default function App() {
       null;
 
     if (localMatch) {
+      handledShareKeyRef.current = shareKey;
       clearIncomingQuizParamFromUrl();
+      clearIncomingShareParam();
       setExternalQuizToOpen(localMatch);
       setActiveTab('quizzes');
       return;
     }
 
-    if (activeUser.authProvider === 'google' && auth.currentUser?.uid) {
+    if (activeUser.authProvider === 'google') {
+      if (!auth.currentUser?.uid) return;
       let cancelled = false;
+      handledShareKeyRef.current = shareKey;
       void fetchQuizByIdFirestore(incomingQuizId).then((fetched) => {
         if (cancelled) return;
         clearIncomingQuizParamFromUrl();
+        clearIncomingShareParam();
         if (fetched) {
           setExternalQuizToOpen(fetched);
           setActiveTab('quizzes');
@@ -871,7 +1000,8 @@ export default function App() {
             isEn
               ? 'Shared quiz not found or sharing is disabled.'
               : 'لم يُعثر على الكويز المشارَك أو أن مشاركته غير مفعّلة.',
-            'negative'
+            'negative',
+            { force: true }
           );
         }
       });
@@ -879,7 +1009,208 @@ export default function App() {
         cancelled = true;
       };
     }
+
+    handledShareKeyRef.current = shareKey;
+    clearIncomingQuizParamFromUrl();
+    clearIncomingShareParam();
+    pushToast(
+      isEn
+        ? 'Sign in with Google to open this shared quiz.'
+        : 'سجّل الدخول بحساب Google لفتح هذا الكويز المشارَك.',
+      'negative',
+      { force: true }
+    );
   }, [activeUser?.id, activeUser?.authProvider, remoteQuizzes.length]);
+
+  // Preserve incoming shareable link (?app= / ?product= / ?article= / ?quiz=) across sign-in flows
+  useEffect(() => {
+    const param = getIncomingShareParam();
+    if (param) {
+      savePendingShareParam(param);
+    }
+  }, []);
+
+  // Auto-open shared article or ustore item once user is signed in
+  useEffect(() => {
+    if (!activeUser) return;
+    const incoming = readPendingShareParam();
+    if (!incoming || incoming.kind === 'quiz') return;
+    const shareKey = `${incoming.kind}:${incoming.id}`;
+    if (handledShareKeyRef.current === shareKey) return;
+
+    const openArticle = (article: ArticleRecord) => {
+      handledShareKeyRef.current = shareKey;
+      clearIncomingShareParam();
+      setExternalArticleToOpen(article);
+      setExternalArticleOpenNonce((n) => n + 1);
+      setActiveTab('articles');
+    };
+
+    const openApp = (game: DevGameRecord) => {
+      handledShareKeyRef.current = shareKey;
+      clearIncomingShareParam();
+      setExternalDevGame(game);
+      setExternalUStoreFocus({ kind: 'app', id: game.id, nonce: Date.now() });
+      setActiveTab('ustore');
+    };
+
+    const openProduct = (product: DigitalProductRecord) => {
+      handledShareKeyRef.current = shareKey;
+      clearIncomingShareParam();
+      setExternalDigitalProduct(product);
+      setExternalUStoreFocus({ kind: 'product', id: product.id, nonce: Date.now() });
+      setActiveTab('ustore');
+    };
+
+    if (incoming.kind === 'article') {
+      const localMatch =
+        (storeRef.current.articles ?? []).find(
+          (a) =>
+            a.id === incoming.id &&
+            (a.visibility === 'public' ||
+              a.authorUid === currentMemberUid ||
+              isAdmin ||
+              isCurrentGoogleSiteOwner)
+        ) ??
+        remoteArticles.find((a) => a.id === incoming.id) ??
+        null;
+      if (localMatch) {
+        openArticle(localMatch);
+        return;
+      }
+      if (activeUser.authProvider === 'google') {
+        if (!auth.currentUser?.uid) return;
+        let cancelled = false;
+        handledShareKeyRef.current = shareKey;
+        void fetchArticleByIdFirestore(incoming.id).then((fetched) => {
+          if (cancelled) return;
+          clearIncomingShareParam();
+          if (fetched) {
+            setExternalArticleToOpen(fetched);
+            setExternalArticleOpenNonce((n) => n + 1);
+            setActiveTab('articles');
+          } else {
+            pushToast(
+              isEn
+                ? 'Shared article not found or is private.'
+                : 'لم يُعثر على المقال المشارَك أو أنه خاص.',
+              'negative',
+              { force: true }
+            );
+          }
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
+      handledShareKeyRef.current = shareKey;
+      clearIncomingShareParam();
+      pushToast(
+        isEn
+          ? 'Sign in with Google to open this shared article.'
+          : 'سجّل الدخول بحساب Google لعرض هذا المقال المشارَك.',
+        'negative',
+        { force: true }
+      );
+      return;
+    }
+
+    if (incoming.kind === 'app') {
+      const localMatch =
+        (storeRef.current.devGames ?? []).find((g) => g.id === incoming.id) ??
+        remoteDevGames.find((g) => g.id === incoming.id) ??
+        null;
+      if (localMatch) {
+        openApp(localMatch);
+        return;
+      }
+      if (activeUser.authProvider === 'google') {
+        if (!auth.currentUser?.uid) return;
+        let cancelled = false;
+        handledShareKeyRef.current = shareKey;
+        void fetchDevGameByIdFirestore(incoming.id).then((fetched) => {
+          if (cancelled) return;
+          clearIncomingShareParam();
+          if (fetched) {
+            setExternalDevGame(fetched);
+            setExternalUStoreFocus({ kind: 'app', id: fetched.id, nonce: Date.now() });
+            setActiveTab('ustore');
+          } else {
+            pushToast(
+              isEn
+                ? 'Shared app or game was not found.'
+                : 'لم يُعثر على التطبيق أو اللعبة المشارَكة.',
+              'negative',
+              { force: true }
+            );
+          }
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
+      handledShareKeyRef.current = shareKey;
+      clearIncomingShareParam();
+      pushToast(
+        isEn
+          ? 'Sign in with Google to view and buy this shared item.'
+          : 'سجّل الدخول بحساب Google لعرض وشراء هذا العنصر المشارَك.',
+        'negative',
+        { force: true }
+      );
+      return;
+    }
+
+    // incoming.kind === 'product'
+    const localProd =
+      (storeRef.current.digitalProducts ?? []).find((p) => p.id === incoming.id) ??
+      remoteDigitalProducts.find((p) => p.id === incoming.id) ??
+      null;
+    if (localProd) {
+      openProduct(localProd);
+      return;
+    }
+    if (activeUser.authProvider === 'google') {
+      if (!auth.currentUser?.uid) return;
+      let cancelled = false;
+      handledShareKeyRef.current = shareKey;
+      void fetchDigitalProductByIdFirestore(incoming.id).then((fetched) => {
+        if (cancelled) return;
+        clearIncomingShareParam();
+        if (fetched) {
+          setExternalDigitalProduct(fetched);
+          setExternalUStoreFocus({ kind: 'product', id: fetched.id, nonce: Date.now() });
+          setActiveTab('ustore');
+        } else {
+          pushToast(
+            isEn
+              ? 'Shared product was not found.'
+              : 'لم يُعثر على المنتج المشارَك.',
+            'negative',
+            { force: true }
+          );
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    handledShareKeyRef.current = shareKey;
+    clearIncomingShareParam();
+    pushToast(
+      isEn
+        ? 'Sign in with Google to view and buy this shared product.'
+        : 'سجّل الدخول بحساب Google لعرض وشراء هذا المنتج المشارَك.',
+      'negative',
+      { force: true }
+    );
+  }, [
+    activeUser?.id,
+    activeUser?.authProvider,
+    remoteArticles.length,
+    remoteDevGames.length,
+    remoteDigitalProducts.length,
+  ]);
 
   // Subscribe to direct chat messages when inspecting an accepted Google friend
   useEffect(() => {
@@ -1213,6 +1544,9 @@ export default function App() {
           ...DEFAULT_PREFERENCES,
           language: uiPrefs.language,
           theme: uiPrefs.theme,
+          fontSize: uiPrefs.fontSize,
+          notificationsEnabled: uiPrefs.notificationsEnabled,
+          soundEnabled: uiPrefs.soundEnabled,
         },
         loginResult.config
       );
@@ -1373,15 +1707,173 @@ export default function App() {
     pushToast(isEn ? 'Task added successfully' : 'تمت إضافة المهمة بنجاح', 'positive');
   };
 
-  const handleRequestCompleteTask = (task: TaskItem) => {
-    const reward = activeUser ? getTaskRewardForBalance(activeUser.balance) : 25;
-    playSoundEffect('tap', userPrefs.soundEnabled);
-    setPendingOath({
-      kind: 'task',
-      taskId: task.id,
-      label: task.message,
-      reward,
+  const completePersonalTask = (
+    taskId: string,
+    reward: number,
+    method: 'questions' | 'photo' | 'confirm'
+  ): { completed: boolean; hitMilestone: boolean; reward: number } => {
+    if (!activeUser) return { completed: false, hitMilestone: false, reward: 0 };
+    const targetTask = activeUser.tasks.find((t) => t.id === taskId);
+    if (!targetTask || targetTask.completed) {
+      return { completed: false, hitMilestone: false, reward: 0 };
+    }
+
+    const cleanReward = roundU(reward);
+    const prevCompletedTotal =
+      activeUser.completedTasksTotal ??
+      activeUser.tasks.filter((t) => t.completed).length;
+    const nextCompletedTotal = prevCompletedTotal + 1;
+    const hitMilestone = nextCompletedTotal % TASKS_MILESTONE_STEP === 0;
+    const milestoneBonus = hitMilestone ? TASKS_MILESTONE_REWARD : 0;
+
+    const newTx = makeTransaction({
+      title:
+        method === 'photo'
+          ? isEn
+            ? `Task verified by camera: ${targetTask.message.slice(0, 38)}`
+            : `إتمام مهمة (تحقق بالكاميرا): ${targetTask.message.slice(0, 36)}`
+          : method === 'questions'
+          ? isEn
+            ? `Task verified by answers: ${targetTask.message.slice(0, 36)}`
+            : `إتمام مهمة (أسئلة تحقق): ${targetTask.message.slice(0, 36)}`
+          : isEn
+          ? `Task completed: ${targetTask.message.slice(0, 42)}`
+          : `إتمام مهمة: ${targetTask.message.slice(0, 42)}`,
+      type: 'task',
+      amount: cleanReward,
     });
+
+    const milestoneTx = hitMilestone
+      ? makeTransaction({
+          title: isEn
+            ? `10-task milestone bonus (${nextCompletedTotal} tasks)`
+            : `مكافأة إتمام ${TASKS_MILESTONE_STEP} مهمات (الإجمالي ${nextCompletedTotal})`,
+          type: 'task',
+          amount: TASKS_MILESTONE_REWARD,
+        })
+      : null;
+
+    const nextUser: UserAccount = {
+      ...activeUser,
+      balance: activeUser.isAdmin
+        ? activeUser.balance
+        : roundU(activeUser.balance + cleanReward + milestoneBonus),
+      completedTasksTotal: nextCompletedTotal,
+      tasks: activeUser.tasks.map((t) =>
+        t.id === taskId ? { ...t, completed: true, reward: cleanReward } : t
+      ),
+      transactions: milestoneTx
+        ? [milestoneTx, newTx, ...activeUser.transactions]
+        : [newTx, ...activeUser.transactions],
+    };
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser, milestoneTx ? [newTx, milestoneTx] : [newTx]);
+
+    return { completed: true, hitMilestone, reward: cleanReward };
+  };
+
+  const handleRequestVerifyTaskWithPhoto = (task: TaskItem) => {
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    setPhotoVerifyTask(task);
+  };
+
+  const handleRequestCompleteTask = (task: TaskItem) => {
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    setPhotoVerifyTask(task);
+  };
+
+  const handleTaskVerified = (task: TaskItem, method: TaskVerifyMethod) => {
+    const reward = activeUser ? getTaskRewardForBalance(activeUser.balance) : 25;
+    const outcome = completePersonalTask(task.id, reward, method);
+    if (!outcome.completed) return;
+
+    playSoundEffect('reward', userPrefs.soundEnabled);
+    const viaLabelAr = method === 'photo' ? 'بالكاميرا' : 'بإجاباتك';
+    const viaLabelEn = method === 'photo' ? 'Photo' : 'Answers';
+    if (outcome.hitMilestone) {
+      pushToast(
+        isEn
+          ? `${viaLabelEn} verified! +${formatU(outcome.reward)} U + ${TASKS_MILESTONE_REWARD} U (10-task milestone!)`
+          : `تم التحقق ${viaLabelAr}! +${formatU(outcome.reward)} U و+${TASKS_MILESTONE_REWARD} U مكافأة إتمام 10 مهمات!`,
+        'positive'
+      );
+    } else {
+      pushToast(
+        isEn
+          ? `${viaLabelEn} verified! Task completed (+${formatU(outcome.reward)} U)`
+          : `تم التحقق ${viaLabelAr} وإتمام المهمة (+${formatU(outcome.reward)} U)`,
+        'positive'
+      );
+    }
+  };
+
+  const handleDishonestVerificationPenalty = (
+    task: TaskItem,
+    method: TaskVerifyMethod
+  ): number => {
+    if (!activeUser) return 0;
+
+    const nextBalance = activeUser.isAdmin
+      ? activeUser.balance
+      : roundU(Math.max(0, activeUser.balance - OATH_PENALTY));
+    const appliedDeduction = activeUser.isAdmin
+      ? 0
+      : roundU(activeUser.balance - nextBalance);
+
+    const taskLabel = (task.title || task.message || '').trim().slice(0, 32);
+    const txTitle =
+      method === 'photo'
+        ? isEn
+          ? `Fake camera proof penalty${taskLabel ? ` (${taskLabel})` : ''}`
+          : `خصم كذب في إثبات الكاميرا${taskLabel ? ` (${taskLabel})` : ''}`
+        : isEn
+        ? `Dishonest explanation penalty${taskLabel ? ` (${taskLabel})` : ''}`
+        : `خصم شرح غير صادق${taskLabel ? ` (${taskLabel})` : ''}`;
+
+    const newTx = makeTransaction({
+      title: txTitle,
+      type: 'penalty',
+      amount: -OATH_PENALTY,
+    });
+
+    const nextUser: UserAccount = {
+      ...activeUser,
+      balance: nextBalance,
+      transactions: [newTx, ...activeUser.transactions],
+    };
+
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser, [newTx]);
+
+    playSoundEffect('penalty', userPrefs.soundEnabled);
+    pushToast(
+      activeUser.isAdmin
+        ? method === 'photo'
+          ? isEn
+            ? 'Fake photo flagged (Admin ∞ balance unaffected)'
+            : 'تم رصد صورة غير صادقة (رصيد الأدمن ∞ لا ينقص)'
+          : isEn
+          ? 'Dishonest explanation flagged (Admin ∞ balance unaffected)'
+          : 'تم رصد شرح غير صادق (رصيد الأدمن ∞ لا ينقص)'
+        : appliedDeduction < OATH_PENALTY
+        ? method === 'photo'
+          ? isEn
+            ? `Fake photo detected: applied -${OATH_PENALTY} U penalty (balance floored at 0 U)`
+            : `تم رصد صورة مزيفة: خصم -${OATH_PENALTY} U وتثبيت الرصيد عند 0 U`
+          : isEn
+          ? `Dishonest explanation detected: applied -${OATH_PENALTY} U penalty (balance floored at 0 U)`
+          : `تم رصد شرح كاذب: خصم -${OATH_PENALTY} U وتثبيت الرصيد عند 0 U`
+        : method === 'photo'
+        ? isEn
+          ? `Deducted -${OATH_PENALTY} U for fake camera proof`
+          : `تم خصم -${OATH_PENALTY} U بسبب صورة غير صادقة`
+        : isEn
+        ? `Deducted -${OATH_PENALTY} U for dishonest explanation`
+        : `تم خصم -${OATH_PENALTY} U بسبب شرح غير صادق`,
+      'negative'
+    );
+
+    return appliedDeduction;
   };
 
   const handleDeleteTask = (taskId: string) => {
@@ -2213,54 +2705,13 @@ export default function App() {
       }
       syncGoogleUser(nextUser, [newTx]);
     } else if (current.kind === 'task') {
-      const targetTask = activeUser.tasks.find((t) => t.id === current.taskId);
-      if (!targetTask || targetTask.completed) return;
+      const outcome = completePersonalTask(current.taskId, current.reward, 'confirm');
+      if (!outcome.completed) return;
 
-      const prevCompletedTotal =
-        activeUser.completedTasksTotal ??
-        activeUser.tasks.filter((t) => t.completed).length;
-      const nextCompletedTotal = prevCompletedTotal + 1;
-      const hitMilestone = nextCompletedTotal % TASKS_MILESTONE_STEP === 0;
-      const milestoneBonus = hitMilestone ? TASKS_MILESTONE_REWARD : 0;
-
-      const newTx = makeTransaction({
-        title: isEn
-          ? `Task completed: ${targetTask.message.slice(0, 42)}`
-          : `إتمام مهمة: ${targetTask.message.slice(0, 42)}`,
-        type: 'task',
-        amount: current.reward,
-      });
-
-      const milestoneTx = hitMilestone
-        ? makeTransaction({
-            title: isEn
-              ? `10-task milestone bonus (${nextCompletedTotal} tasks)`
-              : `مكافأة إتمام ${TASKS_MILESTONE_STEP} مهمات (الإجمالي ${nextCompletedTotal})`,
-            type: 'task',
-            amount: TASKS_MILESTONE_REWARD,
-          })
-        : null;
-
-      const nextUser: UserAccount = {
-        ...activeUser,
-        balance: activeUser.isAdmin
-          ? activeUser.balance
-          : roundU(activeUser.balance + current.reward + milestoneBonus),
-        completedTasksTotal: nextCompletedTotal,
-        tasks: activeUser.tasks.map((t) =>
-          t.id === current.taskId ? { ...t, completed: true, reward: current.reward } : t
-        ),
-        transactions: milestoneTx
-          ? [milestoneTx, newTx, ...activeUser.transactions]
-          : [newTx, ...activeUser.transactions],
-      };
-      updateActiveUser(() => nextUser);
-      syncGoogleUser(nextUser, milestoneTx ? [newTx, milestoneTx] : [newTx]);
-
-      if (hitMilestone) {
+      if (outcome.hitMilestone) {
         customToastMessage = isEn
-          ? `Oath confirmed! +${formatU(current.reward)} U + ${TASKS_MILESTONE_REWARD} U (10-task milestone!)`
-          : `تم تأكيد القسم! +${formatU(current.reward)} U و+${TASKS_MILESTONE_REWARD} U مكافأة إتمام 10 مهمات!`;
+          ? `Confirmed! +${formatU(outcome.reward)} U + ${TASKS_MILESTONE_REWARD} U (10-task milestone!)`
+          : `تم التأكيد! +${formatU(outcome.reward)} U و+${TASKS_MILESTONE_REWARD} U مكافأة إتمام 10 مهمات!`;
       }
     }
 
@@ -2337,8 +2788,8 @@ export default function App() {
     pushToast(
       customToastMessage ||
         (isEn
-          ? `Oath confirmed! +${formatU(current.reward)} U added to your balance`
-          : `تم تأكيد القسم وإضافة +${formatU(current.reward)} U إلى رصيدك`),
+          ? `Confirmed! +${formatU(current.reward)} U added to your balance`
+          : `تم التأكيد وإضافة +${formatU(current.reward)} U إلى رصيدك`),
       'positive'
     );
   };
@@ -4336,10 +4787,11 @@ export default function App() {
     const cleanCode = input.sourceCode?.trim() || '';
     const cleanDownload = input.downloadUrl?.trim() || '';
     const cleanApkUrl = input.apkUrl?.trim() || '';
-    if (!cleanCode && !cleanDownload && !cleanApkUrl) {
+    const cleanExeUrl = input.exeUrl?.trim() || '';
+    if (!cleanCode && !cleanDownload && !cleanApkUrl && !cleanExeUrl) {
       return isEn
-        ? 'Provide inline source code, a protected download link, or an Android APK link.'
-        : 'يجب إدخال الكود المصدري أو رابط تحميل محمي أو رابط ملف APK للأندرويد.';
+        ? 'Provide an APK link, an EXE link, inline source code, or a protected download link.'
+        : 'يجب إدخال رابط ملف APK أو EXE أو الكود المصدري أو رابط تحميل محمي.';
     }
     if (cleanCode && (cleanCode.length < 10 || cleanCode.length > 60000)) {
       return isEn
@@ -4356,6 +4808,11 @@ export default function App() {
         ? 'Protected APK download link must start with https://'
         : 'رابط تحميل ملف APK يجب أن يبدأ بـ https://';
     }
+    if (cleanExeUrl && !isValidSafeHttpsUrl(cleanExeUrl)) {
+      return isEn
+        ? 'Protected EXE download link must start with https://'
+        : 'رابط تحميل ملف EXE يجب أن يبدأ بـ https://';
+    }
     if (
       input.apkPackageName &&
       !/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(input.apkPackageName.trim())
@@ -4370,8 +4827,19 @@ export default function App() {
         : 'رابط التجربة يجب أن يبدأ بـ https://';
     }
     if (input.coverImage && input.coverImage.length > 48000) {
-      return isEn ? 'Cover image is too large.' : 'حجم صورة الغلاف كبير جداً.';
+      return isEn ? 'Profile image is too large.' : 'حجم صورة البروفايل كبير جداً.';
     }
+
+    const itemType = input.itemType === 'app' ? 'app' : 'game';
+    const releaseFormat =
+      input.releaseFormat ||
+      (cleanApkUrl && cleanExeUrl
+        ? 'both'
+        : cleanApkUrl
+        ? 'apk'
+        : cleanExeUrl
+        ? 'exe'
+        : 'source');
 
     const myUid = toMemberUid(activeUser.id);
     const nowIso = new Date().toISOString();
@@ -4386,6 +4854,8 @@ export default function App() {
           ? activeUser.avatar
           : undefined,
       title: input.title.trim().slice(0, 100),
+      itemType,
+      releaseFormat,
       language: input.language,
       description: input.description.trim().slice(0, 1000),
       controlsNote: input.controlsNote?.trim().slice(0, 240) || undefined,
@@ -4405,6 +4875,14 @@ export default function App() {
         cleanApkUrl && input.apkSha256 && /^[a-fA-F0-9]{64}$/.test(input.apkSha256)
           ? input.apkSha256.toLowerCase()
           : undefined,
+      hasExe: Boolean(cleanExeUrl),
+      exeFileName: cleanExeUrl ? input.exeFileName?.trim().slice(0, 120) || undefined : undefined,
+      exeSizeBytes: cleanExeUrl && input.exeSizeBytes ? Math.floor(input.exeSizeBytes) : undefined,
+      exeVersion: cleanExeUrl ? input.exeVersion?.trim().slice(0, 32) || undefined : undefined,
+      exeSha256:
+        cleanExeUrl && input.exeSha256 && /^[a-fA-F0-9]{64}$/.test(input.exeSha256)
+          ? input.exeSha256.toLowerCase()
+          : undefined,
       active: true,
       salesCount: 0,
       createdAt: nowIso,
@@ -4416,6 +4894,7 @@ export default function App() {
       sourceCode: cleanCode || undefined,
       downloadUrl: cleanDownload || undefined,
       apkUrl: cleanApkUrl || undefined,
+      exeUrl: cleanExeUrl || undefined,
       accessNote: input.accessNote?.trim().slice(0, 500) || undefined,
       updatedAt: nowIso,
     };
@@ -4426,8 +4905,8 @@ export default function App() {
       } catch (err) {
         console.error('createDevGameFirestore error:', err);
         return isEn
-          ? 'Could not publish game right now.'
-          : 'تعذر نشر اللعبة حالياً.';
+          ? 'Could not publish right now.'
+          : 'تعذر النشر حالياً.';
       }
     } else {
       setStore((prev) => ({
@@ -4440,7 +4919,13 @@ export default function App() {
       }));
     }
     pushToast(
-      isEn ? 'Your game is now live in the store!' : 'تم نشر لعبتك في سوق ألعاب المبرمجين!',
+      itemType === 'app'
+        ? isEn
+          ? 'Your app is now live in the store!'
+          : 'تم نشر تطبيقك في المتجر!'
+        : isEn
+        ? 'Your game is now live in the store!'
+        : 'تم نشر لعبتك في المتجر!',
       'positive'
     );
     return null;
@@ -5032,6 +5517,12 @@ export default function App() {
     const curCosmetics = normalizeCosmetics(activeUser.cosmetics);
     const curCommunity = store.community ?? DEFAULT_COMMUNITY_STATE;
     const localizedItem = getStoreItemLocalized(item, currentLang);
+
+    if (item.adminOnly && !activeUser.isAdmin) {
+      return isEn
+        ? 'This item is exclusive to the platform admin.'
+        : 'هذا العنصر حصري للأدمن فقط ولا يمكن شراؤه.';
+    }
 
     if (!item.consumable && curCosmetics.ownedItems.includes(item.id)) {
       return isEn ? 'You already own this item.' : 'أنت تمتلك هذا العنصر بالفعل.';
@@ -6531,9 +7022,22 @@ export default function App() {
   };
 
   const handleUpdatePreferences = (prefs: UserPreferences) => {
+    const nextFontSize: AppFontSize =
+      prefs.fontSize === 'small' || prefs.fontSize === 'large'
+        ? prefs.fontSize
+        : 'normal';
+    const nextNotifications =
+      typeof prefs.notificationsEnabled === 'boolean'
+        ? prefs.notificationsEnabled
+        : true;
+    const nextSound =
+      typeof prefs.soundEnabled === 'boolean' ? prefs.soundEnabled : true;
     setUiPrefs({
       language: prefs.language === 'en' ? 'en' : 'ar',
       theme: prefs.theme === 'light' ? 'light' : 'dark',
+      fontSize: nextFontSize,
+      notificationsEnabled: nextNotifications,
+      soundEnabled: nextSound,
     });
     if (!activeUser) return;
     if (activeUser.isAdmin) {
@@ -6555,9 +7059,112 @@ export default function App() {
     if (prefs.passcodeEnabled && prefs.passcodeHash) {
       setUnlockedWalletIds((prev) => ({ ...prev, [activeUser.id]: true }));
     }
-    const nextUser: UserAccount = { ...activeUser, preferences: prefs };
+    const nextUser: UserAccount = {
+      ...activeUser,
+      preferences: {
+        ...prefs,
+        fontSize: nextFontSize,
+        notificationsEnabled: nextNotifications,
+        soundEnabled: nextSound,
+      },
+    };
     updateActiveUser(() => nextUser);
     syncGoogleUser(nextUser);
+  };
+
+  const handleResetPreferences = () => {
+    setUiPrefs({ ...DEFAULT_UI_PREFS });
+    if (activeUser) {
+      const preserved = activeUser.preferences || DEFAULT_PREFERENCES;
+      const resetPrefs: UserPreferences = {
+        ...preserved,
+        language: DEFAULT_UI_PREFS.language,
+        theme: DEFAULT_UI_PREFS.theme,
+        fontSize: DEFAULT_UI_PREFS.fontSize,
+        notificationsEnabled: DEFAULT_UI_PREFS.notificationsEnabled,
+        soundEnabled: DEFAULT_UI_PREFS.soundEnabled,
+        coinAutoSpin: DEFAULT_PREFERENCES.coinAutoSpin,
+        showStatusBar: DEFAULT_PREFERENCES.showStatusBar,
+      };
+      const nextUser: UserAccount = { ...activeUser, preferences: resetPrefs };
+      updateActiveUser(() => nextUser);
+      syncGoogleUser(nextUser);
+    }
+    pushToast(
+      'تمت إعادة تعيين الإعدادات إلى الوضع الافتراضي',
+      'positive',
+      { force: true }
+    );
+  };
+
+  const handleClearLocalData = () => {
+    const isLocalOnlyUser = Boolean(
+      activeUser && !activeUser.isAdmin && activeUser.authProvider !== 'google'
+    );
+    const removedCount = clearLocalAppData(isLocalOnlyUser);
+    setUiPrefs({ ...DEFAULT_UI_PREFS });
+    saveUiPrefs({ ...DEFAULT_UI_PREFS });
+
+    if (activeUser && !activeUser.isAdmin) {
+      const preserved = activeUser.preferences || DEFAULT_PREFERENCES;
+      const resetUser: UserAccount = {
+        ...activeUser,
+        preferences: {
+          ...preserved,
+          language: DEFAULT_UI_PREFS.language,
+          theme: DEFAULT_UI_PREFS.theme,
+          fontSize: DEFAULT_UI_PREFS.fontSize,
+          notificationsEnabled: DEFAULT_UI_PREFS.notificationsEnabled,
+          soundEnabled: DEFAULT_UI_PREFS.soundEnabled,
+          coinAutoSpin: DEFAULT_PREFERENCES.coinAutoSpin,
+          showStatusBar: DEFAULT_PREFERENCES.showStatusBar,
+        },
+      };
+      setStore((prev) => ({
+        ...prev,
+        users: { [resetUser.id]: resetUser },
+        activeUserId: resetUser.id,
+        conditionalTransfers: isLocalOnlyUser ? prev.conditionalTransfers : [],
+        pendingDirectTransfers: isLocalOnlyUser ? prev.pendingDirectTransfers : [],
+        adminChallenges: isLocalOnlyUser ? prev.adminChallenges : [],
+        community: isLocalOnlyUser ? prev.community : { ...DEFAULT_COMMUNITY_STATE },
+        friendships: isLocalOnlyUser ? prev.friendships : [],
+        friendMessages: isLocalOnlyUser ? prev.friendMessages : [],
+        friendChallenges: isLocalOnlyUser ? prev.friendChallenges : [],
+        groups: isLocalOnlyUser ? prev.groups : [],
+        groupMembers: isLocalOnlyUser ? prev.groupMembers : [],
+        groupTasks: isLocalOnlyUser ? prev.groupTasks : [],
+        feedbackNotes: isLocalOnlyUser ? prev.feedbackNotes : [],
+        quizzes: isLocalOnlyUser ? prev.quizzes : [],
+        articles: isLocalOnlyUser ? prev.articles : [],
+        freelanceServices: isLocalOnlyUser ? prev.freelanceServices : [],
+        freelanceRequests: isLocalOnlyUser ? prev.freelanceRequests : [],
+        freelanceBids: isLocalOnlyUser ? prev.freelanceBids : [],
+        freelanceOrders: isLocalOnlyUser ? prev.freelanceOrders : [],
+      }));
+      syncGoogleUser(resetUser);
+    } else if (activeUser?.isAdmin) {
+      const preserved = activeUser.preferences || DEFAULT_PREFERENCES;
+      setAdminSession({
+        ...activeUser,
+        preferences: {
+          ...preserved,
+          language: DEFAULT_UI_PREFS.language,
+          theme: DEFAULT_UI_PREFS.theme,
+          fontSize: DEFAULT_UI_PREFS.fontSize,
+          notificationsEnabled: DEFAULT_UI_PREFS.notificationsEnabled,
+          soundEnabled: DEFAULT_UI_PREFS.soundEnabled,
+          coinAutoSpin: DEFAULT_PREFERENCES.coinAutoSpin,
+          showStatusBar: DEFAULT_PREFERENCES.showStatusBar,
+        },
+      });
+    }
+
+    pushToast(
+      `تم مسح البيانات المحفوظة محلياً (${removedCount} عنصر)`,
+      'positive',
+      { force: true }
+    );
   };
 
   const handleExportData = () => {
@@ -6911,7 +7518,7 @@ export default function App() {
         updatedAt: localU.createdAt,
       });
     }
-    if (isAdmin) {
+    if (isAdmin || activeUser.email?.trim().toLowerCase() === OFFICIAL_CONTACT_EMAIL.toLowerCase()) {
       byUid.set(currentMemberUid, {
         uid: currentMemberUid,
         name: activeUser.name,
@@ -6924,7 +7531,7 @@ export default function App() {
         accent: activeCosmetics.equippedAccent,
         pixelNameEnabled: activeCosmetics.pixelNameEnabled,
         isAdmin: true,
-        source: 'admin',
+        source: isAdmin ? 'admin' : 'google',
         updatedAt: activeUser.createdAt,
       });
     }
@@ -7033,6 +7640,9 @@ export default function App() {
     for (const a of remoteArticles) {
       map.set(a.id, a);
     }
+    if (externalArticleToOpen && !map.has(externalArticleToOpen.id)) {
+      map.set(externalArticleToOpen.id, externalArticleToOpen);
+    }
     return Array.from(map.values()).sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
@@ -7080,6 +7690,9 @@ export default function App() {
     const map = new Map<string, DigitalProductRecord>();
     for (const p of store.digitalProducts ?? []) map.set(p.id, p);
     for (const p of remoteDigitalProducts) map.set(p.id, p);
+    if (externalDigitalProduct && !map.has(externalDigitalProduct.id)) {
+      map.set(externalDigitalProduct.id, externalDigitalProduct);
+    }
     return Array.from(map.values()).sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
@@ -7102,6 +7715,9 @@ export default function App() {
     const map = new Map<string, DevGameRecord>();
     for (const g of store.devGames ?? []) map.set(g.id, g);
     for (const g of remoteDevGames) map.set(g.id, g);
+    if (externalDevGame && !map.has(externalDevGame.id)) {
+      map.set(externalDevGame.id, externalDevGame);
+    }
     return Array.from(map.values()).sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
@@ -7230,6 +7846,12 @@ export default function App() {
         ? 'Shared groups & challenges'
         : 'المجموعات والمهام الجماعية',
     },
+    ustore: {
+      title: 'ustore',
+      subtitle: isEn
+        ? 'Digital products, apps, books, booklets, games & more'
+        : 'منتجات رقمية، تطبيقات، كتب، ملازم، ألعاب والمزيد',
+    },
     store: {
       title: isEn ? 'Store & Community' : 'المتجر والمجتمع',
       subtitle: isEn
@@ -7245,8 +7867,8 @@ export default function App() {
     settings: {
       title: isEn ? 'Settings' : 'الإعدادات',
       subtitle: isEn
-        ? 'Security, email linking, passcode, language & theme'
-        : 'الأمان، ربط الإيميل، رمز الدخول، اللغة والمظهر',
+        ? 'Language, appearance, notifications, camera & privacy'
+        : 'اللغة، المظهر، الإشعارات، الكاميرا والخصوصية',
     },
     admin: {
       title: isEn ? 'Admin Control' : 'لوحة الأدمن',
@@ -7359,6 +7981,14 @@ export default function App() {
           icon: BookOpen,
         },
         {
+          id: 'ustore',
+          label: 'ustore',
+          hint: isEn
+            ? 'Digital products, apps, books, booklets & games'
+            : 'منتجات رقمية، تطبيقات، كتب، ملازم وألعاب',
+          icon: Store,
+        },
+        {
           id: 'store',
           label: isEn ? 'Store & Community' : 'المتجر والمجتمع',
           icon: ShoppingBag,
@@ -7393,10 +8023,10 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-white text-zinc-950 dark:bg-black dark:text-white pb-24 lg:pb-12 transition-colors">
+    <div className="min-h-dvh bg-white text-zinc-950 dark:bg-black dark:text-white pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-12 transition-colors">
       {/* 3-Zone Top Bar Contract with Hamburger Menu */}
-      <header className="sticky top-0 z-30 bg-white/90 dark:bg-black/90 backdrop-blur-md border-b border-zinc-200 dark:border-[#1d1d1d] transition-colors">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 sm:gap-8">
+      <header className="sticky top-0 z-30 bg-white/90 dark:bg-black/90 backdrop-blur-md border-b border-zinc-200 dark:border-[#1d1d1d] pt-[env(safe-area-inset-top)] transition-colors">
+        <div className="max-w-[1440px] mx-auto px-3.5 sm:px-6 lg:px-8 xl:px-10 h-16 flex items-center justify-between gap-2 sm:gap-6">
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
@@ -7425,7 +8055,7 @@ export default function App() {
             </button>
           </div>
 
-          <nav className="hidden lg:flex items-center gap-5">
+          <nav className="hidden lg:flex items-center gap-4 xl:gap-6 overflow-x-auto">
             {navItems.map((item) => (
               <button
                 key={item.id}
@@ -7460,10 +8090,11 @@ export default function App() {
             <button
               type="button"
               onClick={handleLogout}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-zinc-100 dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] hover:border-zinc-950 dark:hover:border-white/60 text-xs font-bold text-zinc-950 dark:text-white transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label={isEn ? 'Switch / Log Out' : 'تبديل / خروج'}
+              className="min-h-[40px] min-w-[40px] px-2.5 sm:px-3.5 py-2 rounded-xl bg-zinc-100 dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] hover:border-zinc-950 dark:hover:border-white/60 text-xs font-bold text-zinc-950 dark:text-white transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>{isEn ? 'Switch / Log Out' : 'تبديل / خروج'}</span>
+              <LogOut className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              <span className="hidden sm:inline">{isEn ? 'Switch / Log Out' : 'تبديل / خروج'}</span>
             </button>
           </div>
         </div>
@@ -7483,7 +8114,7 @@ export default function App() {
           />
           <aside
             id="main-hamburger-drawer"
-            className="relative z-10 w-80 max-w-[86vw] h-full bg-white dark:bg-[#0b0b0b] border-e border-zinc-200 dark:border-[#242424] flex flex-col justify-between overflow-y-auto shadow-2xl"
+            className="relative z-10 w-80 max-w-[86vw] h-full bg-white dark:bg-[#0b0b0b] border-e border-zinc-200 dark:border-[#242424] flex flex-col justify-between overflow-y-auto pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl"
           >
             <div className="p-4 sm:p-5 space-y-5">
               {/* Drawer Header */}
@@ -7506,6 +8137,7 @@ export default function App() {
                   face={activeCosmetics.equippedFace}
                   name={activeUser.name}
                   size="sm"
+                  isAdmin={isAdmin || isCurrentGoogleSiteOwner}
                 />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-bold text-zinc-950 dark:text-white truncate">
@@ -7612,7 +8244,7 @@ export default function App() {
       )}
 
       {/* Main Dashboard Container */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
+      <main className="max-w-[1440px] mx-auto px-3.5 sm:px-6 lg:px-8 xl:px-10 pt-4 sm:pt-6 space-y-5 sm:space-y-6">
         {/* Pending Incoming Friend Requests / Coin Challenges Notification Banner */}
         {pendingFriendAlertsCount > 0 && activeTab !== 'friends' && (
           <div className="bg-zinc-950 text-white dark:bg-white dark:text-black rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -7746,7 +8378,7 @@ export default function App() {
           <div className="space-y-6">
             {/* PayPal-Style Balance Hero + 3D Banknote + Status Bar */}
             <section
-              className={`rounded-2xl p-6 sm:p-8 bg-dotted-grid space-y-6 transition-colors ${
+              className={`rounded-2xl p-4 sm:p-6 lg:p-8 xl:p-10 bg-dotted-grid space-y-5 sm:space-y-6 transition-colors ${
                 activeCosmetics.equippedAccent === 'crimson'
                   ? 'bg-red-50/70 dark:bg-[#10090a]'
                   : 'bg-zinc-50 dark:bg-[#0b0b0b]'
@@ -7769,6 +8401,7 @@ export default function App() {
                         face={activeCosmetics.equippedFace}
                         name={activeUser.name}
                         size="md"
+                        isAdmin={isAdmin || isCurrentGoogleSiteOwner}
                       />
                       <div className="flex flex-wrap items-center gap-2 min-w-0">
                         <span>{isEn ? 'Welcome,' : 'مرحباً،'}</span>
@@ -7796,10 +8429,12 @@ export default function App() {
 
                     {equippedTitleText && (
                       <p
-                        className={`text-xs font-bold ${
-                          activeCosmetics.equippedAccent === 'crimson'
-                            ? 'text-red-700 dark:text-red-300'
-                            : 'text-zinc-700 dark:text-zinc-300'
+                        className={`text-xs ${
+                          activeCosmetics.equippedTitleId === ADMIN_ELGAMED_TITLE_ID
+                            ? 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/40 font-extrabold text-amber-600 dark:text-amber-300 tracking-wide'
+                            : activeCosmetics.equippedAccent === 'crimson'
+                            ? 'font-bold text-red-700 dark:text-red-300'
+                            : 'font-bold text-zinc-700 dark:text-zinc-300'
                         }`}
                       >
                         {equippedTitleText}
@@ -7843,14 +8478,14 @@ export default function App() {
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => {
                         playSoundEffect('tap', userPrefs.soundEnabled);
                         setIsMenuOpen(true);
                       }}
-                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:opacity-90 transition-opacity inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
                     >
                       <Menu className="w-4 h-4" />
                       <span>{isEn ? 'Browse Sections' : 'تصفح الأقسام'}</span>
@@ -7859,7 +8494,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => navigateToTab('finance')}
-                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#343434] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#343434] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs sm:text-sm font-bold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
                     >
                       <ArrowLeftRight className="w-4 h-4" />
                       <span>{isEn ? 'Financial Transactions' : 'المعاملات المالية'}</span>
@@ -7981,6 +8616,7 @@ export default function App() {
               lang={currentLang}
               onCreateTask={handleCreateTask}
               onRequestCompleteTask={handleRequestCompleteTask}
+              onRequestVerifyTaskWithPhoto={handleRequestVerifyTaskWithPhoto}
               onDeleteTask={handleDeleteTask}
               onRequestCompleteChallenge={handleRequestCompleteChallenge}
             />
@@ -8012,6 +8648,9 @@ export default function App() {
             onCreateArticle={handleCreateArticle}
             onToggleVisibility={handleToggleArticleVisibility}
             onDeleteArticle={handleDeleteArticle}
+            initialArticleId={externalArticleToOpen?.id ?? null}
+            openArticleNonce={externalArticleOpenNonce}
+            onNotify={(msg, tone) => pushToast(msg, tone, { force: true })}
           />
         )}
 
@@ -8067,6 +8706,7 @@ export default function App() {
             onDeleteQuiz={handleDeleteQuiz}
             onToggleShareQuiz={handleToggleShareQuiz}
             onLookupQuizById={handleLookupQuizById}
+            onNotify={(msg, tone) => pushToast(msg, tone, { force: true })}
           />
         )}
 
@@ -8080,20 +8720,6 @@ export default function App() {
             ownedItems={activeCosmetics.ownedItems}
             onOpenStore={() => navigateToTab('store')}
             onWinGame={handleWinGame}
-            devGamesProps={{
-              currentMemberUid,
-              uollarBalance: activeUser?.uollarBalance ?? 0,
-              isAdmin,
-              canModerate: isAdmin || isCurrentGoogleSiteOwner,
-              games: mergedDevGames,
-              orders: mergedDevGameOrders,
-              onOpenConvertUollar: () => setIsConvertOpen(true),
-              onCreateGame: handleCreateDevGame,
-              onToggleGameActive: handleToggleDevGameActive,
-              onDeleteGame: handleDeleteDevGame,
-              onPurchaseGame: handlePurchaseDevGame,
-              onFetchSecret: handleFetchDevGameSecret,
-            }}
           />
         )}
 
@@ -8229,6 +8855,33 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'ustore' && (
+          <UStoreHub
+            currentMemberUid={currentMemberUid}
+            uollarBalance={activeUser?.uollarBalance ?? 0}
+            isAdmin={isAdmin}
+            canModerate={isAdmin || isCurrentGoogleSiteOwner}
+            lang={currentLang}
+            onOpenConvertUollar={() => setIsConvertOpen(true)}
+            digitalProducts={mergedDigitalProducts}
+            digitalOrders={mergedDigitalOrders}
+            onCreateDigitalProduct={handleCreateDigitalProduct}
+            onToggleDigitalProductActive={handleToggleDigitalProductActive}
+            onDeleteDigitalProduct={handleDeleteDigitalProduct}
+            onPurchaseDigitalProduct={handlePurchaseDigitalProduct}
+            onFetchDigitalProductSecret={handleFetchDigitalProductSecret}
+            devGames={mergedDevGames}
+            devGameOrders={mergedDevGameOrders}
+            onCreateDevGame={handleCreateDevGame}
+            onToggleDevGameActive={handleToggleDevGameActive}
+            onDeleteDevGame={handleDeleteDevGame}
+            onPurchaseDevGame={handlePurchaseDevGame}
+            onFetchDevGameSecret={handleFetchDevGameSecret}
+            focusTarget={externalUStoreFocus}
+            onNotify={(msg, tone) => pushToast(msg, tone, { force: true })}
+          />
+        )}
+
         {activeTab === 'store' && (
           <StoreCommunityHub
             user={activeUser}
@@ -8283,6 +8936,9 @@ export default function App() {
             onUpdateAvatar={handleUpdateAvatar}
             onUpdatePassword={handleUpdatePassword}
             onUpdatePreferences={handleUpdatePreferences}
+            onResetPreferences={handleResetPreferences}
+            onClearLocalData={handleClearLocalData}
+            onNotify={(message, tone) => pushToast(message, tone, { force: true })}
             onLockWallet={() => {
               playSoundEffect('tap', userPrefs.soundEnabled);
               setUnlockedWalletIds((prev) => ({ ...prev, [activeUser.id]: false }));
@@ -8312,9 +8968,9 @@ export default function App() {
       {/* Mobile Bottom Thumb-Zone Navigation (5 clean destinations incl. Menu) */}
       <nav
         aria-label={isEn ? 'Bottom Navigation' : 'التنقل السفلي'}
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-black/95 backdrop-blur-md border-t border-zinc-200 dark:border-[#222222] transition-colors"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-black/95 backdrop-blur-md border-t border-zinc-200 dark:border-[#222222] pb-[env(safe-area-inset-bottom)] transition-colors"
       >
-        <div className="grid grid-cols-5 h-14 items-center">
+        <div className="max-w-2xl mx-auto grid grid-cols-5 h-14 sm:h-16 items-center">
           {[
             { id: 'overview' as const, label: isEn ? 'Home' : 'الرئيسية', icon: LayoutGrid },
             { id: 'deeni' as const, label: isEn ? 'Deeni' : 'ديني', icon: MoonStar },
@@ -8363,7 +9019,17 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Mandatory Oath Confirmation Modal */}
+      {/* Smart Questions & Camera Proof Task Verification Modal */}
+      <TaskPhotoVerifyModal
+        task={photoVerifyTask}
+        reward={currentTaskReward}
+        lang={currentLang}
+        onClose={() => setPhotoVerifyTask(null)}
+        onVerified={(verifiedTask, method) => handleTaskVerified(verifiedTask, method)}
+        onPenalty={(flaggedTask, method) => handleDishonestVerificationPenalty(flaggedTask, method)}
+      />
+
+      {/* Completion Confirmation Modal */}
       <OathModal
         action={pendingOath}
         lang={currentLang}
@@ -8413,20 +9079,31 @@ function ToastStack({ toasts }: { toasts: ToastNotice[] }) {
   return (
     <div
       aria-live="polite"
-      className="fixed bottom-20 lg:bottom-6 start-4 end-4 sm:start-auto sm:end-6 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"
+      className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-6 start-3.5 end-3.5 sm:start-auto sm:end-6 z-50 flex flex-col gap-2 pointer-events-none sm:max-w-sm"
     >
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className={`px-4 py-3 rounded-xl border text-xs sm:text-sm font-bold shadow-2xl backdrop-blur-md ${
+          role="status"
+          className={`animate-toast-in px-4 py-3 rounded-xl border text-xs sm:text-sm font-bold shadow-xl backdrop-blur-md flex items-center gap-2.5 ${
             toast.tone === 'positive'
-              ? 'bg-emerald-50/95 border-emerald-300 text-emerald-800 dark:bg-[#121a14]/95 dark:border-emerald-700/70 dark:text-emerald-300'
+              ? 'bg-emerald-50/95 border-emerald-300 text-emerald-900 dark:bg-[#101c14]/95 dark:border-emerald-700/70 dark:text-emerald-200'
               : toast.tone === 'negative'
-              ? 'bg-red-50/95 border-red-300 text-red-800 dark:bg-[#1b1111]/95 dark:border-red-700/70 dark:text-red-300'
+              ? 'bg-red-50/95 border-red-300 text-red-900 dark:bg-[#1f1010]/95 dark:border-red-700/70 dark:text-red-200'
               : 'bg-white/95 border-zinc-300 text-zinc-950 dark:bg-[#141414]/95 dark:border-[#333333] dark:text-white'
           }`}
         >
-          {toast.message}
+          <span
+            aria-hidden="true"
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              toast.tone === 'positive'
+                ? 'bg-emerald-500'
+                : toast.tone === 'negative'
+                ? 'bg-red-500'
+                : 'bg-zinc-500 dark:bg-zinc-300'
+            }`}
+          />
+          <span className="leading-snug">{toast.message}</span>
         </div>
       ))}
     </div>

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   BookOpen,
@@ -14,6 +14,7 @@ import {
   LayoutTemplate,
   Loader2,
   Lock,
+  NotebookPen,
   Package,
   Plus,
   Search,
@@ -35,6 +36,8 @@ import {
   DigitalProductRecord,
   DigitalProductSecret,
 } from '../types';
+import { buildShareProductUrl } from '../shareLinks';
+import { ShareLinkButton } from './ShareLinkButton';
 import { UserAvatar } from './UserAvatar';
 
 export const DIGITAL_PRODUCT_MIN_UOLLAR = 1;
@@ -47,21 +50,24 @@ export const DIGITAL_PRODUCT_CATEGORIES: {
   en: string;
   icon: typeof BookOpen;
 }[] = [
-  { id: 'ebook', ar: 'كتب وملخصات', en: 'E-books & Notes', icon: BookOpen },
-  { id: 'template', ar: 'قوالب وتصاميم', en: 'Templates', icon: LayoutTemplate },
+  { id: 'ebook', ar: 'كتب', en: 'Books', icon: BookOpen },
+  { id: 'booklet', ar: 'ملازم وملخصات', en: 'Booklets & Notes', icon: NotebookPen },
   { id: 'course', ar: 'كورسات وشروحات', en: 'Courses', icon: GraduationCap },
+  { id: 'template', ar: 'قوالب وتصاميم', en: 'Templates', icon: LayoutTemplate },
   { id: 'software', ar: 'أدوات وأكواد', en: 'Tools & Code', icon: Code2 },
   { id: 'media', ar: 'ملفات ومونتاج', en: 'Media Packs', icon: Film },
   { id: 'resource', ar: 'موارد وقوائم', en: 'Resources', icon: Sparkles },
   { id: 'other', ar: 'أخرى', en: 'Other', icon: Package },
 ];
 
-function getCategoryMeta(cat: DigitalProductCategory) {
+export function getDigitalCategoryMeta(cat: DigitalProductCategory) {
   return (
     DIGITAL_PRODUCT_CATEGORIES.find((c) => c.id === cat) ??
-    DIGITAL_PRODUCT_CATEGORIES[6]
+    DIGITAL_PRODUCT_CATEGORIES[DIGITAL_PRODUCT_CATEGORIES.length - 1]
   );
 }
+
+const getCategoryMeta = getDigitalCategoryMeta;
 
 function isValidSafeHttpsUrl(raw?: string): boolean {
   if (!raw || !raw.trim()) return true;
@@ -166,6 +172,13 @@ interface DigitalProductsPanelProps {
     product: DigitalProductRecord
   ) => Promise<string | null> | string | null;
   onFetchSecret: (productId: string) => Promise<DigitalProductSecret | null>;
+  initialCategory?: DigitalProductCategory | 'all';
+  categoryNonce?: number;
+  openCreateNonce?: number;
+  defaultCreateCategory?: DigitalProductCategory;
+  focusProductId?: string | null;
+  focusNonce?: number;
+  onNotify?: (msg: string, tone?: 'positive' | 'negative' | 'neutral') => void;
 }
 
 type DigitalSubTab = 'browse' | 'purchases' | 'sell';
@@ -185,11 +198,20 @@ export function DigitalProductsPanel({
   onDeleteProduct,
   onPurchaseProduct,
   onFetchSecret,
+  initialCategory,
+  categoryNonce,
+  openCreateNonce,
+  defaultCreateCategory,
+  focusProductId,
+  focusNonce,
+  onNotify,
 }: DigitalProductsPanelProps) {
   const isEn = lang === 'en';
   const [subTab, setSubTab] = useState<DigitalSubTab>('browse');
   const [searchQuery, setSearchQuery] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<DigitalProductCategory | 'all'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<DigitalProductCategory | 'all'>(
+    initialCategory ?? 'all'
+  );
   const [sortMode, setSortMode] = useState<SortMode>('newest');
 
   // Modals
@@ -210,7 +232,9 @@ export function DigitalProductsPanel({
 
   // Create form state
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<DigitalProductCategory>('template');
+  const [category, setCategory] = useState<DigitalProductCategory>(
+    defaultCreateCategory ?? (initialCategory && initialCategory !== 'all' ? initialCategory : 'ebook')
+  );
   const [description, setDescription] = useState('');
   const [priceInput, setPriceInput] = useState('15');
   const [coverImage, setCoverImage] = useState<string | undefined>(undefined);
@@ -222,6 +246,24 @@ export function DigitalProductsPanel({
   const [createError, setCreateError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => {
+    if (initialCategory !== undefined) {
+      setCategoryFilter(initialCategory);
+      setSubTab('browse');
+    }
+  }, [initialCategory, categoryNonce]);
+
+  useEffect(() => {
+    if (openCreateNonce && openCreateNonce > 0) {
+      if (defaultCreateCategory) {
+        setCategory(defaultCreateCategory);
+      } else if (initialCategory && initialCategory !== 'all') {
+        setCategory(initialCategory);
+      }
+      setShowCreateModal(true);
+    }
+  }, [openCreateNonce, defaultCreateCategory, initialCategory]);
+
   const purchasedOrders = useMemo(
     () => orders.filter((o) => o.buyerUid === currentMemberUid),
     [orders, currentMemberUid]
@@ -230,6 +272,40 @@ export function DigitalProductsPanel({
     () => new Set(purchasedOrders.map((o) => o.productId)),
     [purchasedOrders]
   );
+  const lastFocusNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!focusProductId || !focusNonce) return;
+    if (lastFocusNonceRef.current === focusNonce) return;
+    const match = products.find((p) => p.id === focusProductId);
+    if (!match) return;
+    lastFocusNonceRef.current = focusNonce;
+    if (match.sellerUid === currentMemberUid) {
+      setSubTab('sell');
+    } else if (purchasedProductIds.has(match.id)) {
+      setSubTab('purchases');
+      if (!unlockedSecrets[match.id]) {
+        setLoadingSecretId(match.id);
+        setSecretErrorId(null);
+        void onFetchSecret(match.id)
+          .then((sec) => {
+            if (sec) {
+              setUnlockedSecrets((prev) => ({ ...prev, [match.id]: sec }));
+            } else {
+              setSecretErrorId(match.id);
+            }
+          })
+          .catch(() => setSecretErrorId(match.id))
+          .finally(() => setLoadingSecretId(null));
+      }
+    } else {
+      setCategoryFilter('all');
+      setSubTab('browse');
+      setBuyError(null);
+      setBuyingProduct(match);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusProductId, focusNonce, products, purchasedProductIds, currentMemberUid]);
   const myProducts = useMemo(
     () => products.filter((p) => p.sellerUid === currentMemberUid),
     [products, currentMemberUid]
@@ -629,7 +705,7 @@ export function DigitalProductsPanel({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4">
               {filteredProducts.map((product) => {
                 const meta = getCategoryMeta(product.category);
                 const CatIcon = meta.icon;
@@ -723,6 +799,13 @@ export function DigitalProductsPanel({
 
                       {isSeller ? (
                         <div className="flex items-center gap-2">
+                          <ShareLinkButton
+                            url={buildShareProductUrl(product.id)}
+                            isEn={isEn}
+                            iconOnly
+                            label={isEn ? 'Share product link' : 'مشاركة رابط المنتج'}
+                            onCopied={onNotify}
+                          />
                           <button
                             type="button"
                             onClick={() => setSubTab('sell')}
@@ -742,19 +825,35 @@ export function DigitalProductsPanel({
                           )}
                         </div>
                       ) : isPurchased ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSubTab('purchases');
-                            void handleUnlockSecret(product.id);
-                          }}
-                          className="w-full min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                        >
-                          <Unlock className="w-4 h-4" />
-                          <span>{isEn ? 'Owned · Open Download' : 'مملوك · افتح التحميل'}</span>
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <ShareLinkButton
+                            url={buildShareProductUrl(product.id)}
+                            isEn={isEn}
+                            iconOnly
+                            label={isEn ? 'Share product link' : 'مشاركة رابط المنتج'}
+                            onCopied={onNotify}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSubTab('purchases');
+                              void handleUnlockSecret(product.id);
+                            }}
+                            className="flex-1 min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <Unlock className="w-4 h-4" />
+                            <span>{isEn ? 'Owned · Open Download' : 'مملوك · افتح التحميل'}</span>
+                          </button>
+                        </div>
                       ) : (
                         <div className="flex items-center gap-2">
+                          <ShareLinkButton
+                            url={buildShareProductUrl(product.id)}
+                            isEn={isEn}
+                            iconOnly
+                            label={isEn ? 'Share product link' : 'مشاركة رابط المنتج'}
+                            onCopied={onNotify}
+                          />
                           <button
                             type="button"
                             disabled={!product.active}
@@ -912,7 +1011,7 @@ export function DigitalProductsPanel({
       {subTab === 'sell' && (
         <div className="space-y-5">
           {/* Seller KPIs */}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4">
               <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
                 {isEn ? 'Products' : 'منتجاتي'}
@@ -1403,14 +1502,21 @@ export function DigitalProductsPanel({
               <p className="text-xs font-bold text-red-600 dark:text-red-400">{buyError}</p>
             )}
 
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setBuyingProduct(null)}
-                className="min-h-[40px] px-4 rounded-xl border border-zinc-200 dark:border-[#333] text-xs font-bold text-zinc-700 dark:text-zinc-300 cursor-pointer"
-              >
-                {isEn ? 'Cancel' : 'إلغاء'}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <ShareLinkButton
+                url={buildShareProductUrl(buyingProduct.id)}
+                isEn={isEn}
+                label={isEn ? 'Copy Link' : 'نسخ الرابط'}
+                onCopied={onNotify}
+              />
+              <div className="flex items-center gap-2 ms-auto">
+                <button
+                  type="button"
+                  onClick={() => setBuyingProduct(null)}
+                  className="min-h-[40px] px-4 rounded-xl border border-zinc-200 dark:border-[#333] text-xs font-bold text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                >
+                  {isEn ? 'Cancel' : 'إلغاء'}
+                </button>
               <button
                 type="button"
                 disabled={
@@ -1424,6 +1530,7 @@ export function DigitalProductsPanel({
                   {isEn ? 'Pay & Unlock Link' : 'دفع وفتح رابط التحميل'}
                 </span>
               </button>
+              </div>
             </div>
           </div>
         </div>

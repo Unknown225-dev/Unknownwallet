@@ -46,14 +46,19 @@ import {
 } from '../i18n';
 import { formatU, roundU } from '../storage';
 import {
+  ADMIN_ELGAMED_TITLE_ID,
   BACKSTAGE_PACK_ASSETS,
   COLLECTIBLE_67_ID,
   COMMUNITY_POLLS,
   DEFAULT_FACE,
   getStoreItemById,
   MYSTERY_DROP_PRICE,
+  PUBLIC_STORE_CATALOG,
   STORE_CATALOG,
   StoreCatalogItem,
+  VERIFIED_BLUE_BADGE_ID,
+  VERIFIED_BLUE_BADGE_PRICE,
+  VERIFIED_GOLD_BADGE_ID,
 } from '../storeCatalog';
 import {
   AppLanguage,
@@ -71,7 +76,7 @@ import {
   DigitalProductsPanel,
 } from './DigitalProductsPanel';
 import { Figure67ThreeD } from './Figure67ThreeD';
-import { ProfileBadgeList } from './ProfileBadges';
+import { ProfileBadgeList, VerifiedCheckBadge } from './ProfileBadges';
 
 export type HubSection = 'shop' | 'digital' | 'locker' | 'community' | 'perks';
 type ShopFilter = 'all' | 'starter' | 'mid' | 'rare' | 'limited';
@@ -306,7 +311,7 @@ export function StoreCommunityHub({
     URL.revokeObjectURL(url);
   };
 
-  const filteredShopItems = STORE_CATALOG.filter((item) => {
+  const filteredShopItems = PUBLIC_STORE_CATALOG.filter((item) => {
     if (shopFilter === 'limited') {
       return Boolean(item.maxStock || item.seasonalEndsAtMs);
     }
@@ -315,6 +320,11 @@ export function StoreCommunityHub({
     }
     return true;
   });
+
+  const verifiedBlueItem = getStoreItemById(VERIFIED_BLUE_BADGE_ID);
+  const ownsVerifiedBlue = cosmetics.ownedItems.includes(VERIFIED_BLUE_BADGE_ID);
+  const canAffordVerifiedBlue =
+    Boolean(user.isAdmin) || uollarBalance >= VERIFIED_BLUE_BADGE_PRICE;
 
   const activePinnedNotes = community.posts.filter(
     (p) => p.kind === 'pinned_note' && (!p.expiresAtMs || p.expiresAtMs > nowMs)
@@ -741,18 +751,77 @@ export function StoreCommunityHub({
             )}
           </section>
 
+          {/* Blue Verification Badge Spotlight */}
+          {verifiedBlueItem && (
+            <section className="rounded-2xl border border-sky-500/40 bg-gradient-to-l from-sky-500/10 via-white to-sky-500/5 dark:from-sky-500/15 dark:via-[#0d1117] dark:to-sky-950/30 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-4 min-w-0">
+                <div className="w-12 h-12 rounded-2xl bg-sky-500/15 border border-sky-400/40 flex items-center justify-center shrink-0">
+                  <VerifiedCheckBadge variant="blue" lang={lang} />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-base sm:text-lg font-extrabold text-zinc-950 dark:text-white">
+                      {isEn ? 'Official Blue Verification Badge' : 'علامة التوثيق الزرقاء الرسمية'}
+                    </h3>
+                    <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[11px] font-bold">
+                      {isEn ? 'Permanent' : 'مدى الحياة'}
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                    {isEn
+                      ? 'Stand out with the blue verified checkmark next to your name everywhere across uwallet, friends, and community.'
+                      : 'احصل على علامة التوثيق الزرقاء بجانب اسمك في المحفظة والأصدقاء والمجتمع بشكل دائم.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+                <span
+                  dir="ltr"
+                  className="font-mono-num text-lg font-extrabold text-sky-700 dark:text-sky-300"
+                >
+                  {formatU(VERIFIED_BLUE_BADGE_PRICE)} uollar
+                </span>
+                {ownsVerifiedBlue ? (
+                  <span className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-sky-500/15 border border-sky-400/40 text-sky-700 dark:text-sky-300 text-xs font-bold">
+                    <Check className="w-4 h-4" />
+                    <span>{isEn ? 'Verified' : 'حسابك موثّق'}</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!canAffordVerifiedBlue}
+                    onClick={() => handleBuyClick(verifiedBlueItem)}
+                    className="min-h-[42px] px-5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs sm:text-sm font-bold transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <VerifiedCheckBadge variant="blue" compact lang={lang} />
+                    <span>
+                      {canAffordVerifiedBlue
+                        ? isEn
+                          ? 'Get Verified'
+                          : 'شراء التوثيق'
+                        : isEn
+                        ? 'Need 5,000 uollar'
+                        : 'الرصيد غير كافٍ'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+
           {/* Price Ladder & Category Filters */}
           <div className="flex flex-wrap items-center gap-2">
             {[
               {
                 id: 'all',
                 label: isEn
-                  ? `All Items (${STORE_CATALOG.length})`
-                  : `كل العناصر (${STORE_CATALOG.length})`,
+                  ? `All Items (${PUBLIC_STORE_CATALOG.length})`
+                  : `كل العناصر (${PUBLIC_STORE_CATALOG.length})`,
               },
               { id: 'starter', label: isEn ? 'Starter (10-20 uollar)' : 'رخيصة (10-20 uollar)' },
               { id: 'mid', label: isEn ? 'Mid Tier (30-60 uollar)' : 'متوسطة (30-60 uollar)' },
-              { id: 'rare', label: isEn ? 'Rare (67-100 uollar)' : 'نادرة (67-100 uollar)' },
+              { id: 'rare', label: isEn ? 'Rare & Verified (67-5000 uollar)' : 'نادرة وتوثيق (67-5000 uollar)' },
               { id: 'limited', label: isEn ? 'Limited & Seasonal' : 'محدودة وموسمية' },
             ].map((f) => (
               <button
@@ -771,7 +840,7 @@ export function StoreCommunityHub({
           </div>
 
           {/* Store Catalog Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4">
             {filteredShopItems.map((rawItem) => {
               const item = getStoreItemLocalized(rawItem, lang);
               const isOwnedPermanent =
@@ -1048,10 +1117,12 @@ export function StoreCommunityHub({
                   </p>
                   {equippedTitleText && (
                     <p
-                      className={`text-xs font-semibold ${
-                        cosmetics.equippedAccent === 'crimson'
-                          ? 'text-red-700 dark:text-red-300'
-                          : 'text-zinc-600 dark:text-zinc-300'
+                      className={`text-xs ${
+                        cosmetics.equippedTitleId === ADMIN_ELGAMED_TITLE_ID
+                          ? 'font-extrabold text-amber-600 dark:text-amber-400 tracking-wide'
+                          : cosmetics.equippedAccent === 'crimson'
+                          ? 'font-semibold text-red-700 dark:text-red-300'
+                          : 'font-semibold text-zinc-600 dark:text-zinc-300'
                       }`}
                     >
                       {equippedTitleText}
@@ -1146,7 +1217,13 @@ export function StoreCommunityHub({
                             : 'bg-white dark:bg-[#151515] text-zinc-700 dark:text-zinc-300 border-zinc-300 dark:border-[#2a2a2a] hover:border-zinc-500'
                         }`}
                       >
-                        <span>{b.badgeSymbol}</span>
+                        {b.id === VERIFIED_GOLD_BADGE_ID ? (
+                          <VerifiedCheckBadge variant="gold" compact lang={lang} />
+                        ) : b.id === VERIFIED_BLUE_BADGE_ID ? (
+                          <VerifiedCheckBadge variant="blue" compact lang={lang} />
+                        ) : (
+                          <span>{b.badgeSymbol}</span>
+                        )}
                         <span>{b.badgeCode}</span>
                         {active && <Check className="w-3.5 h-3.5" />}
                       </button>

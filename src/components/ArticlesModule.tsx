@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -30,6 +30,8 @@ import {
   ArticleTitleFont,
   ArticleVisibility,
 } from '../types';
+import { buildShareArticleUrl } from '../shareLinks';
+import { ShareLinkButton } from './ShareLinkButton';
 import { UserAvatar } from './UserAvatar';
 
 export const ARTICLE_MIN_WORDS = 30;
@@ -291,15 +293,104 @@ export const ARTICLE_CATEGORIES: {
   id: ArticleCategory;
   ar: string;
   en: string;
+  badgeClass: string;
 }[] = [
-  { id: 'science', ar: 'علوم', en: 'Science' },
-  { id: 'programming', ar: 'برمجة وتقنية', en: 'Programming' },
-  { id: 'math', ar: 'رياضيات', en: 'Math' },
-  { id: 'physics', ar: 'فيزياء', en: 'Physics' },
-  { id: 'history', ar: 'تاريخ', en: 'History' },
-  { id: 'religion', ar: 'دين ومعرفة', en: 'Faith & Knowledge' },
-  { id: 'self_dev', ar: 'تطوير ذات', en: 'Self-Dev' },
-  { id: 'other', ar: 'عام / أخرى', en: 'General' },
+  {
+    id: 'satirical',
+    ar: 'ساخر',
+    en: 'Satirical',
+    badgeClass: 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-400/40',
+  },
+  {
+    id: 'science',
+    ar: 'علمي',
+    en: 'Science',
+    badgeClass: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-400/40',
+  },
+  {
+    id: 'news',
+    ar: 'إخباري وتقارير',
+    en: 'News',
+    badgeClass: 'bg-red-500/15 text-red-700 dark:text-red-300 border-red-400/40',
+  },
+  {
+    id: 'opinion',
+    ar: 'رأي وتحليل',
+    en: 'Opinion',
+    badgeClass: 'bg-sky-500/15 text-sky-800 dark:text-sky-300 border-sky-400/40',
+  },
+  {
+    id: 'literary',
+    ar: 'أدبي وقصص',
+    en: 'Literary',
+    badgeClass: 'bg-purple-500/15 text-purple-800 dark:text-purple-300 border-purple-400/40',
+  },
+  {
+    id: 'educational',
+    ar: 'تعليمي ودروس',
+    en: 'Educational',
+    badgeClass: 'bg-teal-500/15 text-teal-800 dark:text-teal-300 border-teal-400/40',
+  },
+  {
+    id: 'programming',
+    ar: 'برمجة وتقنية',
+    en: 'Tech & Code',
+    badgeClass: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 border-indigo-400/40',
+  },
+  {
+    id: 'math',
+    ar: 'رياضيات',
+    en: 'Math',
+    badgeClass: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-300 border-cyan-400/40',
+  },
+  {
+    id: 'physics',
+    ar: 'فيزياء',
+    en: 'Physics',
+    badgeClass: 'bg-blue-500/15 text-blue-800 dark:text-blue-300 border-blue-400/40',
+  },
+  {
+    id: 'history',
+    ar: 'تاريخ',
+    en: 'History',
+    badgeClass: 'bg-orange-500/15 text-orange-800 dark:text-orange-300 border-orange-400/40',
+  },
+  {
+    id: 'culture',
+    ar: 'ثقافة وفنون',
+    en: 'Culture',
+    badgeClass: 'bg-pink-500/15 text-pink-800 dark:text-pink-300 border-pink-400/40',
+  },
+  {
+    id: 'sports',
+    ar: 'رياضة',
+    en: 'Sports',
+    badgeClass: 'bg-lime-500/15 text-lime-800 dark:text-lime-300 border-lime-400/40',
+  },
+  {
+    id: 'economy',
+    ar: 'اقتصاد وأعمال',
+    en: 'Economy',
+    badgeClass: 'bg-yellow-500/15 text-yellow-800 dark:text-yellow-300 border-yellow-400/40',
+  },
+  {
+    id: 'religion',
+    ar: 'دين ومعرفة',
+    en: 'Faith & Knowledge',
+    badgeClass: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-400/40',
+  },
+  {
+    id: 'self_dev',
+    ar: 'تطوير ذات',
+    en: 'Self-Dev',
+    badgeClass: 'bg-violet-500/15 text-violet-800 dark:text-violet-300 border-violet-400/40',
+  },
+  {
+    id: 'other',
+    ar: 'عام / أخرى',
+    en: 'General',
+    badgeClass: 'bg-zinc-200 dark:bg-[#1e1e1e] text-zinc-800 dark:text-zinc-200 border-zinc-300/70 dark:border-[#2e2e2e]',
+  },
 ];
 
 export function getArticleCategoryLabel(
@@ -308,6 +399,14 @@ export function getArticleCategoryLabel(
 ): string {
   const found = ARTICLE_CATEGORIES.find((c) => c.id === category);
   return found ? (isEn ? found.en : found.ar) : isEn ? 'General' : 'عام';
+}
+
+export function getArticleCategoryBadgeClass(category: ArticleCategory): string {
+  const found = ARTICLE_CATEGORIES.find((c) => c.id === category);
+  return (
+    found?.badgeClass ??
+    'bg-zinc-200 dark:bg-[#1e1e1e] text-zinc-800 dark:text-zinc-200 border-zinc-300/70 dark:border-[#2e2e2e]'
+  );
 }
 
 export interface CreateArticleInput {
@@ -336,6 +435,9 @@ interface ArticlesModuleProps {
     nextVisibility: ArticleVisibility
   ) => Promise<string | null> | string | null;
   onDeleteArticle: (article: ArticleRecord) => Promise<string | null> | string | null;
+  initialArticleId?: string | null;
+  openArticleNonce?: number;
+  onNotify?: (msg: string, tone?: 'positive' | 'negative' | 'neutral') => void;
 }
 
 export function ArticlesModule({
@@ -348,12 +450,26 @@ export function ArticlesModule({
   onCreateArticle,
   onToggleVisibility,
   onDeleteArticle,
+  initialArticleId,
+  openArticleNonce,
+  onNotify,
 }: ArticlesModuleProps) {
   const isEn = lang === 'en';
   const [subTab, setSubTab] = useState<'explore' | 'mine' | 'write'>('explore');
   const [categoryFilter, setCategoryFilter] = useState<ArticleCategory | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [readingArticleId, setReadingArticleId] = useState<string | null>(null);
+  const lastHandledArticleNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!initialArticleId || !openArticleNonce) return;
+    if (lastHandledArticleNonceRef.current === openArticleNonce) return;
+    const exists = articles.some((a) => a.id === initialArticleId);
+    if (exists) {
+      lastHandledArticleNonceRef.current = openArticleNonce;
+      setReadingArticleId(initialArticleId);
+    }
+  }, [initialArticleId, openArticleNonce, articles]);
 
   // Composer state
   const [title, setTitle] = useState('');
@@ -394,12 +510,16 @@ export function ArticlesModule({
       if (a.visibility !== 'public') return false;
       if (categoryFilter !== 'all' && a.category !== categoryFilter) return false;
       if (q) {
+        const catAr = getArticleCategoryLabel(a.category, false).toLowerCase();
+        const catEn = getArticleCategoryLabel(a.category, true).toLowerCase();
         return (
           a.title.toLowerCase().includes(q) ||
           a.content.toLowerCase().includes(q) ||
           (a.byline ?? '').toLowerCase().includes(q) ||
           a.authorName.toLowerCase().includes(q) ||
-          a.authorUsername.toLowerCase().includes(q)
+          a.authorUsername.toLowerCase().includes(q) ||
+          catAr.includes(q) ||
+          catEn.includes(q)
         );
       }
       return true;
@@ -536,6 +656,9 @@ export function ArticlesModule({
     const safeCover =
       coverImage && isValidArticleCoverImage(coverImage) ? coverImage : undefined;
 
+    const slicedContent = cleanContent.slice(0, 20000);
+    const finalStats = analyzeArticleText(slicedContent);
+
     setIsPublishing(true);
     try {
       const err = await onCreateArticle({
@@ -544,11 +667,11 @@ export function ArticlesModule({
         byline: cleanByline || undefined,
         coverImage: safeCover,
         category,
-        content: cleanContent.slice(0, 20000),
+        content: slicedContent,
         visibility,
         sources: sources.length > 0 ? sources : undefined,
-        wordCount: stats.wordCount,
-        reward: stats.reward,
+        wordCount: finalStats.wordCount,
+        reward: finalStats.reward,
       });
       if (err) {
         setError(err);
@@ -621,6 +744,15 @@ export function ArticlesModule({
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
+            {readingArticle.visibility === 'public' && (
+              <ShareLinkButton
+                url={buildShareArticleUrl(readingArticle.id)}
+                isEn={isEn}
+                label={isEn ? 'Share Link' : 'مشاركة الرابط'}
+                compact
+                onCopied={onNotify}
+              />
+            )}
             {isAuthor && (
               <button
                 type="button"
@@ -686,7 +818,11 @@ export function ArticlesModule({
             <div className="space-y-3 border-b border-zinc-200 dark:border-[#222222] pb-5">
               <div className="flex flex-wrap items-center gap-2">
                 {!hasCover && (
-                  <span className="px-2.5 py-1 rounded-lg bg-zinc-200 dark:bg-[#1e1e1e] text-zinc-800 dark:text-zinc-200 text-[11px] font-bold">
+                  <span
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold ${getArticleCategoryBadgeClass(
+                      readingArticle.category
+                    )}`}
+                  >
                     {getArticleCategoryLabel(readingArticle.category, isEn)}
                   </span>
                 )}
@@ -927,7 +1063,7 @@ export function ArticlesModule({
               }
               className="min-h-[42px] px-3 rounded-xl bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] text-sm text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
             >
-              <option value="all">{isEn ? 'All Fields' : 'جميع المجالات'}</option>
+              <option value="all">{isEn ? 'All Types & Fields' : 'جميع الأنواع والمجالات'}</option>
               {ARTICLE_CATEGORIES.map((c) => (
                 <option key={c.id} value={c.id}>
                   {isEn ? c.en : c.ar}
@@ -956,7 +1092,7 @@ export function ArticlesModule({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {publicArticles.map((article) => {
                 const hasCover = isValidArticleCoverImage(article.coverImage);
                 const fontCls = getArticleTitleFontClass(article.titleFont);
@@ -983,7 +1119,11 @@ export function ArticlesModule({
                       <div className="space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           {!hasCover ? (
-                            <span className="px-2 py-0.5 rounded-md bg-zinc-200 dark:bg-[#1e1e1e] text-zinc-800 dark:text-zinc-200 text-[10px] font-bold">
+                            <span
+                              className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${getArticleCategoryBadgeClass(
+                                article.category
+                              )}`}
+                            >
                               {getArticleCategoryLabel(article.category, isEn)}
                             </span>
                           ) : (
@@ -1044,14 +1184,24 @@ export function ArticlesModule({
                           </span>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => setReadingArticleId(article.id)}
-                          className="min-h-[36px] px-3 rounded-lg bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>{isEn ? 'Read' : 'قراءة'}</span>
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <ShareLinkButton
+                            url={buildShareArticleUrl(article.id)}
+                            isEn={isEn}
+                            iconOnly
+                            compact
+                            label={isEn ? 'Copy article link' : 'نسخ رابط المقال'}
+                            onCopied={onNotify}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setReadingArticleId(article.id)}
+                            className="min-h-[36px] px-3 rounded-lg bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>{isEn ? 'Read' : 'قراءة'}</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1176,6 +1326,16 @@ export function ArticlesModule({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {article.visibility === 'public' && (
+                      <ShareLinkButton
+                        url={buildShareArticleUrl(article.id)}
+                        isEn={isEn}
+                        iconOnly
+                        compact
+                        label={isEn ? 'Copy article link' : 'نسخ رابط المقال'}
+                        onCopied={onNotify}
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={() => setReadingArticleId(article.id)}
@@ -1382,14 +1542,34 @@ export function ArticlesModule({
                 />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-2 sm:col-span-2 lg:col-span-1">
                 <label className="block text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                  {isEn ? 'Field / Topic' : 'المجال / العلم'}
+                  {isEn ? 'Article Type / Category' : 'نوع المقال / المجال'}
                 </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {ARTICLE_CATEGORIES.slice(0, 8).map((c) => {
+                    const selected = category === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setCategory(c.id)}
+                        className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors truncate cursor-pointer ${
+                          selected
+                            ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                            : 'bg-white dark:bg-[#141414] text-zinc-700 dark:text-zinc-300 border-zinc-300 dark:border-[#2c2c2c] hover:border-zinc-950 dark:hover:border-white/60'
+                        }`}
+                      >
+                        {isEn ? c.en : c.ar}
+                      </button>
+                    );
+                  })}
+                </div>
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value as ArticleCategory)}
-                  className="w-full min-h-[48px] px-3 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2c2c2c] text-sm text-zinc-950 dark:text-white focus:outline-none focus:border-emerald-500"
+                  aria-label={isEn ? 'More article categories' : 'كل أنواع المقالات والمجالات'}
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2c2c2c] text-xs font-semibold text-zinc-900 dark:text-white focus:outline-none focus:border-emerald-500"
                 >
                   {ARTICLE_CATEGORIES.map((c) => (
                     <option key={c.id} value={c.id}>

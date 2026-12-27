@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" type="image/png" href="/app-icon.png" />
     <link rel="apple-touch-icon" href="/app-icon.png" />
     <title>uwallet ·‿· — محفظة U والمهام</title>
@@ -30,9 +30,14 @@
           var prefs = raw ? JSON.parse(raw) : null;
           var lang = prefs && prefs.language === 'en' ? 'en' : 'ar';
           var theme = prefs && prefs.theme === 'light' ? 'light' : 'dark';
+          var fontSize =
+            prefs && (prefs.fontSize === 'small' || prefs.fontSize === 'large')
+              ? prefs.fontSize
+              : 'normal';
           var root = document.documentElement;
           root.lang = lang;
           root.dir = lang === 'en' ? 'ltr' : 'rtl';
+          root.dataset.fontSize = fontSize;
           if (theme === 'dark') {
             root.classList.add('dark');
           } else {

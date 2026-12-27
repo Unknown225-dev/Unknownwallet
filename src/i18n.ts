@@ -156,7 +156,7 @@ export function getTierLabelLocalized(tier: PriceTier, lang: AppLanguage): strin
       case 'mid':
         return 'Mid · Identity & Voice (30-60 uollar)';
       case 'rare':
-        return 'Rare · Long-Term Goal (67-100 uollar)';
+        return 'Rare & Verified (67-5000 uollar)';
     }
   }
   switch (tier) {
@@ -165,7 +165,7 @@ export function getTierLabelLocalized(tier: PriceTier, lang: AppLanguage): strin
     case 'mid':
       return 'متوسط · تميّز وتفاعل (30-60 uollar)';
     case 'rare':
-      return 'نادر · هدف طويل المدى (67-100 uollar)';
+      return 'نادر · وتوثيق (67-5000 uollar)';
   }
 }
 
@@ -302,6 +302,19 @@ const STORE_EN_COPY: Record<
     name: 'Title: ·‿· Legend',
     subtitle: 'Rarest permanent title displayed below your handle across wallet and community',
     titleText: '·‿· Legend',
+  },
+  badge_verified_blue: {
+    name: 'Blue Verification Badge',
+    subtitle: 'Official blue verified checkmark shown beside your name across wallet, friends, and community forever',
+  },
+  badge_verified_gold: {
+    name: 'Gold Verification Badge (Admin)',
+    subtitle: 'Exclusive gold verification seal reserved for platform leadership',
+  },
+  title_elgamed: {
+    name: 'Title: Elgamed',
+    subtitle: 'Exclusive admin title displayed below the name across wallet and community',
+    titleText: 'Elgamed',
   },
 };
 

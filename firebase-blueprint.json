@@ -297,7 +297,12 @@
           "maxLength": 64
         },
         "badges": {
-          "type": "array"
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "string",
+            "maxLength": 24
+          }
         },
         "frame": {
           "type": "string",
@@ -886,7 +891,7 @@
         "coverImage": { "type": "string", "maxLength": 48000 },
         "titleFont": { "type": "string", "enum": ["default", "amiri", "kufi", "ruqaa", "changa", "tajawal", "pixel"] },
         "title": { "type": "string" },
-        "category": { "type": "string", "enum": ["science", "programming", "math", "physics", "history", "religion", "self_dev", "other"] },
+        "category": { "type": "string", "enum": ["satirical", "science", "news", "opinion", "literary", "educational", "programming", "math", "physics", "history", "culture", "sports", "economy", "religion", "self_dev", "other"] },
         "content": { "type": "string" },
         "sources": {
           "type": "array",
@@ -1042,7 +1047,7 @@
         "sellerUsername": { "type": "string", "maxLength": 64 },
         "sellerAvatar": { "type": "string", "maxLength": 32000 },
         "title": { "type": "string", "maxLength": 100 },
-        "category": { "type": "string", "enum": ["ebook", "template", "course", "software", "media", "resource", "other"] },
+        "category": { "type": "string", "enum": ["ebook", "booklet", "template", "course", "software", "media", "resource", "other"] },
         "description": { "type": "string", "maxLength": 1000 },
         "priceUollar": { "type": "number" },
         "coverImage": { "type": "string", "maxLength": 48000 },
@@ -1075,7 +1080,7 @@
         "id": { "type": "string", "maxLength": 128 },
         "productId": { "type": "string", "maxLength": 128 },
         "title": { "type": "string", "maxLength": 100 },
-        "category": { "type": "string", "enum": ["ebook", "template", "course", "software", "media", "resource", "other"] },
+        "category": { "type": "string", "enum": ["ebook", "booklet", "template", "course", "software", "media", "resource", "other"] },
         "buyerUid": { "type": "string", "maxLength": 128 },
         "buyerName": { "type": "string", "maxLength": 100 },
         "buyerUsername": { "type": "string", "maxLength": 64 },
@@ -1092,7 +1097,7 @@
     },
     "DevGame": {
       "title": "DevGame",
-      "description": "Public listing for a user-coded lightweight game priced according to its programming language.",
+      "description": "Public listing for a user-uploaded app or game (APK, EXE, or source code) priced in uollar.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -1101,6 +1106,8 @@
         "sellerUsername": { "type": "string", "maxLength": 64 },
         "sellerAvatar": { "type": "string", "maxLength": 32000 },
         "title": { "type": "string", "maxLength": 100 },
+        "itemType": { "type": "string", "enum": ["game", "app"] },
+        "releaseFormat": { "type": "string", "enum": ["apk", "exe", "both", "source"] },
         "language": { "type": "string", "enum": ["html_js", "typescript", "python", "lua", "gdscript", "csharp", "cpp", "scratch", "other"] },
         "description": { "type": "string", "maxLength": 1000 },
         "controlsNote": { "type": "string", "maxLength": 500 },
@@ -1115,6 +1122,11 @@
         "apkVersion": { "type": "string", "maxLength": 32 },
         "apkPackageName": { "type": "string", "maxLength": 120 },
         "apkSha256": { "type": "string", "maxLength": 64, "pattern": "^[a-fA-F0-9]{64}$" },
+        "hasExe": { "type": "boolean" },
+        "exeFileName": { "type": "string", "maxLength": 120 },
+        "exeSizeBytes": { "type": "integer" },
+        "exeVersion": { "type": "string", "maxLength": 32 },
+        "exeSha256": { "type": "string", "maxLength": 64, "pattern": "^[a-fA-F0-9]{64}$" },
         "active": { "type": "boolean" },
         "salesCount": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -1124,7 +1136,7 @@
     },
     "DevGameSecret": {
       "title": "DevGameSecret",
-      "description": "Protected source code, download link, and Android APK link for a user-coded game, readable only by seller, site owner, or verified buyers.",
+      "description": "Protected source code, download link, Android APK link, and Windows EXE link for a user-uploaded app or game.",
       "type": "object",
       "properties": {
         "gameId": { "type": "string", "maxLength": 128 },
@@ -1132,6 +1144,7 @@
         "sourceCode": { "type": "string", "maxLength": 60000 },
         "downloadUrl": { "type": "string", "maxLength": 400 },
         "apkUrl": { "type": "string", "maxLength": 400 },
+        "exeUrl": { "type": "string", "maxLength": 400 },
         "accessNote": { "type": "string", "maxLength": 500 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

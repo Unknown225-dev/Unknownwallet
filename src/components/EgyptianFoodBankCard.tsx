@@ -69,15 +69,15 @@ export function EgyptianFoodBankCard({
 
       <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
         {isEn
-          ? `Open the official Egyptian Food Bank General Donation page, complete your donation, and return here to confirm with the mandatory oath to receive +${formatU(EFB_DONATION_REWARD)} U.`
-          : `افتح صفحة التبرع العام الرسمية لبنك الطعام المصري، وبعد إتمام تبرعك عُد هنا واضغط على تأكيد التبرع لاستلام +${formatU(EFB_DONATION_REWARD)} U بعد تأكيد القسم.`}
+          ? `Open the official Egyptian Food Bank General Donation page, complete your donation, and return here to confirm it and receive +${formatU(EFB_DONATION_REWARD)} U.`
+          : `افتح صفحة التبرع العام الرسمية لبنك الطعام المصري، وبعد إتمام تبرعك عُد هنا واضغط على تأكيد التبرع لاستلام +${formatU(EFB_DONATION_REWARD)} U.`}
       </p>
 
       {hasOpenedDonationPage && (
         <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
           {isEn
             ? 'Donation link opened — once you finish donating, click below to confirm and claim your reward.'
-            : 'تم فتح صفحة بنك الطعام المصري — بعد إتمام التبرع اضغط الزر أدناه لتأكيد القسم واستلام المكافأة.'}
+            : 'تم فتح صفحة بنك الطعام المصري — بعد إتمام التبرع اضغط الزر أدناه لتأكيد التبرع واستلام المكافأة.'}
         </p>
       )}
 
