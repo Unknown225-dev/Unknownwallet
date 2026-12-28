@@ -67,6 +67,7 @@ import { ConditionalTransfersPanel } from './components/ConditionalTransfersPane
 import { ConvertUollarModal } from './components/ConvertUollarModal';
 import { AppShareCard } from './components/AppShareCard';
 import { EgyptianFoodBankCard } from './components/EgyptianFoodBankCard';
+import { GazaReliefCard } from './components/GazaReliefCard';
 import { FeedbackModule } from './components/FeedbackModule';
 import { Figure67ThreeD } from './components/Figure67ThreeD';
 import {
@@ -134,6 +135,7 @@ import {
 } from './components/DigitalProductsPanel';
 import { UStoreHub } from './components/UStoreHub';
 import { TasbihModule } from './components/TasbihModule';
+import { QuranSpinWheelModule } from './components/QuranSpinWheelModule';
 import {
   TaskPhotoVerifyModal,
   TaskVerifyMethod,
@@ -242,6 +244,7 @@ import {
   APP_PUBLIC_SHARE_URL,
   APP_SHARE_REWARD,
   EFB_DONATION_REWARD,
+  GAZA_RELIEF_REWARD,
   formatU,
   getGameRewardForBalance,
   getPrayerRewardForBalance,
@@ -1736,7 +1739,7 @@ export default function App() {
 
   // Prayers + Oath Flow
   const handleRequestCompletePrayer = (prayerKey: PrayerKey, label: string) => {
-    const reward = activeUser ? getPrayerRewardForBalance(activeUser.balance) : 25;
+    const reward = activeUser ? getPrayerRewardForBalance(activeUser.balance) : 55;
     playSoundEffect('tap', userPrefs.soundEnabled);
     setPendingOath({
       kind: 'prayer',
@@ -2397,6 +2400,17 @@ export default function App() {
     });
   };
 
+  const handleRequestClaimGazaRelief = () => {
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    setPendingOath({
+      kind: 'efb_donation',
+      label: isEn
+        ? 'Urgent Relief for Gaza - Egyptian Food Bank'
+        : 'إغاثة أهل غزة - بنك الطعام المصري',
+      reward: GAZA_RELIEF_REWARD,
+    });
+  };
+
   const myReferralUid =
     activeUser?.authProvider === 'google'
       ? activeUser.id.replace(/^google-/, '')
@@ -2813,8 +2827,14 @@ export default function App() {
 
     if (current.kind === 'efb_donation') {
       const cleanReward = roundU(current.reward);
+      const isGazaRelief =
+        current.label.includes('غزة') || current.label.includes('Gaza');
       const newTx = makeTransaction({
-        title: isEn
+        title: isGazaRelief
+          ? isEn
+            ? `Urgent Relief for Gaza - EFB (+${formatU(cleanReward)} U)`
+            : `إغاثة أهل غزة - بنك الطعام المصري (+${formatU(cleanReward)} U)`
+          : isEn
           ? 'Egyptian Food Bank Donation (+10,000 U)'
           : 'تبرع لبنك الطعام المصري (+10,000 U)',
         type: 'task',
@@ -2932,6 +2952,27 @@ export default function App() {
         : `تم خصم -${OATH_PENALTY} U لعدم التأكد`,
       'negative'
     );
+  };
+
+  // Quran Memorization Spin Wheel Bonus Handler (fixed bonus awarded once for assigned target only)
+  const handleAwardQuranMemorizedBonus = (
+    surah: { number: number; arabicName: string; startPage: number },
+    bonusU: number
+  ) => {
+    if (!activeUser || bonusU <= 0) return;
+    const rewardTx = makeTransaction({
+      title: isEn
+        ? `Memorized Surah ${surah.arabicName} (p. ${surah.startPage})`
+        : `حفظ سورة ${surah.arabicName} (صفحة ${surah.startPage})`,
+      type: 'task',
+      amount: bonusU,
+      note: 'quran_spin_wheel · pending_sync',
+    });
+    updateActiveUser((user) => ({
+      ...user,
+      balance: user.isAdmin ? user.balance : roundU(user.balance + bonusU),
+      transactions: [rewardTx, ...user.transactions],
+    }));
   };
 
   // Tasbih Handler
@@ -7563,12 +7604,16 @@ export default function App() {
   const currentGameReward = getGameRewardForBalance(activeUser.balance);
   const completedPrayersCount = Object.values(activeUser.prayers).filter(Boolean).length;
   const pendingTasksCount = activeUser.tasks.filter((t) => !t.completed).length;
-  const pendingIncomingConditionalCount = store.conditionalTransfers.filter(
+  const pendingIncomingConditional = store.conditionalTransfers.filter(
     (t) =>
       (t.toUserId === activeUser.id ||
         t.toUsername.toLowerCase() === activeUser.username.toLowerCase()) &&
       t.status === 'pending'
-  ).length;
+  );
+  const pendingIncomingConditionalCount = pendingIncomingConditional.length;
+  const pendingIncomingConditionalTotal = Math.round(
+    pendingIncomingConditional.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
+  );
 
   const activeCosmetics = normalizeCosmetics(activeUser.cosmetics);
   const equippedTitleText = getTitleTextLocalized(
@@ -7879,8 +7924,8 @@ export default function App() {
     deeni: {
       title: isEn ? 'Deeni' : 'ديني',
       subtitle: isEn
-        ? 'Daily five prayers & electronic tasbih'
-        : 'الصلوات الخمس والسبحة الإلكترونية',
+        ? 'Daily five prayers, Quran memorization wheel & electronic tasbih'
+        : 'الصلوات الخمس، عجلة حفظ القرآن، والسبحة الإلكترونية',
     },
     donations: {
       title: isEn ? 'Donations' : 'تبرعات',
@@ -8682,6 +8727,13 @@ export default function App() {
               onCompletePrayer={handleRequestCompletePrayer}
               onResetPrayersForTest={handleResetPrayersForTest}
             />
+            <QuranSpinWheelModule
+              userId={activeUser.id}
+              lang={currentLang}
+              defaultSoundEnabled={userPrefs.soundEnabled}
+              onAwardMemorizedBonus={handleAwardQuranMemorizedBonus}
+              onNotify={(msg, tone) => pushToast(msg, tone)}
+            />
             <TasbihModule
               tasbihTotal={activeUser.tasbihTotal}
               lang={currentLang}
@@ -8690,13 +8742,22 @@ export default function App() {
           </div>
         )}
 
-        {/* Donations Section (Egyptian Food Bank +10,000 U) */}
+        {/* Donations Section (Gaza Urgent Relief & Egyptian Food Bank +10,000 U) */}
         {activeTab === 'donations' && (
-          <EgyptianFoodBankCard
-            transactions={activeUser.transactions}
-            lang={currentLang}
-            onClaimReward={handleRequestClaimEfbDonation}
-          />
+          <div className="space-y-6">
+            <GazaReliefCard
+              userId={activeUser.id}
+              transactions={activeUser.transactions}
+              lang={currentLang}
+              onClaimReward={handleRequestClaimGazaRelief}
+              onNotify={(msg, tone) => pushToast(msg, tone)}
+            />
+            <EgyptianFoodBankCard
+              transactions={activeUser.transactions}
+              lang={currentLang}
+              onClaimReward={handleRequestClaimEfbDonation}
+            />
+          </div>
         )}
 
         {/* Tasks & Habit Challenges Section */}

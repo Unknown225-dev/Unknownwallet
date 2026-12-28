@@ -26,6 +26,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Unsubscribe,
@@ -79,12 +80,16 @@ import {
   GroupRecord,
   GroupTaskRecord,
   MemberProfile,
+  PointsLedgerEntry,
+  PointsLedgerStatus,
+  PointsLedgerType,
   PollVoteRecord,
   QuizQuestion,
   QuizQuestionType,
   QuizRecord,
   ReferralRecord,
   TransactionRecord,
+  UollarWalletState,
   UserAccount,
 } from './types';
 
@@ -3865,3 +3870,374 @@ export async function markReferralPaidFirestore(referredUid: string): Promise<vo
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+// === ATOMIC POINTS / UOLLAR WALLET & LEDGER ===
+
+const VALID_POINTS_LEDGER_TYPES: ReadonlyArray<PointsLedgerType> = [
+  'earn',
+  'spend',
+  'bonus',
+  'adjustment',
+  'refund',
+];
+
+const VALID_POINTS_LEDGER_STATUSES: ReadonlyArray<PointsLedgerStatus> = [
+  'completed',
+  'pending',
+  'reversed',
+];
+
+function mapPointsWalletDoc(row: Record<string, unknown>): UollarWalletState {
+  return {
+    currentBalance: Math.round(Number(row.currentBalance ?? 0)),
+    pendingBalance: Math.max(0, Math.round(Number(row.pendingBalance ?? 0))),
+    totalEarned: Math.max(0, Math.round(Number(row.totalEarned ?? 0))),
+    totalSpent: Math.max(0, Math.round(Number(row.totalSpent ?? 0))),
+    lastUpdated: tsToIso(row.lastUpdated ?? row.updatedAt),
+  };
+}
+
+function mapPointsLedgerDoc(id: string, row: Record<string, unknown>): PointsLedgerEntry {
+  const rawType = String(row.type || 'earn') as PointsLedgerType;
+  const type: PointsLedgerType = VALID_POINTS_LEDGER_TYPES.includes(rawType)
+    ? rawType
+    : 'earn';
+  const rawStatus = String(row.status || 'completed') as PointsLedgerStatus;
+  const status: PointsLedgerStatus = VALID_POINTS_LEDGER_STATUSES.includes(rawStatus)
+    ? rawStatus
+    : 'completed';
+  return {
+    id: typeof row.id === 'string' && row.id ? row.id : id,
+    type,
+    amount: Math.trunc(Number(row.amount ?? 0)),
+    title: typeof row.title === 'string' ? row.title : '',
+    note: typeof row.note === 'string' ? row.note : '',
+    timestamp: tsToIso(row.timestamp ?? row.createdAt),
+    status,
+    ...(typeof row.reversesId === 'string' && row.reversesId
+      ? { reversesId: row.reversesId }
+      : {}),
+    ...(typeof row.reversedById === 'string' && row.reversedById
+      ? { reversedById: row.reversedById }
+      : {}),
+    ...(typeof row.allowNegative === 'boolean'
+      ? { allowNegative: row.allowNegative }
+      : {}),
+  };
+}
+
+export function subscribePointsWalletState(
+  uid: string,
+  onUpdate: (wallet: UollarWalletState | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const safeUid = sanitizeSafeId(uid);
+  const stateRef = doc(db, 'wallets', safeUid, 'points_wallet', 'state');
+  return onSnapshot(
+    stateRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      onUpdate(mapPointsWalletDoc(snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      console.warn('Points wallet subscription warning:', error);
+      onError?.(error);
+    }
+  );
+}
+
+export function subscribePointsLedger(
+  uid: string,
+  onUpdate: (entries: PointsLedgerEntry[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const safeUid = sanitizeSafeId(uid);
+  const q = query(
+    collection(db, 'wallets', safeUid, 'points_ledger'),
+    orderBy('timestamp', 'desc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) =>
+        mapPointsLedgerDoc(d.id, d.data() as Record<string, unknown>)
+      );
+      onUpdate(list);
+    },
+    (error) => {
+      console.warn('Points ledger subscription warning:', error);
+      onError?.(error);
+    }
+  );
+}
+
+export async function commitAtomicPointsMutationFirestore(params: {
+  uid: string;
+  seedBalance: number;
+  entry: PointsLedgerEntry;
+  allowNegative?: boolean;
+  isAdmin?: boolean;
+}): Promise<{ wallet: UollarWalletState; entry: PointsLedgerEntry }> {
+  const safeUid = sanitizeSafeId(params.uid);
+  const safeEntryId = sanitizeSafeId(params.entry.id);
+  const stateRef = doc(db, 'wallets', safeUid, 'points_wallet', 'state');
+  const ledgerRef = doc(db, 'wallets', safeUid, 'points_ledger', safeEntryId);
+  const walletRootRef = doc(db, 'wallets', safeUid);
+
+  const delta = Math.trunc(params.entry.amount);
+  if (!Number.isSafeInteger(delta) || delta === 0 || Math.abs(delta) > 1_000_000) {
+    throw new Error('INVALID_AMOUNT');
+  }
+
+  const canGoNegative = Boolean(params.allowNegative && params.isAdmin);
+  const cleanTitle = (params.entry.title.trim() || 'Points update').slice(0, 120);
+  const cleanNote = params.entry.note.trim().slice(0, 300);
+
+  const result = await runTransaction(db, async (tx) => {
+    const [stateSnap, rootSnap, existingEntrySnap] = await Promise.all([
+      tx.get(stateRef),
+      tx.get(walletRootRef),
+      tx.get(ledgerRef),
+    ]);
+
+    if (existingEntrySnap.exists()) {
+      const currentState = stateSnap.exists()
+        ? mapPointsWalletDoc(stateSnap.data() as Record<string, unknown>)
+        : {
+            currentBalance: Math.max(0, Math.round(params.seedBalance)),
+            pendingBalance: 0,
+            totalEarned: Math.max(0, Math.round(params.seedBalance)),
+            totalSpent: 0,
+            lastUpdated: new Date().toISOString(),
+          };
+      return {
+        wallet: currentState,
+        entry: mapPointsLedgerDoc(
+          existingEntrySnap.id,
+          existingEntrySnap.data() as Record<string, unknown>
+        ),
+      };
+    }
+
+    const baseState: UollarWalletState = stateSnap.exists()
+      ? mapPointsWalletDoc(stateSnap.data() as Record<string, unknown>)
+      : {
+          currentBalance: Math.max(
+            0,
+            Math.round(
+              rootSnap.exists()
+                ? Number(rootSnap.data().balance ?? params.seedBalance)
+                : params.seedBalance
+            )
+          ),
+          pendingBalance: 0,
+          totalEarned: Math.max(
+            0,
+            Math.round(
+              rootSnap.exists()
+                ? Number(rootSnap.data().balance ?? params.seedBalance)
+                : params.seedBalance
+            )
+          ),
+          totalSpent: 0,
+          lastUpdated: new Date().toISOString(),
+        };
+
+    const nextBalance = baseState.currentBalance + delta;
+    if (nextBalance < 0 && !canGoNegative) {
+      throw new Error('INSUFFICIENT_BALANCE');
+    }
+
+    const nextTotalEarned = delta > 0 ? baseState.totalEarned + delta : baseState.totalEarned;
+    const nextTotalSpent =
+      delta < 0 ? baseState.totalSpent + Math.abs(delta) : baseState.totalSpent;
+
+    const statePayload = {
+      uid: safeUid,
+      currentBalance: nextBalance,
+      pendingBalance: Math.max(0, baseState.pendingBalance),
+      totalEarned: nextTotalEarned,
+      totalSpent: nextTotalSpent,
+      lastUpdated: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (stateSnap.exists()) {
+      tx.update(stateRef, {
+        currentBalance: statePayload.currentBalance,
+        pendingBalance: statePayload.pendingBalance,
+        totalEarned: statePayload.totalEarned,
+        totalSpent: statePayload.totalSpent,
+        lastUpdated: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      tx.set(stateRef, statePayload);
+    }
+
+    const entryPayload: Record<string, unknown> = {
+      id: safeEntryId,
+      ownerUid: safeUid,
+      type: params.entry.type,
+      amount: delta,
+      title: cleanTitle,
+      note: cleanNote,
+      timestamp: serverTimestamp(),
+      status: 'completed',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (params.entry.allowNegative && params.isAdmin) {
+      entryPayload.allowNegative = true;
+    }
+
+    tx.set(ledgerRef, entryPayload);
+
+    // Mirror clamped non-negative balance to parent wallet doc if present
+    if (rootSnap.exists()) {
+      tx.update(walletRootRef, {
+        balance: Math.max(0, Math.min(1_000_000_000, nextBalance)),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    return {
+      wallet: {
+        currentBalance: nextBalance,
+        pendingBalance: Math.max(0, baseState.pendingBalance),
+        totalEarned: nextTotalEarned,
+        totalSpent: nextTotalSpent,
+        lastUpdated: nowIso,
+      },
+      entry: {
+        ...params.entry,
+        id: safeEntryId,
+        amount: delta,
+        title: cleanTitle,
+        note: cleanNote,
+        timestamp: nowIso,
+        status: 'completed' as const,
+        offlinePending: false,
+      },
+    };
+  });
+
+  return result;
+}
+
+export async function reversePointsAdjustmentFirestore(params: {
+  uid: string;
+  targetEntryId: string;
+  reversalEntry: PointsLedgerEntry;
+  isAdmin?: boolean;
+}): Promise<{ wallet: UollarWalletState; reversalEntry: PointsLedgerEntry }> {
+  const safeUid = sanitizeSafeId(params.uid);
+  const safeTargetId = sanitizeSafeId(params.targetEntryId);
+  const safeReversalId = sanitizeSafeId(params.reversalEntry.id);
+
+  const stateRef = doc(db, 'wallets', safeUid, 'points_wallet', 'state');
+  const targetRef = doc(db, 'wallets', safeUid, 'points_ledger', safeTargetId);
+  const reversalRef = doc(db, 'wallets', safeUid, 'points_ledger', safeReversalId);
+  const walletRootRef = doc(db, 'wallets', safeUid);
+
+  return runTransaction(db, async (tx) => {
+    const [stateSnap, targetSnap, rootSnap] = await Promise.all([
+      tx.get(stateRef),
+      tx.get(targetRef),
+      tx.get(walletRootRef),
+    ]);
+
+    if (!targetSnap.exists()) {
+      throw new Error('TARGET_NOT_FOUND');
+    }
+    const targetData = targetSnap.data();
+    if (targetData.type !== 'adjustment' || targetData.status !== 'completed') {
+      throw new Error('NOT_REVERSIBLE');
+    }
+    if (!stateSnap.exists()) {
+      throw new Error('WALLET_NOT_FOUND');
+    }
+
+    const baseState = mapPointsWalletDoc(stateSnap.data() as Record<string, unknown>);
+    const reversalDelta = -Math.trunc(Number(targetData.amount ?? 0));
+    const nextBalance = baseState.currentBalance + reversalDelta;
+    if (nextBalance < 0 && !params.isAdmin) {
+      throw new Error('INSUFFICIENT_BALANCE');
+    }
+
+    const nextTotalEarned =
+      reversalDelta > 0 ? baseState.totalEarned + reversalDelta : baseState.totalEarned;
+    const nextTotalSpent =
+      reversalDelta < 0
+        ? baseState.totalSpent + Math.abs(reversalDelta)
+        : baseState.totalSpent;
+
+    tx.update(targetRef, {
+      status: 'reversed',
+      reversedById: safeReversalId,
+      updatedAt: serverTimestamp(),
+    });
+
+    tx.update(stateRef, {
+      currentBalance: nextBalance,
+      pendingBalance: Math.max(0, baseState.pendingBalance),
+      totalEarned: nextTotalEarned,
+      totalSpent: nextTotalSpent,
+      lastUpdated: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const cleanTitle = params.reversalEntry.title.trim().slice(0, 120) || 'Adjustment reversal';
+    const cleanNote = params.reversalEntry.note.trim().slice(0, 300);
+
+    tx.set(reversalRef, {
+      id: safeReversalId,
+      ownerUid: safeUid,
+      type: 'refund',
+      amount: reversalDelta,
+      title: cleanTitle,
+      note: cleanNote,
+      reversesId: safeTargetId,
+      timestamp: serverTimestamp(),
+      status: 'completed',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    if (rootSnap.exists()) {
+      tx.update(walletRootRef, {
+        balance: Math.max(0, Math.min(1_000_000_000, nextBalance)),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    return {
+      wallet: {
+        currentBalance: nextBalance,
+        pendingBalance: Math.max(0, baseState.pendingBalance),
+        totalEarned: nextTotalEarned,
+        totalSpent: nextTotalSpent,
+        lastUpdated: nowIso,
+      },
+      reversalEntry: {
+        ...params.reversalEntry,
+        id: safeReversalId,
+        type: 'refund' as const,
+        amount: reversalDelta,
+        title: cleanTitle,
+        note: cleanNote,
+        reversesId: safeTargetId,
+        timestamp: nowIso,
+        status: 'completed' as const,
+        offlinePending: false,
+      },
+    };
+  });
+}
+

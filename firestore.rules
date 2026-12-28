@@ -119,6 +119,101 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidPointsWallet(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'currentBalance',
+          'pendingBalance',
+          'totalEarned',
+          'totalSpent',
+          'lastUpdated',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'currentBalance',
+          'pendingBalance',
+          'totalEarned',
+          'totalSpent',
+          'lastUpdated',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.currentBalance is int
+        && data.currentBalance >= -1000000000
+        && data.currentBalance <= 1000000000
+        && data.pendingBalance is int
+        && data.pendingBalance >= 0
+        && data.pendingBalance <= 1000000000
+        && data.totalEarned is int
+        && data.totalEarned >= 0
+        && data.totalEarned <= 1000000000
+        && data.totalSpent is int
+        && data.totalSpent >= 0
+        && data.totalSpent <= 1000000000
+        && data.lastUpdated is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPointsLedgerEntry(data, userId, entryId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'type',
+          'amount',
+          'title',
+          'note',
+          'timestamp',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'type',
+          'amount',
+          'title',
+          'note',
+          'timestamp',
+          'status',
+          'reversesId',
+          'reversedById',
+          'allowNegative',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.id == entryId
+        && data.ownerUid is string
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.type is string
+        && data.type in ['earn', 'spend', 'bonus', 'adjustment', 'refund']
+        && data.amount is int
+        && data.amount != 0
+        && data.amount >= -1000000
+        && data.amount <= 1000000
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.note is string
+        && data.note.size() <= 300
+        && data.timestamp is timestamp
+        && data.status is string
+        && data.status in ['completed', 'pending', 'reversed']
+        && (!('reversesId' in data) || (data.reversesId is string && isValidId(data.reversesId)))
+        && (!('reversedById' in data) || (data.reversedById is string && isValidId(data.reversedById)))
+        && (!('allowNegative' in data) || data.allowNegative is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidCommunityPost(data, postId) {
       return data.keys().hasAll([
           'id',
@@ -516,6 +611,89 @@ service cloud.firestore {
           && isValidTransaction(incoming(), userId, txId)
           && incoming().createdAt == request.time;
         allow update: if false;
+        allow delete: if false;
+      }
+
+      match /points_wallet/{docId} {
+        allow get: if isValidId(userId)
+          && isValidId(docId)
+          && docId == 'state'
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/wallets/$(userId));
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && isValidId(docId)
+          && docId == 'state'
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/wallets/$(userId))
+          && isValidPointsWallet(incoming(), userId)
+          && (incoming().currentBalance >= 0 || isSiteOwner())
+          && incoming().lastUpdated == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(docId)
+          && docId == 'state'
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/wallets/$(userId))
+          && isValidPointsWallet(incoming(), userId)
+          && incoming().uid == existing().uid
+          && (incoming().currentBalance >= 0 || isSiteOwner())
+          && incoming().lastUpdated == request.time
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'currentBalance',
+            'pendingBalance',
+            'totalEarned',
+            'totalSpent',
+            'lastUpdated',
+            'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /points_ledger/{entryId} {
+        allow get: if isValidId(userId)
+          && isValidId(entryId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/wallets/$(userId));
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/wallets/$(userId));
+        allow create: if isValidId(userId)
+          && isValidId(entryId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/wallets/$(userId))
+          && isValidPointsLedgerEntry(incoming(), userId, entryId)
+          && incoming().status in ['completed', 'pending']
+          && (!('allowNegative' in incoming()) || incoming().allowNegative == false || isSiteOwner())
+          && incoming().timestamp == request.time
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(entryId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/wallets/$(userId))
+          && isValidPointsLedgerEntry(incoming(), userId, entryId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().type == existing().type
+          && incoming().amount == existing().amount
+          && incoming().title == existing().title
+          && incoming().note == existing().note
+          && incoming().timestamp == existing().timestamp
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && existing().type == 'adjustment'
+          && existing().status == 'completed'
+          && incoming().status == 'reversed'
+          && ('reversedById' in incoming())
+          && incoming().reversedById is string
+          && isValidId(incoming().reversedById)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'reversedById',
+            'updatedAt'
+          ]);
         allow delete: if false;
       }
     }

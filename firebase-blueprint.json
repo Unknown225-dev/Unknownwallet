@@ -1189,6 +1189,42 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "referredUid", "referredName", "referredUsername", "referrerUid", "rewardAmount", "referrerPaid", "createdAt", "updatedAt"]
+    },
+    "PointsWallet": {
+      "title": "PointsWallet",
+      "description": "Atomic Uollar / Points wallet aggregate storing currentBalance, pendingBalance, totalEarned, totalSpent, and lastUpdated.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "currentBalance": { "type": "integer" },
+        "pendingBalance": { "type": "integer" },
+        "totalEarned": { "type": "integer" },
+        "totalSpent": { "type": "integer" },
+        "lastUpdated": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "currentBalance", "pendingBalance", "totalEarned", "totalSpent", "lastUpdated", "updatedAt"]
+    },
+    "PointsLedgerEntry": {
+      "title": "PointsLedgerEntry",
+      "description": "Immutable-by-default points wallet ledger entry supporting earn, spend, bonus, adjustment, refund, and manual adjustment reversal.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["earn", "spend", "bonus", "adjustment", "refund"] },
+        "amount": { "type": "integer" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 300 },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["completed", "pending", "reversed"] },
+        "reversesId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reversedById": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowNegative": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "type", "amount", "title", "note", "timestamp", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1199,6 +1235,14 @@
     "/wallets/{userId}/transactions/{txId}": {
       "schema": { "$ref": "#/entities/WalletTransaction" },
       "description": "Private transaction history for a user wallet"
+    },
+    "/wallets/{userId}/points_wallet/{docId}": {
+      "schema": { "$ref": "#/entities/PointsWallet" },
+      "description": "Private atomic Uollar / Points wallet summary document (docId: state)"
+    },
+    "/wallets/{userId}/points_ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/PointsLedgerEntry" },
+      "description": "Private Uollar / Points ledger entries synced atomically with points_wallet/state"
     },
     "/community_posts/{postId}": {
       "schema": { "$ref": "#/entities/CommunityPost" },

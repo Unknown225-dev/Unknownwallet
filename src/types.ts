@@ -860,3 +860,41 @@ export interface AdminSecurityConfig {
   hideAdminFromPublicFeed?: boolean;
   securityLog: AdminSecurityEvent[];
 }
+
+export type PointsLedgerType = 'earn' | 'spend' | 'bonus' | 'adjustment' | 'refund';
+export type PointsLedgerStatus = 'completed' | 'pending' | 'reversed';
+
+export interface PointsLedgerEntry {
+  id: string;
+  type: PointsLedgerType;
+  /** Signed integer delta: positive adds points, negative deducts points */
+  amount: number;
+  title: string;
+  note: string;
+  timestamp: string;
+  status: PointsLedgerStatus;
+  /** Set on a reversal entry pointing back to the reversed manual adjustment */
+  reversesId?: string;
+  /** Set on a manual adjustment entry once it has been undone/reversed */
+  reversedById?: string;
+  /** True when this entry was created by an admin adjustment allowed to go negative */
+  allowNegative?: boolean;
+  /** True when recorded locally offline and awaiting Firestore sync */
+  offlinePending?: boolean;
+}
+
+export interface UollarWalletState {
+  currentBalance: number;
+  pendingBalance: number;
+  totalEarned: number;
+  totalSpent: number;
+  lastUpdated: string;
+}
+
+export interface PendingPointsMutation {
+  entry: PointsLedgerEntry;
+  direction: 'add' | 'deduct' | 'reverse';
+  targetEntryId?: string;
+  allowNegative?: boolean;
+  queuedAt: string;
+}
