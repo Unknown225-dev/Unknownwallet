@@ -708,31 +708,40 @@ export default function App() {
       })
     );
 
-    const isOwnerGoogle =
-      fbUser.emailVerified &&
-      fbUser.email?.trim().toLowerCase() === OFFICIAL_CONTACT_EMAIL.toLowerCase();
     const loadedCosmetics = normalizeCosmetics(loadedAccount.cosmetics);
-    const ownerCosmetics: UserCosmetics = isOwnerGoogle
+    const shouldStripAdminLook = !loadedAccount.isAdmin;
+    const hadAdminBadge =
+      loadedCosmetics.ownedItems.includes(VERIFIED_GOLD_BADGE_ID) ||
+      loadedCosmetics.equippedBadges.includes(VERIFIED_GOLD_BADGE_ID);
+    const hadAdminTitle =
+      loadedCosmetics.ownedItems.includes(ADMIN_ELGAMED_TITLE_ID) ||
+      loadedCosmetics.equippedTitleId === ADMIN_ELGAMED_TITLE_ID;
+    const hadAdminAvatar = loadedAccount.avatar === ADMIN_ROYAL_AVATAR_PRESET;
+    const cleanedCosmetics: UserCosmetics = shouldStripAdminLook
       ? {
           ...loadedCosmetics,
-          ownedItems: Array.from(
-            new Set([
-              ...loadedCosmetics.ownedItems,
-              VERIFIED_GOLD_BADGE_ID,
-              ADMIN_ELGAMED_TITLE_ID,
-            ])
+          ownedItems: loadedCosmetics.ownedItems.filter(
+            (id) => id !== VERIFIED_GOLD_BADGE_ID && id !== ADMIN_ELGAMED_TITLE_ID
           ),
-          equippedBadges: loadedCosmetics.equippedBadges.includes(VERIFIED_GOLD_BADGE_ID)
-            ? loadedCosmetics.equippedBadges
-            : [VERIFIED_GOLD_BADGE_ID, ...loadedCosmetics.equippedBadges.slice(0, 2)],
-          equippedTitleId: loadedCosmetics.equippedTitleId || ADMIN_ELGAMED_TITLE_ID,
+          equippedBadges: loadedCosmetics.equippedBadges.filter(
+            (id) => id !== VERIFIED_GOLD_BADGE_ID
+          ),
+          equippedTitleId:
+            loadedCosmetics.equippedTitleId === ADMIN_ELGAMED_TITLE_ID
+              ? null
+              : loadedCosmetics.equippedTitleId,
         }
       : loadedCosmetics;
+    const cleanedAvatar =
+      shouldStripAdminLook && hadAdminAvatar
+        ? fbUser.photoURL || undefined
+        : loadedAccount.avatar;
+    const strippedAny = shouldStripAdminLook && (hadAdminBadge || hadAdminTitle || hadAdminAvatar);
 
     const hydratedUser: UserAccount = {
       ...loadedAccount,
-      avatar: isOwnerGoogle ? ADMIN_ROYAL_AVATAR_PRESET : loadedAccount.avatar,
-      cosmetics: ownerCosmetics,
+      avatar: cleanedAvatar,
+      cosmetics: cleanedCosmetics,
       balance: roundU(loadedAccount.balance + bonusBalance),
       transactions: [...incomingTxs, ...loadedAccount.transactions],
     };
@@ -751,7 +760,7 @@ export default function App() {
       ),
     }));
 
-    if (incomingTxs.length > 0) {
+    if (incomingTxs.length > 0 || strippedAny) {
       syncGoogleUser(hydratedUser, incomingTxs);
     } else {
       void syncMemberProfileToFirestore(fbUser.uid, hydratedUser).catch((err) => {
@@ -7615,7 +7624,26 @@ export default function App() {
     pendingIncomingConditional.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
   );
 
-  const activeCosmetics = normalizeCosmetics(activeUser.cosmetics);
+  const rawActiveCosmetics = normalizeCosmetics(activeUser.cosmetics);
+  const activeCosmetics: UserCosmetics = isAdmin
+    ? rawActiveCosmetics
+    : {
+        ...rawActiveCosmetics,
+        ownedItems: rawActiveCosmetics.ownedItems.filter(
+          (id) => id !== VERIFIED_GOLD_BADGE_ID && id !== ADMIN_ELGAMED_TITLE_ID
+        ),
+        equippedBadges: rawActiveCosmetics.equippedBadges.filter(
+          (id) => id !== VERIFIED_GOLD_BADGE_ID
+        ),
+        equippedTitleId:
+          rawActiveCosmetics.equippedTitleId === ADMIN_ELGAMED_TITLE_ID
+            ? null
+            : rawActiveCosmetics.equippedTitleId,
+      };
+  const activeAvatar =
+    !isAdmin && activeUser.avatar === ADMIN_ROYAL_AVATAR_PRESET
+      ? undefined
+      : activeUser.avatar;
   const equippedTitleText = getTitleTextLocalized(
     activeCosmetics.equippedTitleId
       ? getStoreItemById(activeCosmetics.equippedTitleId)
@@ -7665,13 +7693,13 @@ export default function App() {
         name: activeUser.name,
         username: activeUser.username,
         face: activeCosmetics.equippedFace,
-        avatar: activeUser.avatar,
+        avatar: activeAvatar,
         titleId: activeCosmetics.equippedTitleId,
         badges: activeCosmetics.equippedBadges,
         frame: activeCosmetics.equippedFrame,
         accent: activeCosmetics.equippedAccent,
         pixelNameEnabled: activeCosmetics.pixelNameEnabled,
-        isAdmin: true,
+        isAdmin,
         source: isAdmin ? 'admin' : 'google',
         updatedAt: activeUser.createdAt,
       });
@@ -8274,11 +8302,11 @@ export default function App() {
               {/* Compact Account Balance Row */}
               <div className="flex items-center gap-3 p-3 rounded-xl bg-zinc-50 dark:bg-[#121212] border border-zinc-200 dark:border-[#242424]">
                 <UserAvatar
-                  avatar={activeUser.avatar}
+                  avatar={activeAvatar}
                   face={activeCosmetics.equippedFace}
                   name={activeUser.name}
                   size="sm"
-                  isAdmin={isAdmin || isCurrentGoogleSiteOwner}
+                  isAdmin={isAdmin}
                 />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-bold text-zinc-950 dark:text-white truncate">
@@ -8538,11 +8566,11 @@ export default function App() {
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
                       <UserAvatar
-                        avatar={activeUser.avatar}
+                        avatar={activeAvatar}
                         face={activeCosmetics.equippedFace}
                         name={activeUser.name}
                         size="md"
-                        isAdmin={isAdmin || isCurrentGoogleSiteOwner}
+                        isAdmin={isAdmin}
                       />
                       <div className="flex flex-wrap items-center gap-2 min-w-0">
                         <span>{isEn ? 'Welcome,' : 'مرحباً،'}</span>

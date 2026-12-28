@@ -30,6 +30,21 @@ const schemeFilter = `
 if (!manifest.includes('com.unknown.wallet')) {
   manifest = manifest.replace('</activity>', `${schemeFilter}\n        </activity>`);
 }
+
+// 1b. Declare CAMERA permission and optional camera features so WebView getUserMedia & APK Settings show Camera access
+const cameraPermissions = [
+  '<uses-permission android:name="android.permission.CAMERA" />',
+  '<uses-feature android:name="android.hardware.camera" android:required="false" />',
+  '<uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />',
+];
+const missingCameraTags = cameraPermissions.filter((tag) => !manifest.includes(tag));
+if (missingCameraTags.length > 0) {
+  manifest = manifest.replace(
+    '</manifest>',
+    `    ${missingCameraTags.join('\n    ')}\n</manifest>`
+  );
+}
+
 fs.writeFileSync(manifestPath, manifest, 'utf8');
 
 // 2. Write ApkGoogleAuthPlugin.java (embedded localhost loopback HTTP server for Chrome Custom Tabs OAuth)
@@ -210,17 +225,31 @@ public class ApkGoogleAuthPlugin extends Plugin {
 `;
 fs.writeFileSync(pluginPath, pluginSource, 'utf8');
 
-// 3. Register ApkGoogleAuthPlugin in MainActivity.java before super.onCreate
+// 3. Register ApkGoogleAuthPlugin and request runtime CAMERA permission if not yet granted in MainActivity.java
 const mainActivitySource = `package com.unknown.wallet;
 
+import android.Manifest;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private static final int CAMERA_PERMISSION_REQUEST_CODE = 1001;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ApkGoogleAuthPlugin.class);
         super.onCreate(savedInstanceState);
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(
+                this,
+                new String[]{Manifest.permission.CAMERA},
+                CAMERA_PERMISSION_REQUEST_CODE
+            );
+        }
     }
 }
 `;
@@ -241,4 +270,4 @@ if (fs.existsSync(stringsPath)) {
   fs.writeFileSync(stringsPath, stringsXml, 'utf8');
 }
 
-console.log('Configured AndroidManifest.xml, ApkGoogleAuthPlugin.java, MainActivity.java, and app name (uwallet) successfully.');
+console.log('Configured AndroidManifest.xml (with CAMERA permission), ApkGoogleAuthPlugin.java, MainActivity.java, and app name (uwallet) successfully.');
