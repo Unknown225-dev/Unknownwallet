@@ -245,6 +245,12 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   language: 'ar',
   theme: 'dark',
   fontSize: 'normal',
+  buttonShape: 'rounded',
+  cardShape: 'rounded',
+  accentColor: 'default',
+  fontFamily: 'cairo',
+  bgStyle: 'solid',
+  reduceMotion: false,
   passcodeEnabled: false,
   passcodeHash: '',
 };
@@ -255,6 +261,12 @@ export interface UiPrefs {
   fontSize: AppFontSize;
   notificationsEnabled: boolean;
   soundEnabled: boolean;
+  buttonShape: import('./appAppearance').AppButtonShape;
+  cardShape: import('./appAppearance').AppCardShape;
+  accentColor: import('./appAppearance').AppAccentColor;
+  fontFamily: import('./appAppearance').AppFontFamily;
+  bgStyle: import('./appAppearance').AppBgStyle;
+  reduceMotion: boolean;
 }
 
 export const DEFAULT_UI_PREFS: UiPrefs = {
@@ -263,6 +275,12 @@ export const DEFAULT_UI_PREFS: UiPrefs = {
   fontSize: 'normal',
   notificationsEnabled: true,
   soundEnabled: true,
+  buttonShape: 'rounded',
+  cardShape: 'rounded',
+  accentColor: 'default',
+  fontFamily: 'cairo',
+  bgStyle: 'solid',
+  reduceMotion: false,
 };
 
 function sanitizeFontSize(value: unknown): AppFontSize {
@@ -275,6 +293,44 @@ export function loadUiPrefs(): UiPrefs {
     const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_UI_PREFS };
     const parsed = JSON.parse(raw) as Partial<UiPrefs>;
+    const appearance = {
+      buttonShape:
+        parsed.buttonShape === 'pill' ||
+        parsed.buttonShape === 'soft' ||
+        parsed.buttonShape === 'sharp'
+          ? parsed.buttonShape
+          : 'rounded',
+      cardShape:
+        parsed.cardShape === 'extra_round' ||
+        parsed.cardShape === 'soft' ||
+        parsed.cardShape === 'sharp'
+          ? parsed.cardShape
+          : 'rounded',
+      accentColor:
+        parsed.accentColor === 'crimson' ||
+        parsed.accentColor === 'emerald' ||
+        parsed.accentColor === 'blue' ||
+        parsed.accentColor === 'amber' ||
+        parsed.accentColor === 'violet' ||
+        parsed.accentColor === 'cyan'
+          ? parsed.accentColor
+          : 'default',
+      fontFamily:
+        parsed.fontFamily === 'tajawal' ||
+        parsed.fontFamily === 'changa' ||
+        parsed.fontFamily === 'kufi' ||
+        parsed.fontFamily === 'amiri' ||
+        parsed.fontFamily === 'ruqaa'
+          ? parsed.fontFamily
+          : 'cairo',
+      bgStyle:
+        parsed.bgStyle === 'dotted' ||
+        parsed.bgStyle === 'grid' ||
+        parsed.bgStyle === 'glow'
+          ? parsed.bgStyle
+          : 'solid',
+      reduceMotion: Boolean(parsed.reduceMotion),
+    } as const;
     return {
       language: parsed.language === 'en' ? 'en' : 'ar',
       theme: parsed.theme === 'light' ? 'light' : 'dark',
@@ -285,6 +341,7 @@ export function loadUiPrefs(): UiPrefs {
           : true,
       soundEnabled:
         typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
+      ...appearance,
     };
   } catch {
     return { ...DEFAULT_UI_PREFS };
@@ -546,11 +603,38 @@ function scheduleTone(
   osc.stop(end + 0.01);
 }
 
+const MONEY_SOUND_URL = '/assets/money-soundfx.mp3';
+let cachedMoneyAudio: HTMLAudioElement | null = null;
+
+function playMoneySoundFx(): boolean {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return false;
+  try {
+    if (!cachedMoneyAudio) {
+      cachedMoneyAudio = new Audio(MONEY_SOUND_URL);
+      cachedMoneyAudio.preload = 'auto';
+      cachedMoneyAudio.volume = 0.75;
+    }
+    cachedMoneyAudio.currentTime = 0;
+    const playPromise = cachedMoneyAudio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        // Ignore browser autoplay restrictions until user interacts
+      });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function playSoundEffect(
   kind: SoundEffectKind,
   enabled: boolean
 ): void {
   if (!enabled) return;
+  if (kind === 'reward' || kind === 'transfer') {
+    if (playMoneySoundFx()) return;
+  }
   try {
     const ctx = getSharedAudioContext();
     if (!ctx) return;

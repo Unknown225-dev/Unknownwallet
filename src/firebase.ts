@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
+import { normalizeStoreTheme, normalizeStoreType } from './storeTheme';
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
@@ -624,6 +625,34 @@ export async function loadOrCreateGoogleWallet(
       typeof data.avatar === 'string'
         ? data.avatar || undefined
         : existingLocal?.avatar,
+    bio:
+      typeof data.bio === 'string'
+        ? data.bio || undefined
+        : existingLocal?.bio,
+    storeName:
+      typeof data.storeName === 'string'
+        ? data.storeName || undefined
+        : existingLocal?.storeName,
+    storeHandle:
+      typeof data.storeHandle === 'string'
+        ? data.storeHandle || undefined
+        : existingLocal?.storeHandle,
+    storeBio:
+      typeof data.storeBio === 'string'
+        ? data.storeBio || undefined
+        : existingLocal?.storeBio,
+    storeType:
+      typeof data.storeType === 'string'
+        ? normalizeStoreType(data.storeType)
+        : existingLocal?.storeType
+        ? normalizeStoreType(existingLocal.storeType)
+        : undefined,
+    storeTheme:
+      data.storeTheme && typeof data.storeTheme === 'object'
+        ? normalizeStoreTheme(data.storeTheme as Record<string, unknown>)
+        : existingLocal?.storeTheme
+        ? normalizeStoreTheme(existingLocal.storeTheme)
+        : undefined,
     balance: Number(data.balance ?? STARTING_BALANCE),
     uollarBalance: Math.max(
       0,
@@ -658,6 +687,17 @@ export async function syncWalletToFirestore(
       username: account.username.slice(0, 64),
       ...(account.email ? { email: account.email.trim().slice(0, 160) } : {}),
       avatar: typeof account.avatar === 'string' ? account.avatar.slice(0, 32000) : '',
+      bio: typeof account.bio === 'string' ? account.bio.trim().slice(0, 200) : '',
+      storeName:
+        typeof account.storeName === 'string' ? account.storeName.trim().slice(0, 60) : '',
+      storeHandle:
+        typeof account.storeHandle === 'string'
+          ? account.storeHandle.trim().replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 40)
+          : '',
+      storeBio:
+        typeof account.storeBio === 'string' ? account.storeBio.trim().slice(0, 240) : '',
+      storeType: normalizeStoreType(account.storeType),
+      storeTheme: normalizeStoreTheme(account.storeTheme),
       balance: Math.max(0, Math.min(1000000000, Number(account.balance))),
       uollarBalance: Math.max(
         0,
@@ -894,6 +934,17 @@ export async function syncMemberProfileToFirestore(
     username: sanitizeSafeUsername(account.username),
     face: (cosmetics.equippedFace || '·‿·').slice(0, 16),
     avatar: typeof account.avatar === 'string' ? account.avatar.slice(0, 32000) : '',
+    bio: typeof account.bio === 'string' ? account.bio.trim().slice(0, 200) : '',
+    storeName:
+      typeof account.storeName === 'string' ? account.storeName.trim().slice(0, 60) : '',
+    storeHandle:
+      typeof account.storeHandle === 'string'
+        ? account.storeHandle.trim().replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 40)
+        : '',
+    storeBio:
+      typeof account.storeBio === 'string' ? account.storeBio.trim().slice(0, 240) : '',
+    storeType: normalizeStoreType(account.storeType),
+    storeTheme: normalizeStoreTheme(account.storeTheme),
     badges: cleanBadges,
     frame: cosmetics.equippedFrame === 'dashed_white' ? 'dashed_white' : 'none',
     accent: cosmetics.equippedAccent === 'crimson' ? 'crimson' : 'mono',
@@ -926,6 +977,21 @@ function mapDocToMemberProfile(id: string, row: Record<string, unknown>): Member
     username: String(row.username || 'member'),
     face: String(row.face || '·‿·'),
     avatar,
+    bio: typeof row.bio === 'string' && row.bio ? String(row.bio) : undefined,
+    storeName:
+      typeof row.storeName === 'string' && row.storeName ? String(row.storeName) : undefined,
+    storeHandle:
+      typeof row.storeHandle === 'string' && row.storeHandle
+        ? String(row.storeHandle)
+        : undefined,
+    storeBio:
+      typeof row.storeBio === 'string' && row.storeBio ? String(row.storeBio) : undefined,
+    storeType:
+      typeof row.storeType === 'string' ? normalizeStoreType(row.storeType) : undefined,
+    storeTheme:
+      row.storeTheme && typeof row.storeTheme === 'object'
+        ? normalizeStoreTheme(row.storeTheme as Record<string, unknown>)
+        : undefined,
     titleId,
     badges,
     frame: row.frame === 'dashed_white' ? 'dashed_white' : 'none',
@@ -3125,6 +3191,10 @@ function mapDigitalProductDoc(
       typeof row.sellerAvatar === 'string' && row.sellerAvatar.length <= 32000
         ? row.sellerAvatar
         : undefined,
+    storeName:
+      typeof row.storeName === 'string' && row.storeName.trim()
+        ? row.storeName.trim().slice(0, 60)
+        : undefined,
     title: typeof row.title === 'string' ? row.title : '',
     category: sanitizeDigitalProductCategory(row.category),
     description: typeof row.description === 'string' ? row.description : '',
@@ -3254,6 +3324,9 @@ export async function createDigitalProductFirestore(
   };
   if (product.sellerAvatar && product.sellerAvatar.trim().length <= 32000) {
     productPayload.sellerAvatar = product.sellerAvatar.trim();
+  }
+  if (product.storeName && product.storeName.trim()) {
+    productPayload.storeName = product.storeName.trim().slice(0, 60);
   }
   const safeCover = sanitizePreviewImageData(product.coverImage);
   if (safeCover) productPayload.coverImage = safeCover;

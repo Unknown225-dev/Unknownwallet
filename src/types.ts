@@ -1,3 +1,12 @@
+import type { StoreThemeConfig, StoreTypeId } from './storeTheme';
+import type {
+  AppAccentColor,
+  AppBgStyle,
+  AppButtonShape,
+  AppCardShape,
+  AppFontFamily,
+} from './appAppearance';
+
 export type PrayerKey = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
 
 export type PrayersMap = Record<PrayerKey, boolean>;
@@ -185,6 +194,12 @@ export interface UserPreferences {
   language: AppLanguage;
   theme: AppTheme;
   fontSize?: AppFontSize;
+  buttonShape?: AppButtonShape;
+  cardShape?: AppCardShape;
+  accentColor?: AppAccentColor;
+  fontFamily?: AppFontFamily;
+  bgStyle?: AppBgStyle;
+  reduceMotion?: boolean;
   passcodeEnabled?: boolean;
   passcodeHash?: string;
   profileSetupCompleted?: boolean;
@@ -207,6 +222,12 @@ export interface UserAccount {
   authProvider?: 'local' | 'google';
   email?: string;
   avatar?: string;
+  bio?: string;
+  storeName?: string;
+  storeHandle?: string;
+  storeBio?: string;
+  storeType?: StoreTypeId;
+  storeTheme?: StoreThemeConfig;
   balance: number;
   uollarBalance?: number;
   tasbihTotal: number;
@@ -227,6 +248,12 @@ export interface MemberProfile {
   username: string;
   face: string;
   avatar?: string;
+  bio?: string;
+  storeName?: string;
+  storeHandle?: string;
+  storeBio?: string;
+  storeType?: StoreTypeId;
+  storeTheme?: StoreThemeConfig;
   titleId?: string | null;
   badges: string[];
   frame: ProfileFrameStyle;
@@ -696,6 +723,7 @@ export interface DigitalProductRecord {
   sellerName: string;
   sellerUsername: string;
   sellerAvatar?: string;
+  storeName?: string;
   title: string;
   category: DigitalProductCategory;
   description: string;

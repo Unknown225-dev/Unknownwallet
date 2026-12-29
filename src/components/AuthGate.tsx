@@ -141,7 +141,7 @@ export function AuthGate({
           </div>
         </div>
 
-        {/* Auth Card Column (Google Only) */}
+        {/* Auth Card Column (Google Sign-In) */}
         <div className="lg:col-span-6 w-full max-w-md mx-auto">
           <div className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#262626] rounded-2xl p-6 sm:p-8 space-y-6 transition-colors">
             <div className="space-y-2 text-center">
@@ -150,8 +150,8 @@ export function AuthGate({
               </h2>
               <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed">
                 {isEn
-                  ? 'Accounts are created and accessed exclusively with Google. New members receive 250 U automatically.'
-                  : 'التسجيل وإنشاء الحساب يتم عبر حساب جوجل فقط. يحصل كل عضو جديد تلقائياً على 250 U.'}
+                  ? 'Continue with your Google account. New members receive 250 U automatically.'
+                  : 'ادخل بحساب جوجل فقط. يحصل كل عضو جديد على 250 U تلقائياً.'}
               </p>
             </div>
 
@@ -164,49 +164,51 @@ export function AuthGate({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={handleGoogleClick}
-              disabled={googleLoading}
-              className="w-full min-h-[52px] px-5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-60 disabled:cursor-not-allowed font-bold text-sm sm:text-base transition-colors flex items-center justify-center gap-3 cursor-pointer"
-            >
-              <span className="w-7 h-7 rounded-full bg-white flex items-center justify-center shrink-0">
-                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.04c1.64 0 3.11.56 4.27 1.66l3.2-3.2C17.53 1.71 14.99.6 12 .6 7.36.6 3.35 3.26 1.4 7.13l3.73 2.9C6.02 7.38 8.76 5.04 12 5.04z"
-                  />
-                  <path
-                    fill="#4285F4"
-                    d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.74-2.4 3.59l3.71 2.88c2.17-2 3.71-4.94 3.71-8.71z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.13 14.03a7.17 7.17 0 0 1-.38-2.03c0-.71.13-1.39.38-2.03L1.4 7.07A11.39 11.39 0 0 0 .2 12c0 1.84.44 3.58 1.2 4.93l3.73-2.9z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23.4c3.24 0 5.96-1.07 7.95-2.91l-3.71-2.88c-1.08.72-2.45 1.15-4.24 1.15-3.24 0-5.98-2.19-6.96-5.13l-3.73 2.9C3.35 20.74 7.36 23.4 12 23.4z"
-                  />
-                </svg>
-              </span>
-              <span>
-                {googleLoading
-                  ? isEn
-                    ? 'Connecting to Google...'
-                    : 'جاري الاتصال بحساب جوجل...'
-                  : isEn
-                  ? 'Continue with Google'
-                  : 'المتابعة بحساب جوجل'}
-              </span>
-            </button>
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={handleGoogleClick}
+                disabled={googleLoading}
+                className="w-full min-h-[52px] px-5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-60 disabled:cursor-not-allowed font-bold text-sm sm:text-base transition-colors flex items-center justify-center gap-3 cursor-pointer"
+              >
+                <span className="w-7 h-7 rounded-full bg-white flex items-center justify-center shrink-0">
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#EA4335"
+                      d="M12 5.04c1.64 0 3.11.56 4.27 1.66l3.2-3.2C17.53 1.71 14.99.6 12 .6 7.36.6 3.35 3.26 1.4 7.13l3.73 2.9C6.02 7.38 8.76 5.04 12 5.04z"
+                    />
+                    <path
+                      fill="#4285F4"
+                      d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.74-2.4 3.59l3.71 2.88c2.17-2 3.71-4.94 3.71-8.71z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.13 14.03a7.17 7.17 0 0 1-.38-2.03c0-.71.13-1.39.38-2.03L1.4 7.07A11.39 11.39 0 0 0 .2 12c0 1.84.44 3.58 1.2 4.93l3.73-2.9z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 23.4c3.24 0 5.96-1.07 7.95-2.91l-3.71-2.88c-1.08.72-2.45 1.15-4.24 1.15-3.24 0-5.98-2.19-6.96-5.13l-3.73 2.9C3.35 20.74 7.36 23.4 12 23.4z"
+                    />
+                  </svg>
+                </span>
+                <span>
+                  {googleLoading
+                    ? isEn
+                      ? 'Connecting to Google...'
+                      : 'جاري الاتصال بحساب جوجل...'
+                    : isEn
+                    ? 'Continue with Google'
+                    : 'المتابعة بحساب جوجل'}
+                </span>
+              </button>
+            </div>
 
             <div className="flex items-center justify-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
               <Shield className="w-3.5 h-3.5 shrink-0" />
               <span>
                 {isEn
-                  ? 'Protected by Google Sign-In · Cross-device cloud sync'
-                  : 'حماية كاملة بحساب جوجل · مزامنة تلقائية عبر أجهزتك'}
+                  ? 'Protected sign-in · Google sync across devices'
+                  : 'حماية كاملة ومزامنة آمنة عبر حساب جوجل'}
               </span>
             </div>
 

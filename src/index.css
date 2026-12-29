@@ -328,3 +328,141 @@
   animation: rpsRockPulse 0.65s ease-out forwards;
 }
 
+/* =========================================================
+   Global App Customization (controlled from Settings)
+   Only overrides when the user selects a non-default preset
+   ========================================================= */
+
+/* Font Family */
+html[data-font-family='tajawal'] {
+  font-family: 'Tajawal', 'Cairo', system-ui, sans-serif;
+}
+html[data-font-family='changa'] {
+  font-family: 'Changa', 'Cairo', system-ui, sans-serif;
+}
+html[data-font-family='kufi'] {
+  font-family: 'Reem Kufi', 'Cairo', system-ui, sans-serif;
+}
+html[data-font-family='amiri'] {
+  font-family: 'Amiri', Georgia, serif;
+}
+html[data-font-family='ruqaa'] {
+  font-family: 'Aref Ruqaa', 'Amiri', serif;
+}
+
+/* Background Patterns */
+html[data-bg-style='dotted'] body {
+  background-image: radial-gradient(rgba(9, 9, 11, 0.08) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+html.dark[data-bg-style='dotted'] body {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+html[data-bg-style='grid'] body {
+  background-image:
+    linear-gradient(to right, rgba(9, 9, 11, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(9, 9, 11, 0.05) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+html.dark[data-bg-style='grid'] body {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+html[data-bg-style='glow'] body {
+  background-image: radial-gradient(
+    ellipse 80% 45% at 50% 0%,
+    rgba(220, 38, 38, 0.09),
+    transparent 70%
+  );
+  background-attachment: fixed;
+}
+html.dark[data-bg-style='glow'] body {
+  background-image: radial-gradient(
+    ellipse 80% 45% at 50% 0%,
+    rgba(220, 38, 38, 0.16),
+    transparent 70%
+  );
+  background-attachment: fixed;
+}
+html[data-bg-style='glow'][data-accent='emerald'] body {
+  background-image: radial-gradient(ellipse 80% 45% at 50% 0%, rgba(22, 163, 74, 0.16), transparent 70%);
+}
+html[data-bg-style='glow'][data-accent='blue'] body {
+  background-image: radial-gradient(ellipse 80% 45% at 50% 0%, rgba(37, 99, 235, 0.18), transparent 70%);
+}
+html[data-bg-style='glow'][data-accent='amber'] body {
+  background-image: radial-gradient(ellipse 80% 45% at 50% 0%, rgba(245, 158, 11, 0.16), transparent 70%);
+}
+html[data-bg-style='glow'][data-accent='violet'] body {
+  background-image: radial-gradient(ellipse 80% 45% at 50% 0%, rgba(124, 58, 237, 0.18), transparent 70%);
+}
+html[data-bg-style='glow'][data-accent='cyan'] body {
+  background-image: radial-gradient(ellipse 80% 45% at 50% 0%, rgba(8, 145, 178, 0.18), transparent 70%);
+}
+
+/* Global Button Shapes (skips switches, color swatches & keep-shape elements) */
+html[data-btn-shape='pill'] button:not([role='switch']):not([data-keep-shape='true']) {
+  border-radius: 9999px;
+}
+html[data-btn-shape='soft'] button:not([role='switch']):not([data-keep-shape='true']) {
+  border-radius: 0.375rem;
+}
+html[data-btn-shape='sharp'] button:not([role='switch']):not([data-keep-shape='true']) {
+  border-radius: 0px;
+}
+
+/* Global Card & Container Shapes */
+html[data-card-shape='extra_round'] main section:not([data-keep-shape='true']),
+html[data-card-shape='extra_round'] main article:not([data-keep-shape='true']),
+html[data-card-shape='extra_round'] .app-card-preview {
+  border-radius: 1.5rem;
+}
+html[data-card-shape='soft'] main section:not([data-keep-shape='true']),
+html[data-card-shape='soft'] main article:not([data-keep-shape='true']),
+html[data-card-shape='soft'] .app-card-preview {
+  border-radius: 0.5rem;
+}
+html[data-card-shape='sharp'] main section:not([data-keep-shape='true']),
+html[data-card-shape='sharp'] main article:not([data-keep-shape='true']),
+html[data-card-shape='sharp'] .app-card-preview {
+  border-radius: 0px;
+}
+
+/* Global Accent Color Override (when user chooses a non-default accent) */
+html[data-accent]:not([data-accent='default']) .bg-red-600 {
+  background-color: var(--app-accent);
+  color: var(--app-accent-fg);
+}
+html[data-accent]:not([data-accent='default']) .hover\:bg-red-700:hover {
+  background-color: var(--app-accent-hover);
+}
+html[data-accent]:not([data-accent='default']) .text-red-500,
+html[data-accent]:not([data-accent='default']) .dark\:text-red-400:where(.dark, .dark *) {
+  color: var(--app-accent);
+}
+html[data-accent]:not([data-accent='default']) .border-red-500 {
+  border-color: var(--app-accent);
+}
+html[data-accent]:not([data-accent='default']) .focus\:border-red-500:focus {
+  border-color: var(--app-accent);
+}
+html[data-accent]:not([data-accent='default']) input[type='checkbox'] {
+  accent-color: var(--app-accent);
+}
+
+/* Reduced Motion Preference */
+html[data-motion='reduced'] *,
+html[data-motion='reduced'] *::before,
+html[data-motion='reduced'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+

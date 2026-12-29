@@ -1,3 +1,4 @@
+import React from 'react';
 import { Check, RotateCcw } from 'lucide-react';
 import { getPrayerMetaLocalized } from '../i18n';
 import { PRAYER_REWARD } from '../storage';
@@ -11,6 +12,7 @@ interface PrayersModuleProps {
   lang?: AppLanguage;
   onCompletePrayer: (key: PrayerKey, label: string) => void;
   onResetPrayersForTest: () => void;
+  reminderControlsSlot?: React.ReactNode;
 }
 
 export function PrayersModule({
@@ -21,6 +23,7 @@ export function PrayersModule({
   lang = 'ar',
   onCompletePrayer,
   onResetPrayersForTest,
+  reminderControlsSlot,
 }: PrayersModuleProps) {
   const isEn = lang === 'en';
   const prayerMeta = getPrayerMetaLocalized(lang);
@@ -118,6 +121,8 @@ export function PrayersModule({
           );
         })}
       </div>
+
+      {reminderControlsSlot}
     </section>
   );
 }

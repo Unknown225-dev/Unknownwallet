@@ -38,6 +38,7 @@ import {
   DigitalProductSecret,
 } from '../types';
 import { buildShareProductUrl } from '../shareLinks';
+import { GooglePlayProductView } from './GooglePlayProductView';
 import { ShareLinkButton } from './ShareLinkButton';
 import { UserAvatar } from './UserAvatar';
 
@@ -180,6 +181,13 @@ interface DigitalProductsPanelProps {
   defaultCreateCategory?: DigitalProductCategory;
   focusProductId?: string | null;
   focusNonce?: number;
+  sellerStoreName?: string;
+  memberStoresByUid?: Record<
+    string,
+    { storeName?: string; storeHandle?: string; avatar?: string; storeBio?: string }
+  >;
+  onOpenStoreSettings?: () => void;
+  onOpenSellerStore?: (sellerUid: string) => void;
   onNotify?: (msg: string, tone?: 'positive' | 'negative' | 'neutral') => void;
 }
 
@@ -206,9 +214,23 @@ export function DigitalProductsPanel({
   defaultCreateCategory,
   focusProductId,
   focusNonce,
+  sellerStoreName,
+  memberStoresByUid,
+  onOpenStoreSettings,
+  onOpenSellerStore,
   onNotify,
 }: DigitalProductsPanelProps) {
   const isEn = lang === 'en';
+  const resolveStoreLabel = (
+    sellerUid: string,
+    fallbackName: string,
+    explicitStoreName?: string
+  ) =>
+    explicitStoreName?.trim() ||
+    memberStoresByUid?.[sellerUid]?.storeName?.trim() ||
+    fallbackName;
+  const resolveStoreHandle = (sellerUid: string, fallbackUsername: string) =>
+    memberStoresByUid?.[sellerUid]?.storeHandle?.trim() || fallbackUsername;
   const [subTab, setSubTab] = useState<DigitalSubTab>('browse');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<DigitalProductCategory | 'all'>(
@@ -218,6 +240,7 @@ export function DigitalProductsPanel({
 
   // Modals
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [detailProduct, setDetailProduct] = useState<DigitalProductRecord | null>(null);
   const [buyingProduct, setBuyingProduct] = useState<DigitalProductRecord | null>(null);
   const [buyBusy, setBuyBusy] = useState(false);
   const [buyError, setBuyError] = useState<string | null>(null);
@@ -283,9 +306,11 @@ export function DigitalProductsPanel({
     if (!match) return;
     lastFocusNonceRef.current = focusNonce;
     if (match.sellerUid === currentMemberUid) {
-      setSubTab('sell');
+      setSubTab('browse');
+      setDetailProduct(match);
     } else if (purchasedProductIds.has(match.id)) {
-      setSubTab('purchases');
+      setSubTab('browse');
+      setDetailProduct(match);
       if (!unlockedSecrets[match.id]) {
         setLoadingSecretId(match.id);
         setSecretErrorId(null);
@@ -303,8 +328,7 @@ export function DigitalProductsPanel({
     } else {
       setCategoryFilter('all');
       setSubTab('browse');
-      setBuyError(null);
-      setBuyingProduct(match);
+      setDetailProduct(match);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusProductId, focusNonce, products, purchasedProductIds, currentMemberUid]);
@@ -335,9 +359,13 @@ export function DigitalProductsPanel({
         return false;
       }
       if (!q) return true;
+      const storeLabel = resolveStoreLabel(p.sellerUid, p.sellerName, p.storeName);
+      const storeHandle = resolveStoreHandle(p.sellerUid, p.sellerUsername);
       return (
         p.title.toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q) ||
+        storeLabel.toLowerCase().includes(q) ||
+        storeHandle.toLowerCase().includes(q) ||
         p.sellerUsername.toLowerCase().includes(q) ||
         p.sellerName.toLowerCase().includes(q)
       );
@@ -720,13 +748,24 @@ export function DigitalProductsPanel({
                       !product.active ? 'opacity-70' : ''
                     }`}
                   >
-                    <div>
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setDetailProduct(product)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setDetailProduct(product);
+                        }
+                      }}
+                      className="cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]"
+                    >
                       <div className="relative aspect-[16/9] bg-zinc-200 dark:bg-[#161616] overflow-hidden flex items-center justify-center">
                         {product.coverImage ? (
                           <img
                             src={product.coverImage}
                             alt={product.title}
-                            className="w-full h-full object-cover"
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                             loading="lazy"
                           />
                         ) : (
@@ -752,7 +791,7 @@ export function DigitalProductsPanel({
 
                       <div className="p-4 space-y-2.5">
                         <div className="flex items-start justify-between gap-2">
-                          <h4 className="font-bold text-sm sm:text-base text-zinc-950 dark:text-white leading-snug line-clamp-2">
+                          <h4 className="font-bold text-sm sm:text-base text-zinc-950 dark:text-white leading-snug line-clamp-2 group-hover:text-[#0b57d0] dark:group-hover:text-[#8ab4f8] transition-colors">
                             {product.title}
                           </h4>
                           <span
@@ -774,8 +813,12 @@ export function DigitalProductsPanel({
                               avatar={product.sellerAvatar}
                               size="sm"
                             />
-                            <span className="truncate font-semibold text-zinc-700 dark:text-zinc-300">
-                              @{product.sellerUsername}
+                            <span className="truncate font-bold text-[#0b57d0] dark:text-[#8ab4f8] inline-flex items-center gap-1">
+                              {resolveStoreLabel(
+                                product.sellerUid,
+                                product.sellerName,
+                                product.storeName
+                              )}
                             </span>
                           </div>
                           <span className="font-mono-num shrink-0">
@@ -924,7 +967,8 @@ export function DigitalProductsPanel({
                         {order.title}
                       </h4>
                       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                        {isEn ? 'Seller:' : 'البائع:'} @{order.sellerUsername} ·{' '}
+                        {isEn ? 'Store:' : 'المتجر:'}{' '}
+                        {resolveStoreLabel(order.sellerUid, order.sellerName)} ·{' '}
                         {formatTimestampLocalized(order.createdAt, lang)}
                       </p>
                     </div>
@@ -1217,6 +1261,39 @@ export function DigitalProductsPanel({
               </button>
             </div>
 
+            <div className="p-3 rounded-xl bg-zinc-50 dark:bg-[#161616] border border-zinc-200 dark:border-[#2a2a2a] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Store className="w-4 h-4 text-red-500 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {isEn ? 'Publishing under store' : 'سيُنشر هذا المنتج باسم متجرك'}
+                  </p>
+                  <p className="text-xs sm:text-sm font-bold text-zinc-950 dark:text-white truncate">
+                    {sellerStoreName?.trim() ||
+                      (isEn ? 'Unnamed store (uses your profile name)' : 'لم تسمِّ متجرك بعد (سيظهر اسم حسابك)')}
+                  </p>
+                </div>
+              </div>
+              {onOpenStoreSettings && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCreateModal(false);
+                    onOpenStoreSettings();
+                  }}
+                  className="min-h-[34px] px-3 rounded-lg bg-zinc-950 text-white dark:bg-white dark:text-black text-[11px] font-bold hover:opacity-90 cursor-pointer shrink-0"
+                >
+                  {sellerStoreName?.trim()
+                    ? isEn
+                      ? 'Edit Store'
+                      : 'تعديل المتجر'
+                    : isEn
+                    ? 'Name My Store'
+                    : 'سمِّ متجرك'}
+                </button>
+              )}
+            </div>
+
             <form onSubmit={handleCreateSubmit} className="space-y-3.5">
               <div>
                 <label className="block text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-1">
@@ -1450,6 +1527,55 @@ export function DigitalProductsPanel({
         </div>
       )}
 
+      {/* === MODAL: GOOGLE PLAY STYLE PRODUCT DETAIL === */}
+      {detailProduct && (
+        <GooglePlayProductView
+          product={detailProduct}
+          lang={lang}
+          uollarBalance={uollarBalance}
+          isAdmin={isAdmin}
+          isSeller={detailProduct.sellerUid === currentMemberUid}
+          isPurchased={purchasedProductIds.has(detailProduct.id)}
+          canModerate={canModerate}
+          storeName={resolveStoreLabel(
+            detailProduct.sellerUid,
+            detailProduct.sellerName,
+            detailProduct.storeName
+          )}
+          storeHandle={resolveStoreHandle(
+            detailProduct.sellerUid,
+            detailProduct.sellerUsername
+          )}
+          storeAvatar={memberStoresByUid?.[detailProduct.sellerUid]?.avatar}
+          storeBio={memberStoresByUid?.[detailProduct.sellerUid]?.storeBio}
+          secret={unlockedSecrets[detailProduct.id] ?? null}
+          loadingSecret={loadingSecretId === detailProduct.id}
+          secretError={secretErrorId === detailProduct.id}
+          onClose={() => setDetailProduct(null)}
+          onBuyClick={(prod) => {
+            setDetailProduct(null);
+            setBuyError(null);
+            setBuyingProduct(prod);
+          }}
+          onOpenDownload={(productId) => {
+            void handleUnlockSecret(productId);
+          }}
+          onManageProduct={() => {
+            setSubTab('sell');
+          }}
+          onDeleteProduct={
+            canModerate
+              ? (prod) => {
+                  setDetailProduct(null);
+                  setDeletingProduct(prod);
+                }
+              : undefined
+          }
+          onVisitStore={onOpenSellerStore}
+          onNotify={onNotify}
+        />
+      )}
+
       {/* === MODAL: CONFIRM PURCHASE === */}
       {buyingProduct && (
         <div
@@ -1476,7 +1602,13 @@ export function DigitalProductsPanel({
                 {buyingProduct.title}
               </p>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                {isEn ? 'Seller:' : 'البائع:'} @{buyingProduct.sellerUsername}
+                {isEn ? 'Store:' : 'المتجر:'}{' '}
+                {resolveStoreLabel(
+                  buyingProduct.sellerUid,
+                  buyingProduct.sellerName,
+                  buyingProduct.storeName
+                )}{' '}
+                (@{resolveStoreHandle(buyingProduct.sellerUid, buyingProduct.sellerUsername)})
               </p>
               <div className="flex items-center justify-between pt-2 border-t border-zinc-200 dark:border-[#2a2a2a] text-xs">
                 <span className="text-zinc-500 dark:text-zinc-400">

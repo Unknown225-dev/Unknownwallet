@@ -10,8 +10,10 @@ import {
   Briefcase,
   CheckSquare,
   ClipboardCheck,
+  Flame,
   Gamepad2,
   HeartHandshake,
+  History,
   LayoutGrid,
   Lock,
   LogOut,
@@ -23,10 +25,12 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Store,
   Timer,
   UserPlus,
   Users,
+  Video,
   Wallet,
   X,
 } from 'lucide-react';
@@ -61,6 +65,23 @@ import {
 import { ApkAuthBridge } from './components/ApkAuthBridge';
 import { AuthGate } from './components/AuthGate';
 import { BalanceStatusBar } from './components/BalanceStatusBar';
+import { CharacterStatusBar } from './components/CharacterStatusBar';
+import {
+  PrayerReminderBanner,
+  PrayerReminderControls,
+} from './components/PrayerReminderBanner';
+import {
+  buildPrayerReminderMessage,
+  DEFAULT_PRAYER_REMINDER_SETTINGS,
+  evaluatePrayerStatus,
+  loadPrayerReminderRuntimeState,
+  loadPrayerReminderSettings,
+  PrayerReminderSettings,
+  requestBrowserNotificationPermission,
+  savePrayerReminderRuntimeState,
+  savePrayerReminderSettings,
+  sendBrowserPrayerNotification,
+} from './prayerReminders';
 import { BrandMark } from './components/BrandMark';
 import { Coin3D } from './components/Coin3D';
 import { ConditionalTransfersPanel } from './components/ConditionalTransfersPanel';
@@ -125,8 +146,14 @@ import {
   ProfileSetupCompletionPayload,
   ProfileSetupScreen,
 } from './components/ProfileSetupScreen';
+import { SectionHubLayout } from './components/SectionHubLayout';
 import { SettingsModule } from './components/SettingsModule';
-import { verifyPasskeyCredential, verifySaltedSecret } from './securityUtils';
+import {
+  evaluatePasswordStrength,
+  hashSaltedSecret,
+  verifyPasskeyCredential,
+  verifySaltedSecret,
+} from './securityUtils';
 import { StoreCommunityHub } from './components/StoreCommunityHub';
 import {
   CreateDigitalProductInput,
@@ -134,6 +161,16 @@ import {
   DIGITAL_PRODUCT_MIN_UOLLAR,
 } from './components/DigitalProductsPanel';
 import { UStoreHub } from './components/UStoreHub';
+import {
+  AccountAndStoreUpdateInput,
+  sanitizeStoreHandleInput,
+} from './components/StoreCustomizerModal';
+import { normalizeStoreTheme, normalizeStoreType } from './storeTheme';
+import {
+  applyAppAppearanceToDocument,
+  DEFAULT_APP_APPEARANCE,
+  normalizeAppAppearance,
+} from './appAppearance';
 import { TasbihModule } from './components/TasbihModule';
 import { QuranSpinWheelModule } from './components/QuranSpinWheelModule';
 import {
@@ -431,6 +468,15 @@ export default function App() {
   const [dismissedPinnedId, setDismissedPinnedId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
+  const [prayerReminderSettings, setPrayerReminderSettings] =
+    useState<PrayerReminderSettings>(() => ({ ...DEFAULT_PRAYER_REMINDER_SETTINGS }));
+  const [prayerReminderRuntime, setPrayerReminderRuntime] = useState(() => ({
+    lastRemindedAt: 0,
+    snoozeUntil: 0,
+    dismissedDateKey: '',
+    rotationIndex: 0,
+  }));
+  const [prayerSnoozeTick, setPrayerSnoozeTick] = useState(0);
 
   const [remoteMemberProfiles, setRemoteMemberProfiles] = useState<MemberProfile[]>([]);
   const [remoteFriendships, setRemoteFriendships] = useState<FriendshipRecord[]>([]);
@@ -476,6 +522,7 @@ export default function App() {
     id: string;
     nonce: number;
   } | null>(null);
+  const [openMyStoreNonce, setOpenMyStoreNonce] = useState(0);
   const handledShareKeyRef = useRef<string | null>(null);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
 
@@ -556,6 +603,12 @@ export default function App() {
     fontSize: uiPrefs.fontSize,
     notificationsEnabled: uiPrefs.notificationsEnabled,
     soundEnabled: uiPrefs.soundEnabled,
+    buttonShape: uiPrefs.buttonShape,
+    cardShape: uiPrefs.cardShape,
+    accentColor: uiPrefs.accentColor,
+    fontFamily: uiPrefs.fontFamily,
+    bgStyle: uiPrefs.bgStyle,
+    reduceMotion: uiPrefs.reduceMotion,
     ...activeUser?.preferences,
   };
 
@@ -569,6 +622,9 @@ export default function App() {
     typeof userPrefs.notificationsEnabled === 'boolean'
       ? userPrefs.notificationsEnabled
       : true;
+  const currentAppearance = normalizeAppAppearance(
+    userPrefs as unknown as Record<string, unknown>
+  );
   const isEn = currentLang === 'en';
 
   useEffect(() => {
@@ -577,12 +633,19 @@ export default function App() {
     root.dir = currentLang === 'en' ? 'ltr' : 'rtl';
     root.dataset.fontSize = currentFontSize;
     root.classList.toggle('dark', currentTheme === 'dark');
+    applyAppAppearanceToDocument(currentAppearance);
     saveUiPrefs({
       language: currentLang,
       theme: currentTheme,
       fontSize: currentFontSize,
       notificationsEnabled: currentNotificationsEnabled,
       soundEnabled: userPrefs.soundEnabled,
+      buttonShape: currentAppearance.buttonShape,
+      cardShape: currentAppearance.cardShape,
+      accentColor: currentAppearance.accentColor,
+      fontFamily: currentAppearance.fontFamily,
+      bgStyle: currentAppearance.bgStyle,
+      reduceMotion: currentAppearance.reduceMotion,
     });
   }, [
     currentLang,
@@ -590,6 +653,12 @@ export default function App() {
     currentFontSize,
     currentNotificationsEnabled,
     userPrefs.soundEnabled,
+    currentAppearance.buttonShape,
+    currentAppearance.cardShape,
+    currentAppearance.accentColor,
+    currentAppearance.fontFamily,
+    currentAppearance.bgStyle,
+    currentAppearance.reduceMotion,
   ]);
 
   useEffect(() => {
@@ -611,12 +680,21 @@ export default function App() {
         typeof activeUser.preferences.soundEnabled === 'boolean'
           ? activeUser.preferences.soundEnabled
           : true;
+      const nextAppearance = normalizeAppAppearance(
+        activeUser.preferences as unknown as Record<string, unknown>
+      );
       if (
         nextLang !== uiPrefs.language ||
         nextTheme !== uiPrefs.theme ||
         nextFontSize !== uiPrefs.fontSize ||
         nextNotifications !== uiPrefs.notificationsEnabled ||
-        nextSound !== uiPrefs.soundEnabled
+        nextSound !== uiPrefs.soundEnabled ||
+        nextAppearance.buttonShape !== uiPrefs.buttonShape ||
+        nextAppearance.cardShape !== uiPrefs.cardShape ||
+        nextAppearance.accentColor !== uiPrefs.accentColor ||
+        nextAppearance.fontFamily !== uiPrefs.fontFamily ||
+        nextAppearance.bgStyle !== uiPrefs.bgStyle ||
+        nextAppearance.reduceMotion !== uiPrefs.reduceMotion
       ) {
         setUiPrefs({
           language: nextLang,
@@ -624,6 +702,7 @@ export default function App() {
           fontSize: nextFontSize,
           notificationsEnabled: nextNotifications,
           soundEnabled: nextSound,
+          ...nextAppearance,
         });
       }
     }
@@ -634,6 +713,12 @@ export default function App() {
     activeUser?.preferences?.fontSize,
     activeUser?.preferences?.notificationsEnabled,
     activeUser?.preferences?.soundEnabled,
+    activeUser?.preferences?.buttonShape,
+    activeUser?.preferences?.cardShape,
+    activeUser?.preferences?.accentColor,
+    activeUser?.preferences?.fontFamily,
+    activeUser?.preferences?.bgStyle,
+    activeUser?.preferences?.reduceMotion,
   ]);
 
   const pushToast = (
@@ -651,6 +736,222 @@ export default function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3200);
   };
+
+  // Load per-user prayer reminder settings & runtime state
+  useEffect(() => {
+    if (!activeUser?.id) return;
+    setPrayerReminderSettings(loadPrayerReminderSettings(activeUser.id));
+    setPrayerReminderRuntime(loadPrayerReminderRuntimeState(activeUser.id));
+  }, [activeUser?.id]);
+
+  const prayerReminderContextRef = useRef({
+    activeUser,
+    currentLang,
+    soundEnabled: userPrefs.soundEnabled,
+    notificationsEnabled: currentNotificationsEnabled,
+    settings: prayerReminderSettings,
+    runtime: prayerReminderRuntime,
+  });
+  prayerReminderContextRef.current = {
+    activeUser,
+    currentLang,
+    soundEnabled: userPrefs.soundEnabled,
+    notificationsEnabled: currentNotificationsEnabled,
+    settings: prayerReminderSettings,
+    runtime: prayerReminderRuntime,
+  };
+
+  const handleUpdatePrayerReminderSettings = (next: PrayerReminderSettings) => {
+    setPrayerReminderSettings(next);
+    if (activeUser?.id) {
+      savePrayerReminderSettings(activeUser.id, next);
+    }
+  };
+
+  const handleToggleBrowserPrayerAlerts = async () => {
+    if (prayerReminderSettings.browserEnabled) {
+      handleUpdatePrayerReminderSettings({
+        ...prayerReminderSettings,
+        browserEnabled: false,
+      });
+      pushToast(
+        isEn ? 'Device prayer alerts turned off.' : 'تم إيقاف إشعارات الصلاة على الجهاز.',
+        'neutral',
+        { force: true }
+      );
+      return;
+    }
+
+    const permission = await requestBrowserNotificationPermission();
+    if (permission === 'granted') {
+      handleUpdatePrayerReminderSettings({
+        ...prayerReminderSettings,
+        browserEnabled: true,
+      });
+      sendBrowserPrayerNotification(
+        isEn ? 'Prayer Reminders Enabled' : 'تم تفعيل إشعارات الصلاة',
+        isEn
+          ? 'We will remind you whenever a prayer is still unlogged today.'
+          : 'هنفكّرك دايماً لما يكون في صلاة لسه ما صلّيتهاش اليوم.'
+      );
+      pushToast(
+        isEn
+          ? 'Device prayer notifications enabled!'
+          : 'تم تفعيل إشعارات الصلاة على الجهاز بنجاح!',
+        'positive',
+        { force: true }
+      );
+    } else if (permission === 'denied') {
+      pushToast(
+        isEn
+          ? 'Browser blocked notifications. In-app reminders will still work.'
+          : 'المتصفح حظر الإشعارات، لكن تنبيهات التطبيق الداخلية شغالة تمام.',
+        'neutral',
+        { force: true }
+      );
+    } else {
+      pushToast(
+        isEn
+          ? 'Notifications are not available on this device. In-app reminders remain active.'
+          : 'إشعارات الجهاز غير مدعومة هنا، والتنبيهات داخل التطبيق مستمرة.',
+        'neutral',
+        { force: true }
+      );
+    }
+  };
+
+  const handleSnoozePrayerReminder = (minutes: number) => {
+    if (!activeUser?.id) return;
+    const nextRuntime = {
+      ...prayerReminderRuntime,
+      snoozeUntil: Date.now() + minutes * 60 * 1000,
+    };
+    setPrayerReminderRuntime(nextRuntime);
+    savePrayerReminderRuntimeState(activeUser.id, nextRuntime);
+    pushToast(
+      isEn
+        ? `We’ll remind you about prayer in ${minutes} minutes.`
+        : `هنفكّرك بالصلاة بعد ${minutes} دقيقة بإذن الله.`,
+      'neutral',
+      { force: true }
+    );
+  };
+
+  const handleDismissPrayerReminderToday = () => {
+    if (!activeUser?.id) return;
+    const todayKey = getTodayDateKey();
+    const nextRuntime = {
+      ...prayerReminderRuntime,
+      dismissedDateKey: todayKey,
+    };
+    setPrayerReminderRuntime(nextRuntime);
+    savePrayerReminderRuntimeState(activeUser.id, nextRuntime);
+  };
+
+  const handleNextPrayerReminderMessage = () => {
+    if (!activeUser?.id) return;
+    const nextRuntime = {
+      ...prayerReminderRuntime,
+      rotationIndex: prayerReminderRuntime.rotationIndex + 1,
+    };
+    setPrayerReminderRuntime(nextRuntime);
+    savePrayerReminderRuntimeState(activeUser.id, nextRuntime);
+  };
+
+  const handleTestPrayerReminder = () => {
+    if (!activeUser) return;
+    const reward = getPrayerRewardForBalance(activeUser.balance);
+    const evaluation = evaluatePrayerStatus(activeUser.prayers, reward);
+    if (evaluation.allCompleted) {
+      playSoundEffect('reward', userPrefs.soundEnabled);
+      pushToast(
+        isEn
+          ? 'MashaAllah! All 5 prayers are already completed today.'
+          : 'ما شاء الله! أتممت جميع الصلوات الخمس اليوم.',
+        'positive',
+        { force: true }
+      );
+      return;
+    }
+    const nextIdx = prayerReminderRuntime.rotationIndex + 1;
+    const message = buildPrayerReminderMessage({
+      evaluation,
+      prayerReward: reward,
+      tone: prayerReminderSettings.tone,
+      lang: currentLang,
+      rotationIndex: nextIdx,
+    });
+    const nextRuntime = {
+      ...prayerReminderRuntime,
+      rotationIndex: nextIdx,
+      lastRemindedAt: Date.now(),
+    };
+    setPrayerReminderRuntime(nextRuntime);
+    savePrayerReminderRuntimeState(activeUser.id, nextRuntime);
+    playSoundEffect('notify', userPrefs.soundEnabled);
+    pushToast(`${message.title} — ${message.body}`, 'neutral', { force: true });
+    if (prayerReminderSettings.browserEnabled) {
+      sendBrowserPrayerNotification(message.title, message.body);
+    }
+  };
+
+  // Periodic missed-prayer reminder notification checker
+  useEffect(() => {
+    const checkAndRemind = () => {
+      const ctx = prayerReminderContextRef.current;
+      const user = ctx.activeUser;
+      if (!user || !ctx.settings.enabled) return;
+
+      // Refresh snooze visibility if snooze just expired
+      setPrayerSnoozeTick((t) => (t + 1) % 10000);
+
+      const nowMs = Date.now();
+      const todayKey = getTodayDateKey();
+      if (ctx.runtime.dismissedDateKey === todayKey) return;
+      if (ctx.runtime.snoozeUntil > nowMs) return;
+
+      const minGapMs = ctx.settings.intervalMinutes * 60 * 1000;
+      if (ctx.runtime.lastRemindedAt > 0 && nowMs - ctx.runtime.lastRemindedAt < minGapMs) {
+        return;
+      }
+
+      const reward = getPrayerRewardForBalance(user.balance);
+      const evaluation = evaluatePrayerStatus(user.prayers, reward);
+      // Only auto-notify when at least one prayer is overdue (its time has entered and still unlogged)
+      if (evaluation.allCompleted || evaluation.overduePrayers.length === 0) return;
+
+      const message = buildPrayerReminderMessage({
+        evaluation,
+        prayerReward: reward,
+        tone: ctx.settings.tone,
+        lang: ctx.currentLang,
+        rotationIndex: ctx.runtime.rotationIndex,
+      });
+
+      const nextRuntime = {
+        ...ctx.runtime,
+        lastRemindedAt: nowMs,
+        rotationIndex: ctx.runtime.rotationIndex + 1,
+      };
+      setPrayerReminderRuntime(nextRuntime);
+      savePrayerReminderRuntimeState(user.id, nextRuntime);
+
+      if (ctx.notificationsEnabled) {
+        playSoundEffect('notify', ctx.soundEnabled);
+        pushToast(`${message.title}`, 'neutral');
+      }
+      if (ctx.settings.browserEnabled) {
+        sendBrowserPrayerNotification(message.title, message.body);
+      }
+    };
+
+    const initialTimer = window.setTimeout(checkAndRemind, 4500);
+    const intervalId = window.setInterval(checkAndRemind, 60_000);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [activeUser?.id]);
 
   const syncGoogleUser = (account: UserAccount, newTxs: TransactionRecord[] = []) => {
     if (account.authProvider !== 'google') return;
@@ -4671,6 +4972,7 @@ export default function App() {
         activeUser.avatar && activeUser.avatar.length <= 32000
           ? activeUser.avatar
           : undefined,
+      storeName: activeUser.storeName?.trim().slice(0, 60) || undefined,
       title: input.title.trim().slice(0, 100),
       category: input.category,
       description: input.description.trim().slice(0, 1000),
@@ -7099,6 +7401,90 @@ export default function App() {
     pushToast(isEn ? 'Display name updated' : 'تم تحديث الاسم بنجاح', 'positive');
   };
 
+  const handleUpdateAccountAndStore = (
+    updates: AccountAndStoreUpdateInput
+  ): string | null => {
+    if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
+    const nextName =
+      typeof updates.name === 'string'
+        ? updates.name.trim().slice(0, 100) || activeUser.name
+        : activeUser.name;
+    const nextBio =
+      updates.bio !== undefined
+        ? updates.bio.trim().slice(0, 200) || undefined
+        : activeUser.bio;
+    const nextStoreNameRaw =
+      updates.storeName !== undefined
+        ? updates.storeName.trim().slice(0, 60)
+        : activeUser.storeName;
+    if (nextStoreNameRaw && nextStoreNameRaw.length < 2) {
+      return isEn
+        ? 'Store name must be at least 2 characters.'
+        : 'اسم المتجر يجب أن لا يقل عن حرفين.';
+    }
+    const nextStoreName = nextStoreNameRaw || undefined;
+    const nextStoreHandle =
+      updates.storeHandle !== undefined
+        ? sanitizeStoreHandleInput(updates.storeHandle) || undefined
+        : activeUser.storeHandle;
+    const nextStoreBio =
+      updates.storeBio !== undefined
+        ? updates.storeBio.trim().slice(0, 240) || undefined
+        : activeUser.storeBio;
+    const nextStoreType =
+      updates.storeType !== undefined
+        ? normalizeStoreType(updates.storeType)
+        : activeUser.storeType;
+    const nextStoreTheme =
+      updates.storeTheme !== undefined
+        ? normalizeStoreTheme(updates.storeTheme)
+        : activeUser.storeTheme;
+
+    const nextUser: UserAccount = {
+      ...activeUser,
+      name: nextName,
+      bio: nextBio,
+      storeName: nextStoreName,
+      storeHandle: nextStoreHandle,
+      storeBio: nextStoreBio,
+      storeType: nextStoreType,
+      storeTheme: nextStoreTheme,
+    };
+    updateActiveUser(() => nextUser);
+    syncGoogleUser(nextUser);
+
+    const myUid = toMemberUid(activeUser.id);
+    setRemoteMemberProfiles((prev) =>
+      prev.map((p) =>
+        p.uid === myUid
+          ? {
+              ...p,
+              name: nextName,
+              bio: nextBio,
+              storeName: nextStoreName,
+              storeHandle: nextStoreHandle,
+              storeBio: nextStoreBio,
+              storeType: nextStoreType,
+              storeTheme: nextStoreTheme,
+            }
+          : p
+      )
+    );
+
+    playSoundEffect('tap', userPrefs.soundEnabled);
+    pushToast(
+      nextStoreName && updates.storeName !== undefined
+        ? isEn
+          ? `Store "${nextStoreName}" saved!`
+          : `تم حفظ متجرك "${nextStoreName}" بنجاح!`
+        : isEn
+        ? 'Account & store profile updated'
+        : 'تم تحديث بيانات حسابك ومتجرك بنجاح',
+      'positive'
+    );
+    return null;
+  };
+
   const handleUpdateEmail = (email: string): string | null => {
     if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
     const clean = email.trim();
@@ -7148,22 +7534,88 @@ export default function App() {
     if (!activeUser) return isEn ? 'Please sign in first.' : 'يرجى تسجيل الدخول أولاً.';
     if (activeUser.isAdmin) {
       return isEn
-        ? 'Admin credentials cannot be changed from wallet settings.'
-        : 'لا يمكن تغيير كلمة مرور حساب الأدمن من الإعدادات.';
+        ? 'Use Admin Security Settings to rotate the admin password.'
+        : 'يرجى استخدام إعدادات الأمان الخاصة بالأدمن لتغيير كلمة مرور الأدمن.';
     }
+
+    const strength = evaluatePasswordStrength(newPassword);
+
     if (activeUser.authProvider === 'google') {
-      return isEn
-        ? 'Google account passwords are managed in Google Account settings.'
-        : 'تتم إدارة كلمة مرور حساب جوجل من إعدادات Google.';
+      const existingSalt = activeUser.preferences?.securityPasswordSalt;
+      const existingHash = activeUser.preferences?.securityPasswordHash;
+      if (existingSalt && existingHash) {
+        if (!currentPassword) {
+          return isEn
+            ? 'Please enter your current password.'
+            : 'يرجى إدخال كلمة المرور الحالية.';
+        }
+        if (!verifySaltedSecret(currentPassword, existingSalt, existingHash)) {
+          return isEn
+            ? 'Current password is incorrect.'
+            : 'كلمة المرور الحالية غير صحيحة.';
+        }
+      }
+      if (!strength.isStrong) {
+        return isEn
+          ? 'New password must be 8+ chars with uppercase, lowercase, number, and symbol.'
+          : 'كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل وتحتوي على حرف كبير وصغير ورقم ورمز.';
+      }
+      if (currentPassword && newPassword === currentPassword) {
+        return isEn
+          ? 'New password must be different from your current password.'
+          : 'يجب أن تكون كلمة المرور الجديدة مختلفة عن الحالية.';
+      }
+      const { salt, hash } = hashSaltedSecret(newPassword);
+      const nextUser: UserAccount = {
+        ...activeUser,
+        preferences: {
+          ...DEFAULT_PREFERENCES,
+          ...activeUser.preferences,
+          securityPasswordSalt: salt,
+          securityPasswordHash: hash,
+        },
+      };
+      updateActiveUser(() => nextUser);
+      syncGoogleUser(nextUser);
+      playSoundEffect('notify', userPrefs.soundEnabled);
+      pushToast(
+        isEn ? 'Password updated & synced' : 'تم تغيير كلمة المرور بنجاح',
+        'positive'
+      );
+      return null;
     }
+
     if (activeUser.password !== currentPassword) {
       return isEn ? 'Current password is incorrect.' : 'كلمة المرور الحالية غير صحيحة.';
     }
-    if (newPassword.trim().length < 2) {
-      return isEn ? 'New password is too short.' : 'كلمة المرور الجديدة قصيرة جداً.';
+    if (newPassword.trim().length < 6) {
+      return isEn
+        ? 'New password must be at least 6 characters.'
+        : 'كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل.';
     }
-    updateActiveUser((user) => ({ ...user, password: newPassword }));
-    pushToast(isEn ? 'Password updated' : 'تم تحديث كلمة المرور', 'positive');
+    if (newPassword === currentPassword) {
+      return isEn
+        ? 'New password must be different from your current password.'
+        : 'يجب أن تكون كلمة المرور الجديدة مختلفة عن الحالية.';
+    }
+    const nextPrefs = activeUser.preferences?.securityPasswordHash
+      ? (() => {
+          const { salt, hash } = hashSaltedSecret(newPassword);
+          return {
+            ...DEFAULT_PREFERENCES,
+            ...activeUser.preferences,
+            securityPasswordSalt: salt,
+            securityPasswordHash: hash,
+          };
+        })()
+      : activeUser.preferences;
+    updateActiveUser((user) => ({
+      ...user,
+      password: newPassword,
+      ...(nextPrefs ? { preferences: nextPrefs } : {}),
+    }));
+    playSoundEffect('notify', userPrefs.soundEnabled);
+    pushToast(isEn ? 'Password updated' : 'تم تغيير كلمة المرور بنجاح', 'positive');
     return null;
   };
 
@@ -7178,12 +7630,14 @@ export default function App() {
         : true;
     const nextSound =
       typeof prefs.soundEnabled === 'boolean' ? prefs.soundEnabled : true;
+    const nextAppearance = normalizeAppAppearance(prefs);
     setUiPrefs({
       language: prefs.language === 'en' ? 'en' : 'ar',
       theme: prefs.theme === 'light' ? 'light' : 'dark',
       fontSize: nextFontSize,
       notificationsEnabled: nextNotifications,
       soundEnabled: nextSound,
+      ...nextAppearance,
     });
     if (!activeUser) return;
     if (activeUser.isAdmin) {
@@ -7212,6 +7666,7 @@ export default function App() {
         fontSize: nextFontSize,
         notificationsEnabled: nextNotifications,
         soundEnabled: nextSound,
+        ...nextAppearance,
       },
     };
     updateActiveUser(() => nextUser);
@@ -7231,6 +7686,7 @@ export default function App() {
         soundEnabled: DEFAULT_UI_PREFS.soundEnabled,
         coinAutoSpin: DEFAULT_PREFERENCES.coinAutoSpin,
         showStatusBar: DEFAULT_PREFERENCES.showStatusBar,
+        ...DEFAULT_APP_APPEARANCE,
       };
       const nextUser: UserAccount = { ...activeUser, preferences: resetPrefs };
       updateActiveUser(() => nextUser);
@@ -7264,6 +7720,7 @@ export default function App() {
           soundEnabled: DEFAULT_UI_PREFS.soundEnabled,
           coinAutoSpin: DEFAULT_PREFERENCES.coinAutoSpin,
           showStatusBar: DEFAULT_PREFERENCES.showStatusBar,
+          ...DEFAULT_APP_APPEARANCE,
         },
       };
       setStore((prev) => ({
@@ -7302,6 +7759,7 @@ export default function App() {
           soundEnabled: DEFAULT_UI_PREFS.soundEnabled,
           coinAutoSpin: DEFAULT_PREFERENCES.coinAutoSpin,
           showStatusBar: DEFAULT_PREFERENCES.showStatusBar,
+          ...DEFAULT_APP_APPEARANCE,
         },
       });
     }
@@ -7678,6 +8136,12 @@ export default function App() {
         username: localU.username,
         face: cosm.equippedFace,
         avatar: localU.avatar || existingRemote?.avatar,
+        bio: localU.bio ?? existingRemote?.bio,
+        storeName: localU.storeName ?? existingRemote?.storeName,
+        storeHandle: localU.storeHandle ?? existingRemote?.storeHandle,
+        storeBio: localU.storeBio ?? existingRemote?.storeBio,
+        storeType: localU.storeType ?? existingRemote?.storeType,
+        storeTheme: localU.storeTheme ?? existingRemote?.storeTheme,
         titleId: cosm.equippedTitleId,
         badges: cosm.equippedBadges,
         frame: cosm.equippedFrame,
@@ -7694,6 +8158,12 @@ export default function App() {
         username: activeUser.username,
         face: activeCosmetics.equippedFace,
         avatar: activeAvatar,
+        bio: activeUser.bio,
+        storeName: activeUser.storeName,
+        storeHandle: activeUser.storeHandle,
+        storeBio: activeUser.storeBio,
+        storeType: activeUser.storeType,
+        storeTheme: activeUser.storeTheme,
         titleId: activeCosmetics.equippedTitleId,
         badges: activeCosmetics.equippedBadges,
         frame: activeCosmetics.equippedFrame,
@@ -8697,6 +9167,37 @@ export default function App() {
                   lang={currentLang}
                 />
               )}
+
+              {prayerReminderSettings.enabled &&
+                prayerReminderRuntime.dismissedDateKey !== getTodayDateKey() &&
+                prayerReminderRuntime.snoozeUntil <= Date.now() &&
+                prayerSnoozeTick >= 0 && (
+                  <PrayerReminderBanner
+                    prayers={activeUser.prayers}
+                    prayerReward={currentPrayerReward}
+                    settings={prayerReminderSettings}
+                    rotationIndex={prayerReminderRuntime.rotationIndex}
+                    lang={currentLang}
+                    onLogPrayer={handleRequestCompletePrayer}
+                    onOpenDeeni={() => navigateToTab('deeni')}
+                    onSnooze={handleSnoozePrayerReminder}
+                    onNextMessage={handleNextPrayerReminderMessage}
+                    onDismissToday={handleDismissPrayerReminderToday}
+                  />
+                )}
+
+              <CharacterStatusBar
+                prayers={activeUser.prayers}
+                tasks={activeUser.tasks}
+                completedTasksTotal={completedTasksTotal}
+                habitChallenges={normalizeHabitChallenges(activeUser.habitChallenges)}
+                pomodoroCompletedCount={activeUser.preferences?.pomodoroCompletedCount ?? 0}
+                pomodoroTotalMinutes={activeUser.preferences?.pomodoroTotalMinutes ?? 0}
+                tasbihTotal={activeUser.tasbihTotal}
+                transactions={activeUser.transactions}
+                lang={currentLang}
+                onNavigate={(tab) => navigateToTab(tab)}
+              />
             </section>
 
             {/* Invite Friends via Permanent Referral Link (+100 U per new signup) */}
@@ -8743,80 +9244,239 @@ export default function App() {
           />
         )}
 
-        {/* Deeni Section (Prayers & Tasbih) */}
+        {/* Deeni Section (Organized into Cards: Prayers, Quran Wheel & Tasbih) */}
         {activeTab === 'deeni' && (
-          <div className="space-y-6">
-            <PrayersModule
-              prayers={activeUser.prayers}
-              lastPrayerDate={activeUser.lastPrayerDate}
-              prayerReward={currentPrayerReward}
-              tierMultiplier={tierMultiplier}
-              lang={currentLang}
-              onCompletePrayer={handleRequestCompletePrayer}
-              onResetPrayersForTest={handleResetPrayersForTest}
-            />
-            <QuranSpinWheelModule
-              userId={activeUser.id}
-              lang={currentLang}
-              defaultSoundEnabled={userPrefs.soundEnabled}
-              onAwardMemorizedBonus={handleAwardQuranMemorizedBonus}
-              onNotify={(msg, tone) => pushToast(msg, tone)}
-            />
-            <TasbihModule
-              tasbihTotal={activeUser.tasbihTotal}
-              lang={currentLang}
-              onTapTasbih={handleTapTasbih}
-            />
-          </div>
+          <SectionHubLayout
+            hubKey="deeni"
+            lang={currentLang}
+            soundEnabled={userPrefs.soundEnabled}
+            title={isEn ? 'Spiritual Hub' : 'ديني والعبادات'}
+            subtitle={
+              isEn
+                ? 'Choose a card to track daily prayers, Quran memorization, or tasbih.'
+                : 'اختر البطاقة التي تريدها لمتابعة الصلوات أو حفظ القرآن أو التسبيح.'
+            }
+            cards={[
+              {
+                id: 'prayers',
+                title: isEn ? 'Daily Prayers' : 'الصلوات الخمس',
+                description: isEn
+                  ? 'Log your 5 daily prayers and earn daily rewards.'
+                  : 'سجّل صلواتك الخمس اليومية واحصل على مكافآتك.',
+                status: isEn
+                  ? `${completedPrayersCount}/5 completed today · +${currentPrayerReward} U`
+                  : `${completedPrayersCount}/5 صلوات اليوم · +${currentPrayerReward} U`,
+                icon: MoonStar,
+                accentClass:
+                  'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20',
+                render: () => (
+                  <PrayersModule
+                    prayers={activeUser.prayers}
+                    lastPrayerDate={activeUser.lastPrayerDate}
+                    prayerReward={currentPrayerReward}
+                    tierMultiplier={tierMultiplier}
+                    lang={currentLang}
+                    onCompletePrayer={handleRequestCompletePrayer}
+                    onResetPrayersForTest={handleResetPrayersForTest}
+                    reminderControlsSlot={
+                      <PrayerReminderControls
+                        settings={prayerReminderSettings}
+                        lang={currentLang}
+                        onChange={handleUpdatePrayerReminderSettings}
+                        onEnableBrowser={() => void handleToggleBrowserPrayerAlerts()}
+                        onTestReminder={handleTestPrayerReminder}
+                      />
+                    }
+                  />
+                ),
+              },
+              {
+                id: 'quran',
+                title: isEn ? 'Quran Memorization Wheel' : 'القرآن الكريم وعجلة الحفظ',
+                description: isEn
+                  ? 'Spin to pick a surah, track memorization, and earn +100 U per surah.'
+                  : 'دوّر العجلة لاختيار سورة جديدة، تابع حفظك واكسب +100 U لكل سورة.',
+                status: isEn ? '+100 U per surah' : '+100 U لكل سورة يتم حفظها',
+                icon: BookOpenText,
+                accentClass:
+                  'bg-green-600/10 text-green-700 dark:text-green-400 border-green-600/25',
+                render: () => (
+                  <QuranSpinWheelModule
+                    userId={activeUser.id}
+                    lang={currentLang}
+                    defaultSoundEnabled={userPrefs.soundEnabled}
+                    onAwardMemorizedBonus={handleAwardQuranMemorizedBonus}
+                    onNotify={(msg, tone) => pushToast(msg, tone)}
+                  />
+                ),
+              },
+              {
+                id: 'tasbih',
+                title: isEn ? 'Tasbih & Dhikr' : 'التسبيح والأذكار',
+                description: isEn
+                  ? 'Interactive digital tasbih counter with instant progress tracking.'
+                  : 'سبحة إلكترونية تفاعلية مع احتساب مجموع تسبيحاتك تلقائياً.',
+                status: isEn
+                  ? `${formatU(activeUser.tasbihTotal)} total tasbih`
+                  : `${formatU(activeUser.tasbihTotal)} تسبيحة مسجّلة`,
+                icon: Sparkles,
+                accentClass:
+                  'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20',
+                render: () => (
+                  <TasbihModule
+                    tasbihTotal={activeUser.tasbihTotal}
+                    lang={currentLang}
+                    onTapTasbih={handleTapTasbih}
+                  />
+                ),
+              },
+            ]}
+          />
         )}
 
         {/* Donations Section (Gaza Urgent Relief & Egyptian Food Bank +10,000 U) */}
         {activeTab === 'donations' && (
-          <div className="space-y-6">
-            <GazaReliefCard
-              userId={activeUser.id}
-              transactions={activeUser.transactions}
-              lang={currentLang}
-              onClaimReward={handleRequestClaimGazaRelief}
-              onNotify={(msg, tone) => pushToast(msg, tone)}
-            />
-            <EgyptianFoodBankCard
-              transactions={activeUser.transactions}
-              lang={currentLang}
-              onClaimReward={handleRequestClaimEfbDonation}
-            />
-          </div>
+          <SectionHubLayout
+            hubKey="donations"
+            lang={currentLang}
+            soundEnabled={userPrefs.soundEnabled}
+            title={isEn ? 'Charity & Donations' : 'التبرعات والخير'}
+            subtitle={
+              isEn
+                ? 'Choose a campaign card to contribute and earn charity rewards.'
+                : 'اختر حملة التبرع المناسبة للمساهمة ودعم الخير.'
+            }
+            cards={[
+              {
+                id: 'gaza',
+                title: isEn ? 'Gaza Urgent Relief' : 'إغاثة فلسطين وغزة',
+                description: isEn
+                  ? 'Urgent humanitarian relief support — Free Palestine.'
+                  : 'دعم الإغاثة الإنسانية العاجلة — فلسطين حره.',
+                status: isEn ? 'Free Palestine · +10,000 U' : 'فلسطين حره · +10,000 U',
+                icon: HeartHandshake,
+                accentClass:
+                  'bg-green-600/10 text-green-700 dark:text-green-400 border-green-600/25',
+                render: () => (
+                  <GazaReliefCard
+                    userId={activeUser.id}
+                    transactions={activeUser.transactions}
+                    lang={currentLang}
+                    onClaimReward={handleRequestClaimGazaRelief}
+                    onNotify={(msg, tone) => pushToast(msg, tone)}
+                  />
+                ),
+              },
+              {
+                id: 'efb',
+                title: isEn ? 'Egyptian Food Bank' : 'بنك الطعام المصري',
+                description: isEn
+                  ? 'Help feed families through the Egyptian Food Bank.'
+                  : 'ساهم في إطعام الأسر المستحقة عبر بنك الطعام المصري.',
+                status: isEn ? 'Charity reward · +10,000 U' : 'مكافأة الخير · +10,000 U',
+                icon: HeartHandshake,
+                accentClass:
+                  'bg-orange-500/10 text-orange-700 dark:text-orange-400 border-orange-500/25',
+                render: () => (
+                  <EgyptianFoodBankCard
+                    transactions={activeUser.transactions}
+                    lang={currentLang}
+                    onClaimReward={handleRequestClaimEfbDonation}
+                  />
+                ),
+              },
+            ]}
+          />
         )}
 
         {/* Tasks & Habit Challenges Section */}
-        {activeTab === 'tasks' && (
-          <div className="space-y-6">
-            <HabitChallengesModule
-              challenges={normalizeHabitChallenges(activeUser.habitChallenges)}
+        {activeTab === 'tasks' && (() => {
+          const habitList = normalizeHabitChallenges(activeUser.habitChallenges);
+          const activeHabitsCount = habitList.filter((h) => !h.rewardClaimed).length;
+          return (
+            <SectionHubLayout
+              hubKey="tasks"
               lang={currentLang}
-              onCreateChallenge={handleCreateHabitChallenge}
-              onCheckInToday={handleCheckInHabitChallenge}
-              onClaimReward={handleClaimHabitChallengeReward}
-              onResetChallenge={handleResetHabitChallenge}
-              onDeleteChallenge={handleDeleteHabitChallenge}
+              soundEnabled={userPrefs.soundEnabled}
+              headerContent={
+                <CharacterStatusBar
+                  prayers={activeUser.prayers}
+                  tasks={activeUser.tasks}
+                  completedTasksTotal={completedTasksTotal}
+                  habitChallenges={habitList}
+                  pomodoroCompletedCount={activeUser.preferences?.pomodoroCompletedCount ?? 0}
+                  pomodoroTotalMinutes={activeUser.preferences?.pomodoroTotalMinutes ?? 0}
+                  tasbihTotal={activeUser.tasbihTotal}
+                  transactions={activeUser.transactions}
+                  lang={currentLang}
+                  onNavigate={(tab) => navigateToTab(tab)}
+                />
+              }
+              title={isEn ? 'Tasks & Habits' : 'المهام والعادات'}
+              subtitle={
+                isEn
+                  ? 'Open daily tasks or manage your long-term habit challenges.'
+                  : 'اختر بين إدارة مهامك اليومية أو تحديات بناء العادات.'
+              }
+              cards={[
+                {
+                  id: 'tasks_list',
+                  title: isEn ? 'Daily Tasks & Challenges' : 'المهام اليومية والتحديات',
+                  description: isEn
+                    ? 'Create tasks, verify completion with photo proof, and earn U.'
+                    : 'أنشئ مهامك، أكملها بصورة إثبات، واربح نقاط U.',
+                  status: isEn
+                    ? `${pendingTasksCount} open · ${completedTasksTotal} completed`
+                    : `${pendingTasksCount} متاحة · ${completedTasksTotal} مكتملة`,
+                  icon: CheckSquare,
+                  accentClass:
+                    'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20',
+                  render: () => (
+                    <TasksModule
+                      tasks={activeUser.tasks}
+                      currentUserId={activeUser.id}
+                      isAdmin={isAdmin}
+                      completedTasksTotal={completedTasksTotal}
+                      taskReward={currentTaskReward}
+                      tierMultiplier={tierMultiplier}
+                      adminChallenges={adminChallenges}
+                      lang={currentLang}
+                      onCreateTask={handleCreateTask}
+                      onRequestCompleteTask={handleRequestCompleteTask}
+                      onRequestVerifyTaskWithPhoto={handleRequestVerifyTaskWithPhoto}
+                      onDeleteTask={handleDeleteTask}
+                      onRequestCompleteChallenge={handleRequestCompleteChallenge}
+                    />
+                  ),
+                },
+                {
+                  id: 'habits',
+                  title: isEn ? 'Habit Challenges' : 'تحديات العادات اليومية',
+                  description: isEn
+                    ? 'Build streaks for good habits or quit bad ones day by day.'
+                    : 'التزم بعادات إيجابية أو تخلّص من عادات سلبية يوماً بيوم.',
+                  status: isEn
+                    ? `${activeHabitsCount} active challenge(s)`
+                    : `${activeHabitsCount} تحدي نشط حالياً`,
+                  icon: Flame,
+                  accentClass:
+                    'bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/25',
+                  render: () => (
+                    <HabitChallengesModule
+                      challenges={habitList}
+                      lang={currentLang}
+                      onCreateChallenge={handleCreateHabitChallenge}
+                      onCheckInToday={handleCheckInHabitChallenge}
+                      onClaimReward={handleClaimHabitChallengeReward}
+                      onResetChallenge={handleResetHabitChallenge}
+                      onDeleteChallenge={handleDeleteHabitChallenge}
+                    />
+                  ),
+                },
+              ]}
             />
-            <TasksModule
-              tasks={activeUser.tasks}
-              currentUserId={activeUser.id}
-              isAdmin={isAdmin}
-              completedTasksTotal={completedTasksTotal}
-              taskReward={currentTaskReward}
-              tierMultiplier={tierMultiplier}
-              adminChallenges={adminChallenges}
-              lang={currentLang}
-              onCreateTask={handleCreateTask}
-              onRequestCompleteTask={handleRequestCompleteTask}
-              onRequestVerifyTaskWithPhoto={handleRequestVerifyTaskWithPhoto}
-              onDeleteTask={handleDeleteTask}
-              onRequestCompleteChallenge={handleRequestCompleteChallenge}
-            />
-          </div>
-        )}
+          );
+        })()}
 
         {/* Pomodoro (Work & Study) Section */}
         {activeTab === 'pomodoro' && (
@@ -8918,54 +9578,15 @@ export default function App() {
           />
         )}
 
-        {/* Financial Transactions Section (Send U, Convert to uollar, Conditional Transfers & Activity) */}
+        {/* Financial Transactions Section (Organized into Cards: Transfers, Conditional & History) */}
         {activeTab === 'finance' && (
-          <div className="space-y-6">
-            <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Wallet className="w-5 h-5 text-zinc-950 dark:text-white shrink-0" />
-                    <h2 className="text-lg sm:text-xl font-bold text-zinc-950 dark:text-white">
-                      {isEn ? 'Transfers & Conversion' : 'التحويل والإرسال'}
-                    </h2>
-                  </div>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    {isEn
-                      ? 'Send U points to other users, send conditional video rewards, or convert U into uollar'
-                      : 'أرسل نقاط U للمستخدمين أو أنشئ تحويلاً مشروطاً بفيديو أو حوّل نقاطك إلى uollar'}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playSoundEffect('tap', userPrefs.soundEnabled);
-                      setIsTransferOpen(true);
-                    }}
-                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:opacity-90 transition-opacity inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                  >
-                    <Send className="w-4 h-4" />
-                    <span>{isEn ? 'Send / Transfer U' : 'إرسال / تحويل U'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playSoundEffect('tap', userPrefs.soundEnabled);
-                      setIsConvertOpen(true);
-                    }}
-                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 text-white dark:bg-emerald-500 dark:text-zinc-950 text-xs sm:text-sm font-bold hover:bg-emerald-700 dark:hover:bg-emerald-400 transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                  >
-                    <ArrowLeftRight className="w-4 h-4" />
-                    <span>{isEn ? 'Convert to uollar' : 'تحويل إلى uollar'}</span>
-                  </button>
-                </div>
-              </div>
-
+          <SectionHubLayout
+            hubKey="finance"
+            lang={currentLang}
+            soundEnabled={userPrefs.soundEnabled}
+            headerContent={
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="p-4 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626]">
+                <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424]">
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
                     {isEn ? 'Available U Points' : 'رصيد نقاط U المتاح'}
                   </p>
@@ -8973,30 +9594,153 @@ export default function App() {
                     {isAdmin ? '∞ U' : `${formatU(activeUser.balance)} U`}
                   </p>
                 </div>
-                <div className="p-4 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626]">
+                <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424]">
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
                     {isEn ? 'uollar Balance (100 U = 1 uollar)' : 'رصيد uollar (100 U = 1 uollar)'}
                   </p>
                   <p
                     dir="ltr"
-                    className="text-2xl font-mono-num font-bold text-emerald-600 dark:text-emerald-400 mt-1"
+                    className="text-2xl font-mono-num font-bold text-emerald-600 dark:text-emerald-400 mt-1 text-start"
                   >
                     {formatU(activeUser.uollarBalance ?? 0)} uollar
                   </p>
                 </div>
               </div>
-            </section>
+            }
+            title={isEn ? 'Financial Transactions' : 'المعاملات المالية'}
+            subtitle={
+              isEn
+                ? 'Choose a card to send U, convert to uollar, manage conditional transfers, or view history.'
+                : 'اختر البطاقة المناسبة للتحويل، أو استلام المكافآت المشروطة، أو عرض سجل معاملاتك.'
+            }
+            cards={[
+              {
+                id: 'transfers',
+                title: isEn ? 'Send & Convert' : 'التحويل والإرسال',
+                description: isEn
+                  ? 'Send U points to any user or convert U to uollar (100 U = 1).'
+                  : 'أرسل نقاط U لأي مستخدم أو حوّل نقاطك إلى uollar فوراً.',
+                status: isEn ? 'Direct transfer & conversion' : 'تحويل مباشر · 100 U = 1 uollar',
+                icon: Send,
+                accentClass:
+                  'bg-zinc-950/5 dark:bg-white/10 text-zinc-950 dark:text-white border-zinc-300/70 dark:border-white/15',
+                render: () => (
+                  <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Wallet className="w-5 h-5 text-zinc-950 dark:text-white shrink-0" />
+                          <h2 className="text-lg sm:text-xl font-bold text-zinc-950 dark:text-white">
+                            {isEn ? 'Transfers & Conversion' : 'التحويل والإرسال'}
+                          </h2>
+                        </div>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                          {isEn
+                            ? 'Send U points to other users, send conditional video rewards, or convert U into uollar'
+                            : 'أرسل نقاط U للمستخدمين أو أنشئ تحويلاً مشروطاً بفيديو أو حوّل نقاطك إلى uollar'}
+                        </p>
+                      </div>
 
-            <ConditionalTransfersPanel
-              currentUserId={activeUser.id}
-              currentUsername={activeUser.username}
-              transfers={store.conditionalTransfers}
-              lang={currentLang}
-              onRequestClaim={handleRequestClaimConditional}
-            />
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSoundEffect('tap', userPrefs.soundEnabled);
+                            setIsTransferOpen(true);
+                          }}
+                          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:opacity-90 transition-opacity inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                        >
+                          <Send className="w-4 h-4" />
+                          <span>{isEn ? 'Send / Transfer U' : 'إرسال / تحويل U'}</span>
+                        </button>
 
-            <ActivityFeed transactions={activeUser.transactions} lang={currentLang} />
-          </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSoundEffect('tap', userPrefs.soundEnabled);
+                            setIsConvertOpen(true);
+                          }}
+                          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 text-white dark:bg-emerald-500 dark:text-zinc-950 text-xs sm:text-sm font-bold hover:bg-emerald-700 dark:hover:bg-emerald-400 transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                        >
+                          <ArrowLeftRight className="w-4 h-4" />
+                          <span>{isEn ? 'Convert to uollar' : 'تحويل إلى uollar'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-4 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626]">
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                          {isEn ? 'Available U Points' : 'رصيد نقاط U المتاح'}
+                        </p>
+                        <p className="text-2xl font-mono-num font-bold text-zinc-950 dark:text-white mt-1">
+                          {isAdmin ? '∞ U' : `${formatU(activeUser.balance)} U`}
+                        </p>
+                      </div>
+                      <div className="p-4 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626]">
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                          {isEn ? 'uollar Balance (100 U = 1 uollar)' : 'رصيد uollar (100 U = 1 uollar)'}
+                        </p>
+                        <p
+                          dir="ltr"
+                          className="text-2xl font-mono-num font-bold text-emerald-600 dark:text-emerald-400 mt-1 text-start"
+                        >
+                          {formatU(activeUser.uollarBalance ?? 0)} uollar
+                        </p>
+                      </div>
+                    </div>
+                  </section>
+                ),
+              },
+              {
+                id: 'conditional',
+                title: isEn ? 'Conditional Transfers' : 'التحويلات المشروطة',
+                description: isEn
+                  ? 'Claim video-conditional transfers sent to you or track outgoing ones.'
+                  : 'استلم التحويلات المشروطة بفيديو أو تابع التحويلات الصادرة.',
+                badge:
+                  pendingIncomingConditionalCount > 0
+                    ? `${pendingIncomingConditionalCount}`
+                    : undefined,
+                status:
+                  pendingIncomingConditionalCount > 0
+                    ? isEn
+                      ? `${pendingIncomingConditionalCount} waiting for you`
+                      : `${pendingIncomingConditionalCount} بانتظارك الآن`
+                    : isEn
+                    ? `${store.conditionalTransfers.length} total`
+                    : `${store.conditionalTransfers.length} تحويل`,
+                icon: Video,
+                accentClass:
+                  'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20',
+                render: () => (
+                  <ConditionalTransfersPanel
+                    currentUserId={activeUser.id}
+                    currentUsername={activeUser.username}
+                    transfers={store.conditionalTransfers}
+                    lang={currentLang}
+                    onRequestClaim={handleRequestClaimConditional}
+                  />
+                ),
+              },
+              {
+                id: 'activity',
+                title: isEn ? 'Transaction History' : 'سجل المعاملات',
+                description: isEn
+                  ? 'Review all earned rewards, transfers, conversions, and deductions.'
+                  : 'استعرض كل المكافآت والتحويلات وعمليات التحويل والخصومات.',
+                status: isEn
+                  ? `${activeUser.transactions.length} operation(s)`
+                  : `${activeUser.transactions.length} عملية مسجّلة`,
+                icon: History,
+                accentClass:
+                  'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20',
+                render: () => (
+                  <ActivityFeed transactions={activeUser.transactions} lang={currentLang} />
+                ),
+              },
+            ]}
+          />
         )}
 
         {activeTab === 'friends' && (
@@ -9073,6 +9817,10 @@ export default function App() {
             onPurchaseDevGame={handlePurchaseDevGame}
             onFetchDevGameSecret={handleFetchDevGameSecret}
             focusTarget={externalUStoreFocus}
+            currentUser={activeUser}
+            memberProfiles={allMemberProfiles}
+            onUpdateAccountAndStore={handleUpdateAccountAndStore}
+            openMyStoreNonce={openMyStoreNonce}
             onNotify={(msg, tone) => pushToast(msg, tone, { force: true })}
           />
         )}
@@ -9126,6 +9874,11 @@ export default function App() {
             googlePhotoUrl={auth.currentUser?.photoURL || null}
             adminSecurity={isAdmin ? adminSecurity : undefined}
             onUpdateProfile={handleUpdateProfile}
+            onUpdateAccountAndStore={handleUpdateAccountAndStore}
+            onOpenMyStore={() => {
+              setOpenMyStoreNonce((n) => n + 1);
+              navigateToTab('ustore');
+            }}
             onUpdateEmail={handleUpdateEmail}
             onLinkGoogleAccount={handleGoogleSignIn}
             onUpdateAvatar={handleUpdateAvatar}
@@ -9150,6 +9903,15 @@ export default function App() {
             onExportData={handleExportData}
             onClearHistory={handleClearHistory}
             onDeleteAccount={handleDeleteAccount}
+            prayerReminderSlot={
+              <PrayerReminderControls
+                settings={prayerReminderSettings}
+                lang={currentLang}
+                onChange={handleUpdatePrayerReminderSettings}
+                onEnableBrowser={() => void handleToggleBrowserPrayerAlerts()}
+                onTestReminder={handleTestPrayerReminder}
+              />
+            }
           />
         )}
 

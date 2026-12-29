@@ -1,16 +1,21 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Bell,
   Camera,
   CameraOff,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Database,
   Download,
   Eye,
   EyeOff,
   Fingerprint,
   Globe,
+  Info,
   KeyRound,
   Lock,
   Mail,
@@ -18,8 +23,10 @@ import {
   Palette,
   RefreshCcw,
   RotateCcw,
+  Search,
   ShieldCheck,
   Sparkles,
+  Store,
   Sun,
   Trash2,
   Type,
@@ -27,7 +34,22 @@ import {
   User,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
+import {
+  AccountAndStoreUpdateInput,
+  sanitizeStoreHandleInput,
+  StoreCustomizerModal,
+  StoreCustomizerTab,
+} from './StoreCustomizerModal';
+import {
+  getStoreThemeSummaryLabel,
+  getStoreTypeMeta,
+  normalizeStoreType,
+  resolveStoreThemeStyles,
+  STORE_TYPES,
+  StoreTypeId,
+} from '../storeTheme';
 import { AboutProjectSection } from './AboutProjectCard';
 import {
   AVATAR_PRESETS,
@@ -44,6 +66,17 @@ import {
   verifyWalletPasscode,
 } from '../storage';
 import { formatTimestampLocalized } from '../i18n';
+import { evaluatePasswordStrength } from '../securityUtils';
+import {
+  APP_ACCENT_COLORS,
+  APP_BG_STYLES,
+  APP_BUTTON_SHAPES,
+  APP_CARD_SHAPES,
+  APP_FONT_FAMILIES,
+  AppAppearancePrefs,
+  DEFAULT_APP_APPEARANCE,
+  normalizeAppAppearance,
+} from '../appAppearance';
 import {
   AdminSecurityConfig,
   AppFontSize,
@@ -55,12 +88,23 @@ import {
 } from '../types';
 
 type CameraPermissionState = 'checking' | 'granted' | 'denied' | 'prompt' | 'unsupported';
+type SettingsCategoryId =
+  | 'appearance'
+  | 'account'
+  | 'security'
+  | 'general'
+  | 'permissions'
+  | 'about';
 
 interface SettingsModuleProps {
   user: UserAccount;
   googlePhotoUrl?: string | null;
   adminSecurity?: AdminSecurityConfig;
   onUpdateProfile: (name: string) => void;
+  onUpdateAccountAndStore?: (
+    updates: AccountAndStoreUpdateInput
+  ) => Promise<string | null> | string | null;
+  onOpenMyStore?: () => void;
   onUpdateEmail: (email: string) => string | null;
   onLinkGoogleAccount: () => Promise<string | null>;
   onUpdateAvatar: (avatar: string | undefined) => void;
@@ -75,6 +119,7 @@ interface SettingsModuleProps {
   onExportData: () => void;
   onClearHistory: () => void;
   onDeleteAccount: () => void;
+  prayerReminderSlot?: React.ReactNode;
 }
 
 export function SettingsModule({
@@ -82,6 +127,8 @@ export function SettingsModule({
   googlePhotoUrl,
   adminSecurity,
   onUpdateProfile,
+  onUpdateAccountAndStore,
+  onOpenMyStore,
   onUpdateEmail,
   onLinkGoogleAccount,
   onUpdateAvatar,
@@ -96,6 +143,7 @@ export function SettingsModule({
   onExportData,
   onClearHistory,
   onDeleteAccount,
+  prayerReminderSlot,
 }: SettingsModuleProps) {
   const prefs: UserPreferences = { ...DEFAULT_PREFERENCES, ...user.preferences };
   const lang: AppLanguage = prefs.language === 'en' ? 'en' : 'ar';
@@ -122,6 +170,19 @@ export function SettingsModule({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [nameInput, setNameInput] = useState(user.name);
   const [nameSaved, setNameSaved] = useState(false);
+  const [bioInput, setBioInput] = useState(user.bio ?? '');
+  const [storeNameInput, setStoreNameInput] = useState(user.storeName ?? '');
+  const [storeHandleInput, setStoreHandleInput] = useState(user.storeHandle ?? '');
+  const [storeBioInput, setStoreBioInput] = useState(user.storeBio ?? '');
+  const [storeTypeInput, setStoreTypeInput] = useState<StoreTypeId>(() =>
+    normalizeStoreType(user.storeType)
+  );
+  const [storeSaving, setStoreSaving] = useState(false);
+  const [storeSaved, setStoreSaved] = useState(false);
+  const [storeError, setStoreError] = useState<string | null>(null);
+  const [showStoreThemeModal, setShowStoreThemeModal] = useState(false);
+  const [storeThemeModalTab, setStoreThemeModalTab] =
+    useState<StoreCustomizerTab>('design');
   const [emailInput, setEmailInput] = useState(user.email || '');
   const [emailError, setEmailError] = useState<string | null>(null);
   const [emailSaved, setEmailSaved] = useState(false);
@@ -131,6 +192,8 @@ export function SettingsModule({
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showPasswordFields, setShowPasswordFields] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSaved, setPasswordSaved] = useState(false);
 
@@ -143,6 +206,10 @@ export function SettingsModule({
   const [confirmClearLocalData, setConfirmClearLocalData] = useState(false);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+
+  const [activeCategory, setActiveCategory] = useState<SettingsCategoryId | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const settingsTopRef = useRef<HTMLDivElement | null>(null);
 
   // Camera permission & live preview state
   const [cameraState, setCameraState] = useState<CameraPermissionState>('checking');
@@ -158,13 +225,29 @@ export function SettingsModule({
 
   useEffect(() => {
     setNameInput(user.name);
+    setBioInput(user.bio ?? '');
+    setStoreNameInput(user.storeName ?? '');
+    setStoreHandleInput(user.storeHandle ?? '');
+    setStoreBioInput(user.storeBio ?? '');
+    setStoreTypeInput(normalizeStoreType(user.storeType));
+    setStoreError(null);
+    setStoreSaved(false);
     setEmailInput(user.email || '');
     setEmailError(null);
     setEmailSaved(false);
     setPasscodeInput('');
     setPasscodeError(null);
     setPasscodeSaved(false);
-  }, [user.id, user.name, user.email]);
+  }, [
+    user.id,
+    user.name,
+    user.bio,
+    user.storeName,
+    user.storeHandle,
+    user.storeBio,
+    user.storeType,
+    user.email,
+  ]);
 
   const stopCameraPreview = useCallback(() => {
     const stream = cameraStreamRef.current;
@@ -337,9 +420,46 @@ export function SettingsModule({
   const handleSaveName = (e: React.FormEvent) => {
     e.preventDefault();
     if (!nameInput.trim()) return;
-    onUpdateProfile(nameInput.trim());
+    if (onUpdateAccountAndStore) {
+      void onUpdateAccountAndStore({
+        name: nameInput.trim(),
+        bio: bioInput.trim().slice(0, 200),
+      });
+    } else {
+      onUpdateProfile(nameInput.trim());
+    }
     setNameSaved(true);
     window.setTimeout(() => setNameSaved(false), 2000);
+  };
+
+  const handleSaveStore = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateAccountAndStore || storeSaving) return;
+    const cleanStoreName = storeNameInput.trim().slice(0, 60);
+    if (cleanStoreName && cleanStoreName.length < 2) {
+      setStoreError(
+        isEn
+          ? 'Store name must be at least 2 characters.'
+          : 'اسم المتجر يجب أن لا يقل عن حرفين.'
+      );
+      return;
+    }
+    setStoreSaving(true);
+    setStoreError(null);
+    setStoreSaved(false);
+    const err = await onUpdateAccountAndStore({
+      storeName: cleanStoreName,
+      storeHandle: sanitizeStoreHandleInput(storeHandleInput),
+      storeBio: storeBioInput.trim().slice(0, 240),
+      storeType: normalizeStoreType(storeTypeInput),
+    });
+    setStoreSaving(false);
+    if (err) {
+      setStoreError(err);
+      return;
+    }
+    setStoreSaved(true);
+    window.setTimeout(() => setStoreSaved(false), 2200);
   };
 
   const handleSaveEmail = (e: React.FormEvent) => {
@@ -371,6 +491,14 @@ export function SettingsModule({
     e.preventDefault();
     setPasswordError(null);
     setPasswordSaved(false);
+    if (newPassword !== confirmNewPassword) {
+      setPasswordError(
+        isEn
+          ? 'New password and confirmation do not match.'
+          : 'كلمة المرور الجديدة وتأكيدها غير متطابقين.'
+      );
+      return;
+    }
     const err = onUpdatePassword(currentPassword, newPassword);
     if (err) {
       setPasswordError(err);
@@ -378,6 +506,7 @@ export function SettingsModule({
     }
     setCurrentPassword('');
     setNewPassword('');
+    setConfirmNewPassword('');
     setPasswordSaved(true);
     window.setTimeout(() => setPasswordSaved(false), 2500);
   };
@@ -511,21 +640,28 @@ export function SettingsModule({
     window.setTimeout(() => setPasscodeSaved(false), 2600);
   };
 
-  const scrollToSection = (sectionId: string) => {
-    const el = document.getElementById(sectionId);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+  const openCategory = (catId: SettingsCategoryId, sectionId?: string) => {
+    playSoundEffect('tap', prefs.soundEnabled);
+    setActiveCategory(catId);
+    window.setTimeout(() => {
+      if (sectionId) {
+        const el = document.getElementById(sectionId);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
+      }
+      settingsTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 30);
   };
 
-  const quickNavItems = [
-    { id: 'settings-language', label: isEn ? 'Language' : 'اللغة', icon: Globe },
-    { id: 'settings-appearance', label: isEn ? 'Appearance' : 'المظهر', icon: Palette },
-    { id: 'settings-notifications', label: isEn ? 'Alerts' : 'الإشعارات', icon: Bell },
-    { id: 'settings-camera', label: isEn ? 'Camera' : 'الكاميرا', icon: Camera },
-    { id: 'settings-privacy', label: isEn ? 'Data' : 'البيانات', icon: Database },
-    { id: 'settings-account', label: isEn ? 'Account' : 'الحساب', icon: User },
-  ];
+  const backToHub = () => {
+    playSoundEffect('tap', prefs.soundEnabled);
+    setActiveCategory(null);
+    window.setTimeout(() => {
+      settingsTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 20);
+  };
 
   const cameraStatusLabel =
     cameraState === 'granted'
@@ -548,34 +684,468 @@ export function SettingsModule({
       ? 'Checking...'
       : 'جارٍ الفحص...';
 
-  return (
-    <div className="space-y-6 pb-4">
-      {/* One-handed mobile quick-jump navigation */}
-      <nav
-        aria-label={isEn ? 'Settings sections' : 'أقسام الإعدادات'}
-        className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
-      >
-        {quickNavItems.map((item) => {
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => scrollToSection(item.id)}
-              className="min-h-[42px] px-3.5 rounded-xl bg-zinc-100 dark:bg-[#141414] hover:bg-zinc-200 dark:hover:bg-[#202020] text-zinc-800 dark:text-zinc-200 text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Icon className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+  const currentAppLook: AppAppearancePrefs = normalizeAppAppearance(
+    prefs as unknown as Record<string, unknown>
+  );
+  const currentAccentMeta =
+    APP_ACCENT_COLORS.find((c) => c.id === currentAppLook.accentColor) ??
+    APP_ACCENT_COLORS[0];
+  const currentFontMeta =
+    APP_FONT_FAMILIES.find((f) => f.id === currentAppLook.fontFamily) ??
+    APP_FONT_FAMILIES[0];
 
-      {/* Primary Settings Grid: The 5 Core User-Requested Sections */}
+  const categories: {
+    id: SettingsCategoryId;
+    title: string;
+    description: string;
+    status: string;
+    icon: React.ComponentType<{ className?: string }>;
+    accentClass: string;
+    keywords: string[];
+    defaultSectionId?: string;
+  }[] = [
+    {
+      id: 'appearance',
+      title: isEn ? 'Appearance & Style' : 'الشكل والمظهر',
+      description: isEn
+        ? 'Dark mode, button & card shapes, colors, fonts, background'
+        : 'الوضع الداكن، شكل الأزرار والبطاقات، الألوان والخطوط والخلفية',
+      status: `${theme === 'dark' ? (isEn ? 'Dark' : 'داكن') : isEn ? 'Light' : 'فاتح'} · ${
+        isEn ? currentAccentMeta.en : currentAccentMeta.ar
+      } · ${currentFontMeta.en}`,
+      icon: Palette,
+      accentClass: 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20',
+      keywords: [
+        'appearance',
+        'theme',
+        'dark',
+        'light',
+        'color',
+        'accent',
+        'font',
+        'button',
+        'card',
+        'shape',
+        'background',
+        'motion',
+        'animation',
+        'مظهر',
+        'شكل',
+        'ثيم',
+        'داكن',
+        'فاتح',
+        'لون',
+        'الوان',
+        'ألوان',
+        'خط',
+        'خطوط',
+        'حجم',
+        'ازرار',
+        'أزرار',
+        'بطاقات',
+        'كارد',
+        'خلفية',
+        'حركة',
+        'تخصيص',
+      ],
+      defaultSectionId: 'settings-appearance',
+    },
+    {
+      id: 'account',
+      title: isEn ? 'Account & Store' : 'الحساب والمتجر',
+      description: isEn
+        ? 'Profile photo, name, bio, store identity, type & design'
+        : 'صورة البروفايل، الاسم، النبذة، اسم ونوع وتخصيص متجرك',
+      status: user.storeName?.trim()
+        ? `${user.storeName.trim()} · @${user.username}`
+        : `@${user.username}`,
+      icon: Store,
+      accentClass: 'bg-zinc-950/5 dark:bg-white/10 text-zinc-950 dark:text-white border-zinc-300/70 dark:border-white/15',
+      keywords: [
+        'account',
+        'profile',
+        'avatar',
+        'photo',
+        'name',
+        'bio',
+        'store',
+        'shop',
+        'handle',
+        'type',
+        'stickers',
+        'books',
+        'حساب',
+        'بروفايل',
+        'صورة',
+        'افاتار',
+        'أفاتار',
+        'اسم',
+        'نبذة',
+        'متجر',
+        'متجري',
+        'نوع',
+        'تصميم',
+        'بيع',
+        'استيكرات',
+        'كتب',
+        'ملازم',
+      ],
+    },
+    {
+      id: 'security',
+      title: isEn ? 'Security & Password' : 'الأمان وكلمة المرور',
+      description: isEn
+        ? 'Change password, 4-digit wallet PIN, email or Google link'
+        : 'تغيير كلمة المرور، قفل المحفظة، وربط البريد أو جوجل',
+      status: isAdminUser
+        ? isEn
+          ? 'Admin Security Active'
+          : 'حماية الأدمن نشطة'
+        : passcodeEnabled
+        ? isEn
+          ? 'PIN Lock On'
+          : 'القفل مفعّل'
+        : isEn
+        ? 'PIN Lock Off'
+        : 'القفل غير مفعّل',
+      icon: Lock,
+      accentClass: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20',
+      keywords: [
+        'security',
+        'password',
+        'passcode',
+        'pin',
+        'passkey',
+        'lock',
+        'email',
+        'google',
+        'admin',
+        'امان',
+        'أمان',
+        'حماية',
+        'باسوورد',
+        'كلمة مرور',
+        'كلمة سر',
+        'قفل',
+        'رمز',
+        'ارقام',
+        'أرقام',
+        'بريد',
+        'ايميل',
+        'إيميل',
+        'جوجل',
+      ],
+    },
+    {
+      id: 'general',
+      title: isEn ? 'Language & Alerts' : 'اللغة والإشعارات',
+      description: isEn
+        ? 'Arabic/English, direction, alerts, sounds & 3D banknote'
+        : 'تغيير اللغة والاتجاه، الإشعارات، الأصوات، والورقة 3D',
+      status: `${lang === 'ar' ? 'العربية' : 'English'} · ${
+        prefs.soundEnabled
+          ? isEn
+            ? 'Sound On'
+            : 'الصوت مفعّل'
+          : isEn
+          ? 'Muted'
+          : 'الصوت مكتوم'
+      }`,
+      icon: Globe,
+      accentClass: 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20',
+      keywords: [
+        'language',
+        'arabic',
+        'english',
+        'rtl',
+        'ltr',
+        'notifications',
+        'alerts',
+        'sound',
+        'audio',
+        'mute',
+        'banknote',
+        'spin',
+        'status bar',
+        'لغة',
+        'عربي',
+        'انجليزي',
+        'إنجليزي',
+        'اتجاه',
+        'اشعارات',
+        'إشعارات',
+        'تنبيهات',
+        'صوت',
+        'اصوات',
+        'أصوات',
+        'كتم',
+        'شريط',
+        'ورقة',
+      ],
+    },
+    {
+      id: 'permissions',
+      title: isEn ? 'Camera & Data' : 'الكاميرا والبيانات',
+      description: isEn
+        ? 'Camera access, JSON export, reset defaults & local storage'
+        : 'أذونات الكاميرا، تصدير البيانات، إعادة الضبط ومسح الجهاز',
+      status: `${isEn ? 'Camera:' : 'الكاميرا:'} ${cameraStatusLabel}`,
+      icon: Database,
+      accentClass: 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20',
+      keywords: [
+        'camera',
+        'permission',
+        'data',
+        'privacy',
+        'export',
+        'json',
+        'backup',
+        'reset',
+        'clear',
+        'delete',
+        'history',
+        'كاميرا',
+        'اذن',
+        'إذن',
+        'صلاحية',
+        'بيانات',
+        'خصوصية',
+        'تصدير',
+        'نسخة',
+        'اعادة',
+        'إعادة',
+        'افتراضي',
+        'مسح',
+        'حذف',
+        'سجل',
+      ],
+    },
+    {
+      id: 'about',
+      title: isEn ? 'About & Support' : 'عن التطبيق والدعم',
+      description: isEn
+        ? 'Project information, contact details & feedback'
+        : 'معلومات التطبيق، التواصل الرسمي وإرسال الملاحظات',
+      status: 'uwallet',
+      icon: Info,
+      accentClass: 'bg-violet-500/10 text-violet-700 dark:text-violet-400 border-violet-500/20',
+      keywords: [
+        'about',
+        'info',
+        'support',
+        'contact',
+        'feedback',
+        'help',
+        'عن',
+        'حول',
+        'معلومات',
+        'دعم',
+        'تواصل',
+        'ملاحظات',
+        'مساعدة',
+        'شكوى',
+      ],
+    },
+  ];
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredCategories = normalizedSearch
+    ? categories.filter((cat) => {
+        const haystack = [cat.title, cat.description, ...cat.keywords]
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(normalizedSearch);
+      })
+    : categories;
+
+  const activeCategoryMeta = activeCategory
+    ? categories.find((c) => c.id === activeCategory) ?? null
+    : null;
+  const ChevronIcon = isEn ? ChevronRight : ChevronLeft;
+  const BackArrowIcon = isEn ? ArrowLeft : ArrowRight;
+
+  return (
+    <div ref={settingsTopRef} className="space-y-5 pb-4 scroll-mt-20">
+      {/* Categorized Settings Hub */}
+      {!activeCategory && (
+        <div className="space-y-4">
+          {/* Compact Profile Summary Card -> Jumps straight to Account & Store */}
+          <button
+            type="button"
+            data-keep-shape="true"
+            onClick={() => openCategory('account')}
+            className="w-full p-4 rounded-2xl bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] hover:border-zinc-400 dark:hover:border-zinc-600 flex items-center gap-3.5 text-start transition-colors cursor-pointer group"
+          >
+            <UserAvatar
+              avatar={user.avatar}
+              face={user.cosmetics?.equippedFace}
+              name={user.name}
+              size="lg"
+              isAdmin={isAdminUser}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-base font-bold text-zinc-950 dark:text-white truncate">
+                {user.name}
+              </p>
+              <p
+                dir="ltr"
+                className="text-xs font-mono-num text-zinc-500 dark:text-zinc-400 truncate text-start"
+              >
+                @{user.username}
+                {user.storeName?.trim() ? ` · ${user.storeName.trim()}` : ''}
+              </p>
+              <p className="text-[11px] font-semibold text-red-600 dark:text-red-400 mt-0.5">
+                {isEn
+                  ? 'Tap to edit profile & store identity'
+                  : 'اضغط لتعديل الحساب والمتجر'}
+              </p>
+            </div>
+            <ChevronIcon className="w-5 h-5 text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-white shrink-0 transition-transform" />
+          </button>
+
+          {/* Instant Settings Search */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-zinc-400 absolute top-1/2 -translate-y-1/2 start-3.5 pointer-events-none" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={
+                isEn
+                  ? 'Search settings (style, password, font, store...)'
+                  : 'ابحث في الإعدادات (الشكل، الأزرار، باسوورد، متجر...)'
+              }
+              className="w-full min-h-[46px] ps-10 pe-10 rounded-xl bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] text-sm text-zinc-950 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-zinc-950 dark:focus:border-white/60 transition-colors"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label={isEn ? 'Clear search' : 'مسح البحث'}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-950 dark:hover:text-white absolute top-1/2 -translate-y-1/2 end-2 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {/* Category Cards Grid */}
+          {filteredCategories.length === 0 ? (
+            <div className="p-8 rounded-2xl bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] text-center space-y-2">
+              <p className="text-sm font-bold text-zinc-900 dark:text-white">
+                {isEn ? 'No matching settings found' : 'لا توجد إعدادات مطابقة لبحثك'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="text-xs font-bold text-red-600 dark:text-red-400 hover:underline cursor-pointer"
+              >
+                {isEn ? 'Show all categories' : 'عرض جميع الأقسام'}
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {filteredCategories.map((cat) => {
+                const Icon = cat.icon;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    data-keep-shape="true"
+                    onClick={() => openCategory(cat.id, cat.defaultSectionId)}
+                    className="w-full p-4 rounded-2xl bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] hover:border-zinc-950/35 dark:hover:border-white/30 hover:bg-white dark:hover:bg-[#141414] flex items-start gap-3.5 text-start transition-all cursor-pointer group"
+                  >
+                    <div
+                      className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${cat.accentClass}`}
+                    >
+                      <Icon className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm sm:text-base font-bold text-zinc-950 dark:text-white truncate">
+                          {cat.title}
+                        </h3>
+                        <ChevronIcon className="w-4 h-4 text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-white shrink-0 transition-colors" />
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed line-clamp-2">
+                        {cat.description}
+                      </p>
+                      <p className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 truncate pt-0.5">
+                        {cat.status}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Focused Category Header + Back Bar + Quick Category Switcher */}
+      {activeCategory && activeCategoryMeta && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424]">
+            <button
+              type="button"
+              onClick={backToHub}
+              className="min-h-[40px] px-3 rounded-xl bg-white dark:bg-[#181818] border border-zinc-200 dark:border-[#2e2e2e] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+            >
+              <BackArrowIcon className="w-4 h-4" />
+              <span>{isEn ? 'All' : 'الأقسام'}</span>
+            </button>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base font-bold text-zinc-950 dark:text-white truncate">
+                {activeCategoryMeta.title}
+              </h2>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                {activeCategoryMeta.description}
+              </p>
+            </div>
+          </div>
+
+          <nav
+            aria-label={isEn ? 'Switch settings category' : 'التبديل بين أقسام الإعدادات'}
+            className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
+          >
+            {categories.map((item) => {
+              const Icon = item.icon;
+              const isSelected = activeCategory === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => openCategory(item.id, item.defaultSectionId)}
+                  className={`min-h-[38px] px-3 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                      : 'bg-zinc-100 dark:bg-[#141414] border-transparent hover:bg-zinc-200 dark:hover:bg-[#202020] text-zinc-700 dark:text-zinc-300'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{item.title}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      )}
+
+      {/* Primary Settings Grid: General, Appearance & Permissions */}
+      {(activeCategory === 'general' ||
+        activeCategory === 'appearance' ||
+        activeCategory === 'permissions') && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Column 1: Language, Appearance & Camera */}
-        <div className="lg:col-span-6 space-y-5">
+        <div
+          className={
+            activeCategory === 'appearance'
+              ? 'lg:col-span-12 space-y-5'
+              : 'lg:col-span-6 space-y-5'
+          }
+        >
           {/* 1. Language & RTL/LTR */}
+          {activeCategory === 'general' && (
           <section
             id="settings-language"
             className="scroll-mt-20 bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-4 transition-colors"
@@ -586,7 +1156,7 @@ export function SettingsModule({
               </div>
               <div className="min-w-0 flex-1">
                 <h2 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white">
-                  {isEn ? '1. Language & Direction' : '1. اللغة واتجاه الصفحة'}
+                  {isEn ? 'Language & Direction' : 'اللغة واتجاه الصفحة'}
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
                   {isEn
@@ -625,8 +1195,10 @@ export function SettingsModule({
               </div>
             </div>
           </section>
+          )}
 
           {/* 2. Appearance (Dark/Light Mode + Font Size) */}
+          {activeCategory === 'appearance' && (
           <section
             id="settings-appearance"
             className="scroll-mt-20 bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-4 transition-colors"
@@ -641,7 +1213,7 @@ export function SettingsModule({
               </div>
               <div className="min-w-0 flex-1">
                 <h2 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white">
-                  {isEn ? '2. Appearance' : '2. المظهر وحجم الخط'}
+                  {isEn ? 'Appearance & Style' : 'المظهر وحجم الخط'}
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
                   {isEn
@@ -731,9 +1303,253 @@ export function SettingsModule({
                 </p>
               </div>
             </div>
+
+            {/* Advanced App Style & Buttons Customizer */}
+            {(() => {
+              const appLook: AppAppearancePrefs = normalizeAppAppearance(
+                prefs as unknown as Record<string, unknown>
+              );
+              const updateLook = (patch: Partial<AppAppearancePrefs>) => {
+                playSoundEffect('tap', prefs.soundEnabled);
+                onUpdatePreferences({
+                  ...prefs,
+                  ...appLook,
+                  ...patch,
+                });
+              };
+              const isCustomLook =
+                appLook.buttonShape !== DEFAULT_APP_APPEARANCE.buttonShape ||
+                appLook.cardShape !== DEFAULT_APP_APPEARANCE.cardShape ||
+                appLook.accentColor !== DEFAULT_APP_APPEARANCE.accentColor ||
+                appLook.fontFamily !== DEFAULT_APP_APPEARANCE.fontFamily ||
+                appLook.bgStyle !== DEFAULT_APP_APPEARANCE.bgStyle ||
+                appLook.reduceMotion !== DEFAULT_APP_APPEARANCE.reduceMotion;
+
+              return (
+                <div className="rounded-xl bg-white dark:bg-[#121212] border border-zinc-200 dark:border-[#242424] p-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Palette className="w-4 h-4 text-red-500 shrink-0" />
+                      <h3 className="text-sm font-bold text-zinc-950 dark:text-white truncate">
+                        {isEn
+                          ? 'Customize Buttons, Cards & App Style'
+                          : 'تخصيص أزرار وشكل التطبيق'}
+                      </h3>
+                    </div>
+                    {isCustomLook && (
+                      <button
+                        type="button"
+                        onClick={() => updateLook(DEFAULT_APP_APPEARANCE)}
+                        className="text-[11px] font-bold text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>{isEn ? 'Reset Style' : 'استعادة الافتراضي'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Live Mini Preview */}
+                  <div className="app-card-preview p-3.5 bg-zinc-50 dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#262626] rounded-2xl flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-zinc-950 dark:text-white">
+                        {isEn ? 'Live Preview' : 'معاينة مباشرة لشكل التطبيق'}
+                      </p>
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {isEn
+                          ? 'Every button, card & font updates immediately.'
+                          : 'يتغيّر شكل كل الأزرار والبطاقات والخط فوراً.'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        className="min-h-[36px] px-3.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-default"
+                      >
+                        {isEn ? 'Primary' : 'زر أساسي'}
+                      </button>
+                      <button
+                        type="button"
+                        className="min-h-[36px] px-3 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs font-bold cursor-default"
+                      >
+                        {isEn ? 'Action' : 'ثانوي'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Button Shape & Card Shape */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                        {isEn ? 'Button Shape' : 'شكل الأزرار'}
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {APP_BUTTON_SHAPES.map((shape) => {
+                          const active = appLook.buttonShape === shape.id;
+                          return (
+                            <button
+                              key={shape.id}
+                              type="button"
+                              data-keep-shape="true"
+                              onClick={() => updateLook({ buttonShape: shape.id })}
+                              className={`min-h-[38px] px-3 border text-xs font-bold transition-all cursor-pointer ${shape.radiusClass} ${
+                                active
+                                  ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                                  : 'bg-zinc-50 dark:bg-[#171717] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#2c2c2c] hover:border-zinc-400'
+                              }`}
+                            >
+                              {isEn ? shape.en : shape.ar}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                        {isEn ? 'Cards & Containers Shape' : 'شكل البطاقات والأقسام'}
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {APP_CARD_SHAPES.map((shape) => {
+                          const active = appLook.cardShape === shape.id;
+                          return (
+                            <button
+                              key={shape.id}
+                              type="button"
+                              data-keep-shape="true"
+                              onClick={() => updateLook({ cardShape: shape.id })}
+                              className={`min-h-[38px] px-3 border text-xs font-bold transition-all cursor-pointer ${shape.radiusClass} ${
+                                active
+                                  ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                                  : 'bg-zinc-50 dark:bg-[#171717] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#2c2c2c] hover:border-zinc-400'
+                              }`}
+                            >
+                              {isEn ? shape.en : shape.ar}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Accent Color */}
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                      {isEn ? 'Buttons & Accent Color' : 'لون الأزرار والتفاصيل المميزة'}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {APP_ACCENT_COLORS.map((color) => {
+                        const active = appLook.accentColor === color.id;
+                        return (
+                          <button
+                            key={color.id}
+                            type="button"
+                            onClick={() => updateLook({ accentColor: color.id })}
+                            className={`min-h-[36px] px-2.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                              active
+                                ? 'border-zinc-950 dark:border-white ring-2 ring-zinc-950/15 dark:ring-white/25 bg-zinc-100 dark:bg-[#1f1f1f]'
+                                : 'border-zinc-200 dark:border-[#2a2a2a] hover:border-zinc-400'
+                            }`}
+                          >
+                            <span
+                              className="w-3.5 h-3.5 rounded-full shrink-0 border border-black/15"
+                              style={{ backgroundColor: color.swatchHex }}
+                            />
+                            <span className="text-zinc-800 dark:text-zinc-200">
+                              {isEn ? color.en : color.ar}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Background Pattern */}
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                      {isEn ? 'App Background Pattern' : 'خلفية التطبيق'}
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {APP_BG_STYLES.map((bg) => {
+                        const active = appLook.bgStyle === bg.id;
+                        return (
+                          <button
+                            key={bg.id}
+                            type="button"
+                            onClick={() => updateLook({ bgStyle: bg.id })}
+                            className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                              active
+                                ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-black dark:border-white'
+                                : 'bg-zinc-50 dark:bg-[#171717] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#2c2c2c] hover:border-zinc-400'
+                            }`}
+                          >
+                            {isEn ? bg.en : bg.ar}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* App Font Family */}
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                      {isEn ? 'App Font Family' : 'نوع خط التطبيق'}
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {APP_FONT_FAMILIES.map((font) => {
+                        const active = appLook.fontFamily === font.id;
+                        return (
+                          <button
+                            key={font.id}
+                            type="button"
+                            onClick={() => updateLook({ fontFamily: font.id })}
+                            className={`p-2 rounded-xl border text-center cursor-pointer transition-all ${
+                              active
+                                ? 'border-red-500 ring-2 ring-red-500/20 bg-zinc-50 dark:bg-[#1c1c1c]'
+                                : 'border-zinc-200 dark:border-[#2a2a2a] hover:border-zinc-400'
+                            }`}
+                          >
+                            <p
+                              className={`text-sm font-bold text-zinc-950 dark:text-white ${font.className}`}
+                            >
+                              {isEn ? font.sampleEn : font.sampleAr}
+                            </p>
+                            <p className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
+                              {isEn ? font.en : font.ar}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Reduce Motion Toggle */}
+                  <div className="pt-2 border-t border-zinc-200 dark:border-[#202020] flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-zinc-950 dark:text-white">
+                        {isEn ? 'Reduce Animations' : 'تقليل تأثيرات الحركة'}
+                      </p>
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {isEn
+                          ? 'Calmer, faster transitions across screens.'
+                          : 'تجعل التنقل أهدأ وأسرع بدون مؤثرات حركة إضافية.'}
+                      </p>
+                    </div>
+                    <ToggleSwitch
+                      enabled={appLook.reduceMotion}
+                      label={isEn ? 'Reduce Animations' : 'تقليل تأثيرات الحركة'}
+                      onToggle={() =>
+                        updateLook({ reduceMotion: !appLook.reduceMotion })
+                      }
+                    />
+                  </div>
+                </div>
+              );
+            })()}
           </section>
+          )}
 
           {/* 5. Camera Permissions */}
+          {activeCategory === 'permissions' && (
           <section
             id="settings-camera"
             className="scroll-mt-20 bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-4 transition-colors"
@@ -744,7 +1560,7 @@ export function SettingsModule({
               </div>
               <div className="min-w-0 flex-1">
                 <h2 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white">
-                  {isEn ? '5. Camera Permissions' : '5. أذونات الكاميرا'}
+                  {isEn ? 'Camera Permissions' : 'أذونات الكاميرا'}
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
                   {isEn
@@ -844,11 +1660,13 @@ export function SettingsModule({
               </button>
             </div>
           </section>
+          )}
         </div>
 
         {/* Column 2: Notifications & Data/Privacy */}
         <div className="lg:col-span-6 space-y-5">
           {/* 3. Notifications & Sounds */}
+          {activeCategory === 'general' && (
           <section
             id="settings-notifications"
             className="scroll-mt-20 bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-4 transition-colors"
@@ -859,7 +1677,7 @@ export function SettingsModule({
               </div>
               <div className="min-w-0 flex-1">
                 <h2 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white">
-                  {isEn ? '3. Notifications & Sound' : '3. الإشعارات والتنبيهات'}
+                  {isEn ? 'Notifications & Sound' : 'الإشعارات والتنبيهات'}
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
                   {isEn
@@ -942,9 +1760,13 @@ export function SettingsModule({
                 onToggle={() => toggleVisualPref('showStatusBar')}
               />
             </div>
+
+            {prayerReminderSlot}
           </section>
+          )}
 
           {/* 4. Data & Privacy */}
+          {activeCategory === 'permissions' && (
           <section
             id="settings-privacy"
             className="scroll-mt-20 bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-4 transition-colors"
@@ -955,7 +1777,7 @@ export function SettingsModule({
               </div>
               <div className="min-w-0 flex-1">
                 <h2 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white">
-                  {isEn ? '4. Data & Privacy' : '4. البيانات والخصوصية'}
+                  {isEn ? 'Data & Privacy' : 'البيانات والخصوصية'}
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
                   {isEn
@@ -1149,22 +1971,17 @@ export function SettingsModule({
                 ))}
             </div>
           </section>
+          )}
         </div>
       </div>
+      )}
 
-      {/* Hairline divider separating general settings from account & security */}
-      <div
-        id="settings-account"
-        className="scroll-mt-20 pt-2 border-t border-zinc-200 dark:border-[#1f1f1f] space-y-1"
-      >
-        <h3 className="text-sm font-bold text-zinc-600 dark:text-zinc-400">
-          {isEn ? 'Account & Security Settings' : 'إعدادات الحساب والأمان'}
-        </h3>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* Account & Store / Security Categories */}
+      {(activeCategory === 'account' || activeCategory === 'security') && (
+      <div id="settings-account" className="scroll-mt-20 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Account Customization & Profile Picture */}
-        <div className="lg:col-span-6 space-y-5">
+        {activeCategory === 'account' && (
+        <div className="lg:col-span-12 space-y-5">
           <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-5 transition-colors">
             <div className="flex items-center gap-2.5">
               <User className="w-5 h-5 text-zinc-950 dark:text-white" />
@@ -1325,6 +2142,28 @@ export function SettingsModule({
                 />
               </div>
 
+              {onUpdateAccountAndStore && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="settings-bio"
+                    className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+                  >
+                    {isEn ? 'Account Bio (optional)' : 'نبذة عن حسابك (اختياري)'}
+                  </label>
+                  <textarea
+                    id="settings-bio"
+                    rows={2}
+                    maxLength={200}
+                    value={bioInput}
+                    onChange={(e) => setBioInput(e.target.value)}
+                    placeholder={
+                      isEn ? 'Write a short bio...' : 'اكتب نبذة قصيرة عنك تظهر للأعضاء...'
+                    }
+                    className="w-full p-3 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors resize-none"
+                  />
+                </div>
+              )}
+
               <button
                 type="submit"
                 className="min-h-[44px] px-5 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors inline-flex items-center gap-2 cursor-pointer"
@@ -1333,19 +2172,239 @@ export function SettingsModule({
                 <span>
                   {nameSaved
                     ? isEn
-                      ? 'Name Saved'
-                      : 'تم حفظ الاسم'
+                      ? 'Profile Saved'
+                      : 'تم حفظ بيانات الحساب'
                     : isEn
-                    ? 'Save Name'
-                    : 'حفظ الاسم'}
+                    ? 'Save Profile'
+                    : 'حفظ الاسم والنبذة'}
                 </span>
               </button>
             </form>
           </section>
+
+          {onUpdateAccountAndStore && (
+            <section
+              id="settings-store"
+              className="scroll-mt-20 bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-4 transition-colors"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black flex items-center justify-center shrink-0">
+                    <Store className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white truncate">
+                      {isEn ? 'My Digital Store Identity' : 'متجري الخاص وهوية البيع'}
+                    </h2>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      {isEn
+                        ? 'Choose your own store name and upload digital products under it.'
+                        : 'اختر اسم متجرك بنفسك واعرض منتجاتك الرقمية باسم متجرك.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {(() => {
+                const previewTheme = resolveStoreThemeStyles(user.storeTheme);
+                return (
+                  <div
+                    className={`p-3.5 sm:p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition-all ${previewTheme.wrapperClass} ${previewTheme.fontClass}`}
+                  >
+                    <div className="flex items-center gap-3 w-full sm:w-auto sm:flex-1 min-w-0">
+                      <UserAvatar
+                        avatar={user.avatar}
+                        face={user.cosmetics?.equippedFace}
+                        name={user.name}
+                        size="md"
+                        isAdmin={isAdminUser}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className={`text-sm font-bold truncate ${previewTheme.wrapperTextPrimary}`}
+                        >
+                          {storeNameInput.trim() ||
+                            (isEn ? `${user.name}'s Store` : `متجر ${user.name}`)}
+                        </p>
+                        <p
+                          dir="ltr"
+                          className={`text-[11px] font-mono-num truncate text-start ${previewTheme.wrapperTextSecondary}`}
+                        >
+                          @{sanitizeStoreHandleInput(storeHandleInput) || user.username}
+                        </p>
+                        <p
+                          className={`text-[11px] font-bold truncate mt-0.5 ${previewTheme.accentTextOnWrapper}`}
+                        >
+                          {(() => {
+                            const typeMeta = getStoreTypeMeta(storeTypeInput);
+                            return `${typeMeta.emoji} ${isEn ? typeMeta.en : typeMeta.ar}`;
+                          })()}{' '}
+                          · {getStoreThemeSummaryLabel(user.storeTheme, lang)}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStoreThemeModalTab('design');
+                        setShowStoreThemeModal(true);
+                      }}
+                      className={`w-full sm:w-auto min-h-[40px] px-3.5 text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-all ${previewTheme.buttonRadiusClass} ${previewTheme.buttonClass}`}
+                    >
+                      <Palette className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {isEn ? 'Customize Theme & Font' : 'تخصيص الألوان والخط والشكل'}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })()}
+
+              <form onSubmit={(e) => void handleSaveStore(e)} className="space-y-3">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="settings-store-name"
+                    className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+                  >
+                    {isEn ? 'Store Name' : 'اسم المتجر'}
+                  </label>
+                  <input
+                    id="settings-store-name"
+                    type="text"
+                    maxLength={60}
+                    value={storeNameInput}
+                    onChange={(e) => setStoreNameInput(e.target.value)}
+                    placeholder={
+                      isEn
+                        ? 'e.g., Creative Hub, Noor Digital...'
+                        : 'مثال: متجر إبداع، استوديو نور الرقمي...'
+                    }
+                    className="w-full min-h-[46px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm focus:outline-none focus:border-red-500 transition-colors"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="settings-store-type"
+                    className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+                  >
+                    {isEn ? 'Store Type / Specialty' : 'نوع المتجر / التخصص'}
+                  </label>
+                  <select
+                    id="settings-store-type"
+                    value={storeTypeInput}
+                    onChange={(e) => setStoreTypeInput(normalizeStoreType(e.target.value))}
+                    className="w-full min-h-[46px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm font-bold focus:outline-none focus:border-red-500 transition-colors cursor-pointer"
+                  >
+                    {STORE_TYPES.map((typeItem) => (
+                      <option key={typeItem.id} value={typeItem.id}>
+                        {typeItem.emoji} {isEn ? typeItem.en : typeItem.ar}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="settings-store-handle"
+                    className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+                  >
+                    {isEn ? 'Store Handle @ (optional)' : 'معرّف المتجر @ (اختياري)'}
+                  </label>
+                  <div className="relative">
+                    <span
+                      dir="ltr"
+                      className="absolute start-3.5 top-1/2 -translate-y-1/2 text-xs font-mono-num text-zinc-400 pointer-events-none"
+                    >
+                      @
+                    </span>
+                    <input
+                      id="settings-store-handle"
+                      type="text"
+                      dir="ltr"
+                      maxLength={40}
+                      value={storeHandleInput}
+                      onChange={(e) =>
+                        setStoreHandleInput(sanitizeStoreHandleInput(e.target.value))
+                      }
+                      placeholder={user.username}
+                      className="w-full min-h-[44px] ps-8 pe-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm font-mono-num focus:outline-none focus:border-red-500 transition-colors"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="settings-store-bio"
+                    className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+                  >
+                    {isEn ? 'Store Description (optional)' : 'وصف المتجر (اختياري)'}
+                  </label>
+                  <textarea
+                    id="settings-store-bio"
+                    rows={2}
+                    maxLength={240}
+                    value={storeBioInput}
+                    onChange={(e) => setStoreBioInput(e.target.value)}
+                    placeholder={
+                      isEn
+                        ? 'Describe what digital items you sell...'
+                        : 'اكتب نبذة قصيرة عما يبيعه متجرك...'
+                    }
+                    className="w-full p-3 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm focus:outline-none focus:border-red-500 transition-colors resize-none"
+                  />
+                </div>
+
+                {storeError && (
+                  <p className="text-xs font-bold text-red-600 dark:text-red-400" role="alert">
+                    {storeError}
+                  </p>
+                )}
+
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={storeSaving}
+                    className="w-full sm:w-auto min-h-[44px] px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                  >
+                    {storeSaved && <Check className="w-4 h-4" />}
+                    <span>
+                      {storeSaving
+                        ? isEn
+                          ? 'Saving...'
+                          : 'جارٍ الحفظ...'
+                        : storeSaved
+                        ? isEn
+                          ? 'Store Saved'
+                          : 'تم حفظ المتجر'
+                        : isEn
+                        ? 'Save Store Name'
+                        : 'حفظ اسم المتجر'}
+                    </span>
+                  </button>
+
+                  {onOpenMyStore && (
+                    <button
+                      type="button"
+                      onClick={onOpenMyStore}
+                      className="w-full sm:w-auto min-h-[44px] px-4 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2e2e2e] hover:border-zinc-950 dark:hover:border-white text-xs sm:text-sm font-bold text-zinc-950 dark:text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Store className="w-4 h-4" />
+                      <span>
+                        {isEn ? 'Open My Store & Upload' : 'افتح متجري وارفع منتج'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </form>
+            </section>
+          )}
         </div>
+        )}
 
         {/* Security & Wallet Lock Column */}
-        <div className="lg:col-span-6 space-y-5">
+        {activeCategory === 'security' && (
+        <div className="lg:col-span-12 space-y-5">
           {isAdminUser ? (
             <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-4 transition-colors">
               <div className="flex items-center gap-2.5">
@@ -1450,126 +2509,180 @@ export function SettingsModule({
 
               <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
                 {isEn
-                  ? 'Your password and security settings are managed directly through your Google Account.'
-                  : 'تتم إدارة كلمة المرور والأمان مباشرة عبر إعدادات حساب Google الخاص بك.'}
+                  ? 'Your Google login password is managed in Google Account, while your wallet lock password can be changed below.'
+                  : 'يتم تغيير كلمة مرور بريد Google من إعدادات Google، ويمكنك تغيير كلمة مرور التطبيق والمحفظة بالأسفل.'}
               </p>
             </section>
           ) : (
-            <>
-              <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-4 transition-colors">
-                <div className="flex items-center gap-2.5">
-                  <Mail className="w-5 h-5 text-zinc-950 dark:text-white" />
-                  <div>
-                    <h2 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white">
-                      {isEn ? 'Link Email Address' : 'ربط الحساب بالبريد الإلكتروني'}
-                    </h2>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                      {isEn
-                        ? 'Save your email for feedback replies or sign in with Google'
-                        : 'اربط بريدك الإلكتروني لاستلام الردود أو انتقل لحساب جوجل للمزامنة السحابية'}
-                    </p>
-                  </div>
+            <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-4 transition-colors">
+              <div className="flex items-center gap-2.5">
+                <Mail className="w-5 h-5 text-zinc-950 dark:text-white" />
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white">
+                    {isEn ? 'Link Email Address' : 'ربط الحساب بالبريد الإلكتروني'}
+                  </h2>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {isEn
+                      ? 'Save your email for feedback replies or sign in with Google'
+                      : 'اربط بريدك الإلكتروني لاستلام الردود أو انتقل لحساب جوجل للمزامنة السحابية'}
+                  </p>
+                </div>
+              </div>
+
+              <form onSubmit={handleSaveEmail} className="space-y-3">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="settings-linked-email"
+                    className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+                  >
+                    {isEn ? 'Your Email Address *' : 'البريد الإلكتروني *'}
+                  </label>
+                  <input
+                    id="settings-linked-email"
+                    type="email"
+                    required
+                    dir="ltr"
+                    maxLength={160}
+                    value={emailInput}
+                    onChange={(e) => {
+                      setEmailError(null);
+                      setEmailInput(e.target.value);
+                    }}
+                    placeholder="name@example.com"
+                    className="w-full min-h-[46px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm text-left font-mono-num focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors"
+                  />
                 </div>
 
-                <form onSubmit={handleSaveEmail} className="space-y-3">
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="settings-linked-email"
-                      className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
-                    >
-                      {isEn ? 'Your Email Address *' : 'البريد الإلكتروني *'}
-                    </label>
-                    <input
-                      id="settings-linked-email"
-                      type="email"
-                      required
-                      dir="ltr"
-                      maxLength={160}
-                      value={emailInput}
-                      onChange={(e) => {
-                        setEmailError(null);
-                        setEmailInput(e.target.value);
-                      }}
-                      placeholder="name@example.com"
-                      className="w-full min-h-[46px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm text-left font-mono-num focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors"
-                    />
-                  </div>
+                {emailError && (
+                  <p className="text-xs font-semibold text-red-600 dark:text-red-400" role="alert">
+                    {emailError}
+                  </p>
+                )}
 
-                  {emailError && (
-                    <p className="text-xs font-semibold text-red-600 dark:text-red-400" role="alert">
-                      {emailError}
-                    </p>
-                  )}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="submit"
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:opacity-90 transition-opacity inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    {emailSaved && <Check className="w-4 h-4 text-emerald-500" />}
+                    <span>
+                      {emailSaved
+                        ? isEn
+                          ? 'Email Saved'
+                          : 'تم حفظ البريد'
+                        : isEn
+                        ? 'Save Email'
+                        : 'حفظ البريد الإلكتروني'}
+                    </span>
+                  </button>
 
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="submit"
-                      className="min-h-[44px] px-5 py-2.5 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black text-xs sm:text-sm font-bold hover:opacity-90 transition-opacity inline-flex items-center gap-2 cursor-pointer"
-                    >
-                      {emailSaved && <Check className="w-4 h-4 text-emerald-500" />}
-                      <span>
-                        {emailSaved
+                  <button
+                    type="button"
+                    onClick={handleConnectGoogle}
+                    disabled={googleLinkLoading}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#323232] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    <span>
+                      {googleLinkLoading
+                        ? isEn
+                          ? 'Connecting Google...'
+                          : 'جاري الربط بجوجل...'
+                        : isEn
+                        ? 'Connect Google Email'
+                        : 'الربط عبر بريد جوجل'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+
+          {/* Change Password Card (For Both Google & Local Accounts) */}
+          {!isAdminUser && (() => {
+            const hasExistingPassword = isGoogleUser
+              ? Boolean(prefs.securityPasswordSalt && prefs.securityPasswordHash)
+              : Boolean(user.password);
+            const pwStrength = evaluatePasswordStrength(newPassword);
+            const strengthColor =
+              pwStrength.score >= 5
+                ? 'bg-emerald-500'
+                : pwStrength.score >= 3
+                ? 'bg-amber-500'
+                : 'bg-red-500';
+            const strengthPct = Math.round((pwStrength.score / 5) * 100);
+
+            return (
+              <section
+                id="settings-password"
+                className="scroll-mt-20 bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-4 transition-colors"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black flex items-center justify-center shrink-0">
+                      <KeyRound className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white">
+                        {isEn ? 'Change Password' : 'تغيير كلمة المرور'}
+                      </h2>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                        {isGoogleUser
                           ? isEn
-                            ? 'Email Saved'
-                            : 'تم حفظ البريد'
+                            ? 'Update your app & wallet security password'
+                            : 'غيّر كلمة المرور الخاصة بدخول محفظتك وتطبيقك'
                           : isEn
-                          ? 'Save Email'
-                          : 'حفظ البريد الإلكتروني'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleConnectGoogle}
-                      disabled={googleLinkLoading}
-                      className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-[#161616] border border-zinc-300 dark:border-[#323232] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
-                    >
-                      <span>
-                        {googleLinkLoading
-                          ? isEn
-                            ? 'Connecting Google...'
-                            : 'جاري الربط بجوجل...'
-                          : isEn
-                          ? 'Connect Google Email'
-                          : 'الربط عبر بريد جوجل'}
-                      </span>
-                    </button>
+                          ? 'Update your local account password'
+                          : 'حدّث كلمة مرور حسابك المحلي'}
+                      </p>
+                    </div>
                   </div>
-                </form>
-              </section>
-
-              <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-4 transition-colors">
-                <div className="flex items-center gap-2.5">
-                  <KeyRound className="w-5 h-5 text-zinc-950 dark:text-white" />
-                  <div>
-                    <h2 className="text-base sm:text-lg font-bold text-zinc-950 dark:text-white">
-                      {isEn ? 'Change Password' : 'تغيير كلمة المرور'}
-                    </h2>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                      {isEn ? 'Update your local account password' : 'حدّث كلمة مرور حسابك المحلي'}
-                    </p>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPasswordFields((v) => !v)}
+                    aria-label={
+                      showPasswordFields
+                        ? isEn
+                          ? 'Hide passwords'
+                          : 'إخفاء كلمات المرور'
+                        : isEn
+                        ? 'Show passwords'
+                        : 'إظهار كلمات المرور'
+                    }
+                    className="min-h-[38px] min-w-[38px] rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#2a2a2a] flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:border-zinc-950 dark:hover:border-white cursor-pointer shrink-0"
+                  >
+                    {showPasswordFields ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
                 </div>
 
                 <form onSubmit={handleSavePassword} className="space-y-3">
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="settings-cur-pw"
-                      className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
-                    >
-                      {isEn ? 'Current Password' : 'كلمة المرور الحالية'}
-                    </label>
-                    <input
-                      id="settings-cur-pw"
-                      type="password"
-                      required
-                      dir="ltr"
-                      value={currentPassword}
-                      onChange={(e) => setCurrentPassword(e.target.value)}
-                      placeholder="••••••"
-                      className="w-full min-h-[46px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm text-left focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors"
-                    />
-                  </div>
+                  {hasExistingPassword && (
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="settings-cur-pw"
+                        className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+                      >
+                        {isEn ? 'Current Password' : 'كلمة المرور الحالية'}
+                      </label>
+                      <input
+                        id="settings-cur-pw"
+                        type={showPasswordFields ? 'text' : 'password'}
+                        required
+                        autoComplete="current-password"
+                        dir="ltr"
+                        value={currentPassword}
+                        onChange={(e) => {
+                          setPasswordError(null);
+                          setCurrentPassword(e.target.value);
+                        }}
+                        placeholder="••••••••"
+                        className="w-full min-h-[46px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm text-left focus:outline-none focus:border-red-500 transition-colors"
+                      />
+                    </div>
+                  )}
 
                   <div className="space-y-1.5">
                     <label
@@ -1580,43 +2693,102 @@ export function SettingsModule({
                     </label>
                     <input
                       id="settings-new-pw"
-                      type="password"
+                      type={showPasswordFields ? 'text' : 'password'}
                       required
+                      autoComplete="new-password"
                       dir="ltr"
                       value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="••••••"
-                      className="w-full min-h-[46px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm text-left focus:outline-none focus:border-zinc-950 dark:focus:border-white transition-colors"
+                      onChange={(e) => {
+                        setPasswordError(null);
+                        setNewPassword(e.target.value);
+                      }}
+                      placeholder="••••••••"
+                      className="w-full min-h-[46px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm text-left focus:outline-none focus:border-red-500 transition-colors"
+                    />
+                    {newPassword.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        <div className="w-full h-1.5 rounded-full bg-zinc-200 dark:bg-[#222222] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-200 ${strengthColor}`}
+                            style={{ width: `${Math.max(15, strengthPct)}%` }}
+                          />
+                        </div>
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
+                          {[
+                            { ok: pwStrength.hasMinLength, ar: '8+ أحرف', en: '8+ chars' },
+                            { ok: pwStrength.hasUpper, ar: 'حرف كبير', en: 'Uppercase' },
+                            { ok: pwStrength.hasLower, ar: 'حرف صغير', en: 'Lowercase' },
+                            { ok: pwStrength.hasNumber, ar: 'رقم', en: 'Number' },
+                            { ok: pwStrength.hasSymbol, ar: 'رمز', en: 'Symbol' },
+                          ].map((rule) => (
+                            <span
+                              key={rule.en}
+                              className={
+                                rule.ok
+                                  ? 'text-emerald-600 dark:text-emerald-400 font-bold'
+                                  : 'text-zinc-500 dark:text-zinc-400'
+                              }
+                            >
+                              {rule.ok ? '✓' : '·'} {isEn ? rule.en : rule.ar}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="settings-confirm-pw"
+                      className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
+                    >
+                      {isEn ? 'Confirm New Password' : 'تأكيد كلمة المرور الجديدة'}
+                    </label>
+                    <input
+                      id="settings-confirm-pw"
+                      type={showPasswordFields ? 'text' : 'password'}
+                      required
+                      autoComplete="new-password"
+                      dir="ltr"
+                      value={confirmNewPassword}
+                      onChange={(e) => {
+                        setPasswordError(null);
+                        setConfirmNewPassword(e.target.value);
+                      }}
+                      placeholder="••••••••"
+                      className="w-full min-h-[46px] px-3.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-300 dark:border-[#2a2a2a] text-zinc-950 dark:text-white text-sm text-left focus:outline-none focus:border-red-500 transition-colors"
                     />
                   </div>
 
                   {passwordError && (
-                    <p className="text-xs font-semibold text-red-600 dark:text-red-400" role="alert">
+                    <p className="text-xs font-bold text-red-600 dark:text-red-400" role="alert">
                       {passwordError}
                     </p>
                   )}
 
                   <button
                     type="submit"
-                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-zinc-200 dark:bg-[#1a1a1a] border border-zinc-300 dark:border-[#323232] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-2 cursor-pointer"
+                    className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-bold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    {passwordSaved && (
-                      <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    {passwordSaved ? (
+                      <Check className="w-4 h-4" />
+                    ) : (
+                      <KeyRound className="w-4 h-4" />
                     )}
                     <span>
                       {passwordSaved
                         ? isEn
                           ? 'Password Updated'
-                          : 'تم تحديث كلمة المرور'
+                          : 'تم تغيير كلمة المرور'
                         : isEn
                         ? 'Update Password'
-                        : 'تحديث كلمة المرور'}
+                        : 'تغيير كلمة المرور'}
                     </span>
                   </button>
                 </form>
               </section>
-            </>
-          )}
+            );
+          })()}
 
           {/* Wallet Passcode Security Lock */}
           <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-6 space-y-4 transition-colors">
@@ -1793,9 +2965,25 @@ export function SettingsModule({
             )}
           </section>
         </div>
+        )}
       </div>
+      )}
 
-      <AboutProjectSection lang={lang} onOpenFeedback={onOpenFeedback} />
+      {activeCategory === 'about' && (
+        <AboutProjectSection lang={lang} onOpenFeedback={onOpenFeedback} />
+      )}
+
+      {onUpdateAccountAndStore && (
+        <StoreCustomizerModal
+          open={showStoreThemeModal}
+          user={user}
+          isAdmin={isAdminUser}
+          lang={lang}
+          initialTab={storeThemeModalTab}
+          onClose={() => setShowStoreThemeModal(false)}
+          onSave={onUpdateAccountAndStore}
+        />
+      )}
     </div>
   );
 }

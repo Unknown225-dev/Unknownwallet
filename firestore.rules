@@ -34,6 +34,21 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.token.email == 'ahmedsigma778@gmail.com';
     }
 
+    function isValidStoreTheme(theme) {
+      return theme is map
+        && theme.keys().hasOnly(['bgTheme', 'buttonShape', 'buttonColor', 'cardShape', 'cardColor', 'font'])
+        && (!('bgTheme' in theme) || (theme.bgTheme is string && theme.bgTheme in ['obsidian', 'crimson_night', 'emerald_luxe', 'midnight_ocean', 'sunset_amber', 'royal_violet', 'pure_light', 'grid_cyber']))
+        && (!('buttonShape' in theme) || (theme.buttonShape is string && theme.buttonShape in ['rounded', 'pill', 'sharp', 'soft']))
+        && (!('buttonColor' in theme) || (theme.buttonColor is string && theme.buttonColor in ['crimson', 'emerald', 'royal_blue', 'amber', 'violet', 'cyan', 'mono']))
+        && (!('cardShape' in theme) || (theme.cardShape is string && theme.cardShape in ['rounded', 'extra_round', 'compact', 'sharp']))
+        && (!('cardColor' in theme) || (theme.cardColor is string && theme.cardColor in ['auto', 'obsidian', 'glass', 'tinted', 'light', 'outlined']))
+        && (!('font' in theme) || (theme.font is string && theme.font in ['cairo', 'tajawal', 'changa', 'kufi', 'amiri', 'ruqaa', 'pixel']));
+    }
+
+    function isValidStoreType(storeType) {
+      return storeType is string && storeType in ['general', 'stickers', 'booklets', 'books', 'courses', 'templates', 'apps', 'games', 'software', 'media', 'resources', 'other'];
+    }
+
     function isValidWalletProfile(data, userId) {
       return data.keys().hasAll([
           'uid',
@@ -51,6 +66,12 @@ service cloud.firestore {
           'username',
           'email',
           'avatar',
+          'bio',
+          'storeName',
+          'storeHandle',
+          'storeBio',
+          'storeType',
+          'storeTheme',
           'balance',
           'uollarBalance',
           'tasbihTotal',
@@ -77,6 +98,12 @@ service cloud.firestore {
         && data.username.matches('^[a-zA-Z0-9_.\\-]+$')
         && (!('email' in data) || (data.email is string && data.email.size() <= 160))
         && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 32000))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 200))
+        && (!('storeName' in data) || (data.storeName is string && data.storeName.size() <= 60))
+        && (!('storeHandle' in data) || (data.storeHandle is string && data.storeHandle.size() <= 40 && data.storeHandle.matches('^[a-zA-Z0-9_.\\-]*$')))
+        && (!('storeBio' in data) || (data.storeBio is string && data.storeBio.size() <= 240))
+        && (!('storeType' in data) || isValidStoreType(data.storeType))
+        && (!('storeTheme' in data) || isValidStoreTheme(data.storeTheme))
         && data.balance is number
         && data.balance >= 0
         && data.balance <= 1000000000
@@ -317,6 +344,12 @@ service cloud.firestore {
           'username',
           'face',
           'avatar',
+          'bio',
+          'storeName',
+          'storeHandle',
+          'storeBio',
+          'storeType',
+          'storeTheme',
           'titleId',
           'badges',
           'frame',
@@ -341,6 +374,12 @@ service cloud.firestore {
         && data.face.size() >= 1
         && data.face.size() <= 16
         && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 32000 && (data.avatar != 'preset:admin_royal' || isSiteOwner())))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 200))
+        && (!('storeName' in data) || (data.storeName is string && data.storeName.size() <= 60))
+        && (!('storeHandle' in data) || (data.storeHandle is string && data.storeHandle.size() <= 40 && data.storeHandle.matches('^[a-zA-Z0-9_.\\-]*$')))
+        && (!('storeBio' in data) || (data.storeBio is string && data.storeBio.size() <= 240))
+        && (!('storeType' in data) || isValidStoreType(data.storeType))
+        && (!('storeTheme' in data) || isValidStoreTheme(data.storeTheme))
         && (!('titleId' in data) || (data.titleId is string && data.titleId.size() <= 64 && (data.titleId != 'title_elgamed' || isSiteOwner())))
         && (!('badges' in data) || (
           data.badges is list
@@ -583,6 +622,12 @@ service cloud.firestore {
           'username',
           'email',
           'avatar',
+          'bio',
+          'storeName',
+          'storeHandle',
+          'storeBio',
+          'storeType',
+          'storeTheme',
           'balance',
           'uollarBalance',
           'tasbihTotal',
@@ -750,6 +795,12 @@ service cloud.firestore {
           'username',
           'face',
           'avatar',
+          'bio',
+          'storeName',
+          'storeHandle',
+          'storeBio',
+          'storeType',
+          'storeTheme',
           'titleId',
           'badges',
           'frame',
@@ -1965,7 +2016,7 @@ service cloud.firestore {
           'description', 'priceUollar', 'active', 'salesCount', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'sellerUid', 'sellerName', 'sellerUsername', 'sellerAvatar',
+          'id', 'sellerUid', 'sellerName', 'sellerUsername', 'sellerAvatar', 'storeName',
           'title', 'category', 'description', 'priceUollar', 'coverImage',
           'previewUrl', 'active', 'salesCount', 'createdAt', 'updatedAt'
         ])
@@ -1975,6 +2026,7 @@ service cloud.firestore {
         && data.sellerUsername is string && data.sellerUsername.size() >= 1 && data.sellerUsername.size() <= 64
         && data.sellerUsername.matches('^[a-zA-Z0-9_.\\-]+$')
         && (!('sellerAvatar' in data) || (data.sellerAvatar is string && data.sellerAvatar.size() <= 32000))
+        && (!('storeName' in data) || (data.storeName is string && data.storeName.size() <= 60))
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 100
         && isValidDigitalProductCategory(data.category)
         && data.description is string && data.description.size() >= 10 && data.description.size() <= 1000
@@ -2053,7 +2105,7 @@ service cloud.firestore {
           ((existing().sellerUid == request.auth.uid || isSiteOwner())
             && incoming().salesCount == existing().salesCount
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'category', 'description', 'priceUollar',
+              'storeName', 'title', 'category', 'description', 'priceUollar',
               'coverImage', 'previewUrl', 'active', 'updatedAt'
             ]))
           || (incoming().salesCount == existing().salesCount + 1

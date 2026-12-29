@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowLeftRight,
+  ArrowRight,
   ArrowUp,
   Award,
   BookOpen,
   Box,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Clock,
   Copy,
@@ -146,6 +150,7 @@ export function StoreCommunityHub({
   const isEn = lang === 'en';
   const uollarBalance = roundU(user.uollarBalance ?? 0);
   const [section, setSection] = useState<HubSection>(initialSection);
+  const [showHub, setShowHub] = useState(true);
   const [shopFilter, setShopFilter] = useState<ShopFilter>('all');
   const [promptItem, setPromptItem] = useState<StoreCatalogItem | null>(null);
   const [promptInput, setPromptInput] = useState('');
@@ -334,70 +339,194 @@ export function StoreCommunityHub({
     (p) => p.kind === 'suggestion' || p.kind === 'perk_topic' || p.kind === 'perk_shoutout'
   );
 
+  const ChevronIcon = isEn ? ChevronRight : ChevronLeft;
+  const BackArrowIcon = isEn ? ArrowLeft : ArrowRight;
+
+  const storeHubCards: {
+    id: HubSection;
+    title: string;
+    description: string;
+    status: string;
+    icon: React.ComponentType<{ className?: string }>;
+    accentClass: string;
+  }[] = [
+    {
+      id: 'shop',
+      title: isEn ? 'Store & Drops' : 'المتجر والعناصر',
+      description: isEn
+        ? 'Badges, titles, avatar faces, limited drops & mystery boxes.'
+        : 'الشارات، الألقاب، الوجوه، الإصدارات المحدودة وصناديق المفاجآت.',
+      status: `${PUBLIC_STORE_CATALOG.length} ${isEn ? 'item(s)' : 'عنصر متاح'}`,
+      icon: ShoppingBag,
+      accentClass: 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20',
+    },
+    {
+      id: 'digital',
+      title: isEn ? 'Digital Goods' : 'منتجات رقمية',
+      description: isEn
+        ? 'Buy & sell e-books, templates, summaries, code & editing packs.'
+        : 'بع واشترِ كتب، ملخصات، قوالب، أكواد وملفات جاهزة بـ uollar.',
+      status: `${digitalProducts.length} ${isEn ? 'product(s)' : 'منتج رقمي'}`,
+      icon: Store,
+      accentClass: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20',
+    },
+    {
+      id: 'locker',
+      title: isEn ? 'My Locker' : 'خزانتي والتخصيص',
+      description: isEn
+        ? 'Equip your owned badges, titles, faces & visual flair.'
+        : 'جهّز شاراتك وألقابك ووجوهك وتخصيصات حسابك.',
+      status: `${cosmetics.ownedItems.length} ${isEn ? 'owned item(s)' : 'عنصر مملوك'}`,
+      icon: Award,
+      accentClass: 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20',
+    },
+    {
+      id: 'community',
+      title: isEn ? 'Community Hub' : 'ساحة المجتمع',
+      description: isEn
+        ? 'Polls, pinned notes, suggestions & public activity.'
+        : 'استطلاعات الرأي، الملاحظات المثبتة والاقتراحات.',
+      status: `${communitySuggestions.length} ${isEn ? 'post(s)' : 'مشاركة'}`,
+      icon: Users,
+      accentClass: 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20',
+    },
+    {
+      id: 'perks',
+      title: isEn ? 'Perks & Vault' : 'الامتيازات والكواليس',
+      description: isEn
+        ? 'Unlock creator backstage assets, templates & special perks.'
+        : 'افتح ملفات الكواليس والقوالب الحصرية والمزايا الخاصة.',
+      status: isEn ? 'Exclusive packs' : 'ملفات ومزايا حصرية',
+      icon: Unlock,
+      accentClass: 'bg-violet-500/10 text-violet-700 dark:text-violet-400 border-violet-500/20',
+    },
+  ];
+
+  const activeStoreMeta =
+    storeHubCards.find((c) => c.id === section) ?? storeHubCards[0];
+
   return (
-    <div className="space-y-6">
-      {/* Hub Header + Sub-Navigation */}
-      <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-5 sm:p-6 space-y-5 transition-colors">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h2 className="text-xl sm:text-2xl font-bold text-zinc-950 dark:text-white">
+    <div className="space-y-5">
+      {/* Compact Header */}
+      <section className="bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] rounded-2xl p-4 sm:p-5 space-y-4 transition-colors">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5 min-w-0">
+            <h2 className="text-lg sm:text-xl font-bold text-zinc-950 dark:text-white">
               {isEn ? 'Style Store & Community Hub' : 'متجر التميّز وساحة المجتمع'}
             </h2>
-            <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
               {isEn
-                ? 'Identity customization, community presence, limited drops, and anti-inflation sinks with zero pay-to-win'
-                : 'تخصيص الهوية، حضور المجتمع، إصدارات محدودة، وحرق متوازن للعملة دون شراء قوة لعب'}
+                ? 'Choose a card to browse cosmetics, digital goods, your locker, community, or perks.'
+                : 'اختر البطاقة المناسبة لتصفح العناصر، المنتجات الرقمية، خزانتك أو المجتمع.'}
             </p>
           </div>
-          <div className={`space-y-1.5 ${isEn ? 'text-right' : 'text-left'}`}>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              {isEn ? 'Store Balance (uollar)' : 'الرصيد المتاح للمشتريات (uollar)'}
-            </p>
-            <p dir="ltr" className="font-mono-num text-xl font-bold text-emerald-600 dark:text-emerald-400">
+          <div className="flex flex-wrap items-center gap-2">
+            <p
+              dir="ltr"
+              className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#2a2a2a] font-mono-num text-xs sm:text-sm font-bold text-emerald-600 dark:text-emerald-400"
+            >
               {user.isAdmin ? '∞ uollar' : `${formatU(uollarBalance)} uollar`}
             </p>
             {onOpenConvertUollar && (
               <button
                 type="button"
                 onClick={onOpenConvertUollar}
-                className="min-h-[34px] px-3 py-1 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black hover:bg-zinc-800 dark:hover:bg-zinc-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="min-h-[38px] px-3 rounded-xl bg-zinc-950 text-white dark:bg-white dark:text-black hover:opacity-90 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <ArrowLeftRight className="w-3.5 h-3.5" />
-                <span>{isEn ? 'Convert U → uollar' : 'تحويل U إلى uollar'}</span>
+                <span>{isEn ? 'Convert U' : 'تحويل U'}</span>
               </button>
             )}
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5 p-1 bg-zinc-200/80 dark:bg-[#161616] border border-zinc-200 dark:border-[#262626] rounded-xl">
-          {[
-            { id: 'shop', label: isEn ? 'Store & Drops' : 'المتجر والعناصر', icon: ShoppingBag },
-            { id: 'digital', label: isEn ? 'Digital Goods' : 'منتجات رقمية', icon: Store },
-            { id: 'locker', label: isEn ? 'My Locker' : 'خزانتي والتخصيص', icon: Award },
-            { id: 'community', label: isEn ? 'Community Hub' : 'ساحة المجتمع', icon: Users },
-            { id: 'perks', label: isEn ? 'Perks & Vault' : 'الامتيازات والكواليس', icon: Unlock },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const active = section === tab.id;
+        {!showHub && (
+          <div className="space-y-2.5 pt-2 border-t border-zinc-200 dark:border-[#202020]">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowHub(true)}
+                className="min-h-[38px] px-3 rounded-xl bg-white dark:bg-[#181818] border border-zinc-200 dark:border-[#2e2e2e] hover:border-zinc-950 dark:hover:border-white text-zinc-950 dark:text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <BackArrowIcon className="w-4 h-4" />
+                <span>{isEn ? 'All' : 'الأقسام'}</span>
+              </button>
+              <p className="text-sm font-bold text-zinc-950 dark:text-white truncate">
+                {activeStoreMeta.title}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+              {storeHubCards.map((tab) => {
+                const Icon = tab.icon;
+                const active = section === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setShowHub(false);
+                      setSection(tab.id);
+                    }}
+                    className={`min-h-[38px] px-3 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
+                        : 'bg-white dark:bg-[#141414] border border-zinc-200 dark:border-[#262626] text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{tab.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Clean Hub Cards */}
+      {showHub && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          {storeHubCards.map((card) => {
+            const Icon = card.icon;
             return (
               <button
-                key={tab.id}
+                key={card.id}
                 type="button"
-                onClick={() => setSection(tab.id as HubSection)}
-                className={`min-h-[44px] px-3 rounded-lg text-xs sm:text-sm font-bold transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${
-                  active
-                    ? 'bg-zinc-950 text-white dark:bg-white dark:text-black'
-                    : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white'
-                }`}
+                data-keep-shape="true"
+                onClick={() => {
+                  setSection(card.id);
+                  setShowHub(false);
+                }}
+                className="w-full p-4 rounded-2xl bg-zinc-50 dark:bg-[#0e0e0e] border border-zinc-200 dark:border-[#242424] hover:border-zinc-950/35 dark:hover:border-white/30 hover:bg-white dark:hover:bg-[#141414] flex items-start gap-3.5 text-start transition-all cursor-pointer group"
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{tab.label}</span>
+                <div
+                  className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 ${card.accentClass}`}
+                >
+                  <Icon className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm sm:text-base font-bold text-zinc-950 dark:text-white truncate">
+                      {card.title}
+                    </h3>
+                    <ChevronIcon className="w-4 h-4 text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-white shrink-0 transition-colors" />
+                  </div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed line-clamp-2">
+                    {card.description}
+                  </p>
+                  <p className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 truncate pt-0.5">
+                    {card.status}
+                  </p>
+                </div>
               </button>
             );
           })}
         </div>
-      </section>
+      )}
 
+      {!showHub && (
+      <>
       {/* === SECTION 1: SHOP === */}
       {section === 'shop' && (
         <div className="space-y-6">
@@ -1921,6 +2050,8 @@ export function StoreCommunityHub({
             )}
           </section>
         </div>
+      )}
+      </>
       )}
 
       {/* === CONSUMABLE / PERK INPUT MODAL === */}

@@ -30,6 +30,44 @@
           "type": "string",
           "maxLength": 32000
         },
+        "bio": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "storeName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "storeHandle": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_.\\-]*$"
+        },
+        "storeBio": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "storeType": {
+          "type": "string",
+          "maxLength": 24,
+          "enum": [
+            "general",
+            "stickers",
+            "booklets",
+            "books",
+            "courses",
+            "templates",
+            "apps",
+            "games",
+            "software",
+            "media",
+            "resources",
+            "other"
+          ]
+        },
+        "storeTheme": {
+          "type": "object"
+        },
         "balance": {
           "type": "number"
         },
@@ -291,6 +329,44 @@
         "avatar": {
           "type": "string",
           "maxLength": 32000
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "storeName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "storeHandle": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_.\\-]*$"
+        },
+        "storeBio": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "storeType": {
+          "type": "string",
+          "maxLength": 24,
+          "enum": [
+            "general",
+            "stickers",
+            "booklets",
+            "books",
+            "courses",
+            "templates",
+            "apps",
+            "games",
+            "software",
+            "media",
+            "resources",
+            "other"
+          ]
+        },
+        "storeTheme": {
+          "type": "object"
         },
         "titleId": {
           "type": "string",
@@ -1046,6 +1122,7 @@
         "sellerName": { "type": "string", "maxLength": 100 },
         "sellerUsername": { "type": "string", "maxLength": 64 },
         "sellerAvatar": { "type": "string", "maxLength": 32000 },
+        "storeName": { "type": "string", "maxLength": 60 },
         "title": { "type": "string", "maxLength": 100 },
         "category": { "type": "string", "enum": ["ebook", "booklet", "sticker", "template", "course", "software", "media", "resource", "other"] },
         "description": { "type": "string", "maxLength": 1000 },
